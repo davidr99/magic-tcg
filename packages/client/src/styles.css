@@ -646,3 +646,4 @@ select { padding: 8px 10px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
 }
+.import-problem { color: var(--danger); margin: 6px 0 0; }

@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
 import type { PlayerId } from '@magic-tcg/engine';
-import { CARDS_BY_ID, validatePlayableDeck } from '@magic-tcg/cards';
+import { describeImportProblems, parseDeckList, validatePlayableDeck } from '@magic-tcg/cards';
 import { COLOR_NAMES, STARTER_DECKS, deckSummary, type StarterDeck } from '../cards';
 import { openProgress, send, toast, update, type AppState } from '../store';
 import { Chat } from './Chat';
@@ -21,28 +21,6 @@ async function copy(text: string, what: string) {
   } catch {
     window.prompt(`Copy the ${what.toLowerCase()}:`, text);
   }
-}
-
-/** Parse "4 Lightning Bolt" / "Lightning Bolt" lines into card ids. */
-export function parseDeckList(text: string): { cards: string[]; errors: string[] } {
-  const byName = new Map<string, string>();
-  for (const d of Object.values(CARDS_BY_ID)) {
-    const key = d.name.toLowerCase();
-    if (!byName.has(key)) byName.set(key, d.id);
-  }
-  const cards: string[] = [];
-  const errors: string[] = [];
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#') || line.startsWith('//')) continue;
-    const m = /^(\d+)\s*x?\s+(.+)$/i.exec(line);
-    const n = m ? Number(m[1]) : 1;
-    const key = (m ? m[2]! : line).trim().toLowerCase();
-    const id = CARDS_BY_ID[key] ? key : byName.get(key);
-    if (!id) errors.push(`Unknown or unplayable card: ${line}`);
-    else for (let i = 0; i < Math.min(n, 60); i++) cards.push(id);
-  }
-  return { cards, errors };
 }
 
 export function Lobby({ s }: { s: AppState }) {
@@ -68,13 +46,22 @@ export function Lobby({ s }: { s: AppState }) {
     send({ type: 'selectDeck', deck: { kind: 'custom', cards } });
     setOpen(null);
   };
+  const parsed = parseDeckList(custom);
+  const customCheck = parsed.cards.length ? validatePlayableDeck(parsed.cards) : null;
+  const customProblem = parsed.problems.length
+    ? describeImportProblems(parsed.problems)
+    : customCheck && !customCheck.ok ? customCheck.errors.slice(0, 3).join('. ') : '';
   const submitCustom = () => {
-    const { cards, errors } = parseDeckList(custom);
-    if (errors.length) {
-      toast(errors.slice(0, 3).join(' · '), 'error', 5000);
+    if (!parsed.cards.length && !parsed.problems.length) {
+      toast('Paste a deck list first', 'error');
       return;
     }
-    send({ type: 'selectDeck', deck: { kind: 'custom', cards } });
+    if (customProblem) {
+      toast(customProblem, 'error', 6000);
+      return;
+    }
+    send({ type: 'selectDeck', deck: { kind: 'custom', cards: parsed.cards } });
+    toast('Custom deck selected', 'good', 1800);
   };
   const deckNameFor = (label: string | null): string => {
     if (!label) return 'choosing a deck…';
@@ -217,12 +204,13 @@ export function Lobby({ s }: { s: AppState }) {
             </button>
             {showCustom && (
               <div>
-                <p class="muted small">One card per line, e.g. <code>4 Lightning Bolt</code>, <code>2 Serra Angel</code> or <code>24 Mountain</code>. Exactly 60 cards, at most 4 copies of a name (basic lands unlimited), at least one land.</p>
+                <p class="muted small">Paste a list from MTG Arena, MTGO, Moxfield or Archidekt, or type one card per line, e.g. <code>4 Lightning Bolt</code> or <code>24 Mountain</code>. Set codes are ignored and sideboard cards are left out. Exactly 60 cards, at most 4 copies of a name (basic lands unlimited), at least one land.</p>
                 <textarea rows={8} value={custom} onInput={(e) => setCustom((e.target as HTMLTextAreaElement).value)} aria-label="Custom deck list" placeholder={'4 Monastery Swiftspear\n4 Lightning Bolt\n4 Shock\n20 Mountain\n…'} />
                 <div class="row">
                   <button type="button" onClick={submitCustom}>Use custom deck</button>
-                  <span class="muted small">{parseDeckList(custom).cards.length} cards</span>
+                  <span class="muted small">{parsed.cards.length} cards{parsed.skipped ? ` · ${parsed.skipped} sideboard cards left out` : ''}</span>
                 </div>
+                {custom.trim() && customProblem && <p class="small import-problem" role="status">{customProblem}</p>}
               </div>
             )}
           </div>

@@ -33,10 +33,10 @@ Card data comes from the public [`Scryfall`](https://scryfall.com/docs/api) orac
 
 ### Refreshing the card data
 
-The generator reads `card-data-cache/oracle-cards.jsonl.gz` (download the `oracle_cards` bulk file from <https://api.scryfall.com/bulk-data>):
+The generator reads `card-data-cache/oracle-cards.jsonl.gz` (download the `oracle_cards` bulk file from <https://api.scryfall.com/bulk-data>). If `card-data-cache/default-cards.jsonl.gz` (the `default_cards` bulk file) is also there, it writes `aliases.generated.ts`, the alternate printed names that deck-list import accepts:
 
 ```sh
-npm run cards:build       # regenerate catalogue.generated.ts, auto.generated.ts and curated.generated.ts
+npm run cards:build       # regenerate catalogue, auto, curated and aliases .generated.ts files
 npm run cards:assets      # download the 54 locally bundled card images (resumable)
 npm run cards:sync        # cards:build + cards:assets
 ```
@@ -176,7 +176,7 @@ The computer is a heuristic opponent (`packages/cards/src/bot.ts`). It only pick
 
 1. Open the game, enter your name and click **Create a room**.
 2. Click **Copy invite link** and send it to your friend — the link looks like `https://example.com/?room=K7QXM`. They can also type the 5-character room code on the home page.
-3. Each of you picks a starter deck, a saved deck, or pastes a custom deck list, then clicks **Ready!**. The game starts when both are ready.
+3. Each of you picks a starter deck, a saved deck, or pastes a custom deck list (MTG Arena, MTGO, Moxfield and Archidekt exports work; sideboards are left out), then clicks **Ready!**. The game starts when both are ready.
 4. After the game, your Planeswalker Card pays out win/loss money automatically. Click **Spend your winnings in the Shop**, open packs, then **Rematch** to play again.
 
 If your connection drops, the page reconnects automatically and puts you back in your seat. A player who stays away longer than the grace period (2 minutes by default) forfeits.

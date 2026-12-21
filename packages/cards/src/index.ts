@@ -28,6 +28,8 @@ export * from './progression.js';
 export { STARTER_DECKS, getStarterDeck } from './decks.js';
 export type { StarterDeck } from './decks.js';
 export { chooseBotAction, COMPUTER_NAME } from './bot.js';
+export { parseDeckList, normalizeCardName, describeImportProblems } from './deck-import.js';
+export type { DeckImportResult, DeckImportProblem } from './deck-import.js';
 export type { BotDifficulty, BotRng } from './bot.js';
 
 import { STARTER_DECKS } from './decks.js';
