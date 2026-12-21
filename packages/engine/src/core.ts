@@ -335,6 +335,7 @@ function permMatchesKind(state: GameState, perm: Permanent, kind: TargetKind, pl
     case 'artifact': return isArt;
     case 'enchantment': return isEnch;
     case 'artifactOrEnchantment': return isArt || isEnch;
+    case 'permanent': return true;
     case 'nonlandPermanent': return !isLand;
     case 'nonlandPermanentYouControl': return !isLand && perm.controller === player;
     case 'permanentYouControl': return perm.controller === player;
@@ -356,7 +357,7 @@ export function targetCandidates(state: GameState, player: PlayerId, kind: Targe
   const permKinds: TargetKind[] = [
     'anyTarget', 'creature', 'creatureYouControl', 'opponentCreature', 'otherCreature',
     'nonblackCreature', 'nonartifactCreature', 'nonartifactNonblackCreature',
-    'artifact', 'enchantment', 'artifactOrEnchantment', 'nonlandPermanent', 'nonlandPermanentYouControl',
+    'artifact', 'enchantment', 'artifactOrEnchantment', 'permanent', 'nonlandPermanent', 'nonlandPermanentYouControl',
     'permanentYouControl', 'land',
   ];
   if (permKinds.includes(kind)) {

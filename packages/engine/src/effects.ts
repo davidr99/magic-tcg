@@ -205,18 +205,19 @@ export function putCardOntoBattlefield(
 
 /** Create a token permanent on the battlefield. */
 export function createToken(
-  state: GameState, controller: PlayerId, spec: { count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[] },
+  state: GameState, controller: PlayerId, spec: { count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[]; artifact?: boolean },
   events: GameEvent[],
 ): void {
   const subtypeLabel = spec.subtypes.length ? spec.subtypes.join(' ') : 'Creature';
-  const defId = `token:${spec.name ?? subtypeLabel}:${spec.power}:${spec.toughness}:${spec.colors.join('')}:${(spec.keywords ?? []).join(',')}`;
+  const artifact = !!spec.artifact;
+  const defId = `token:${artifact ? 'artifact:' : ''}${spec.name ?? subtypeLabel}:${spec.power}:${spec.toughness}:${spec.colors.join('')}:${(spec.keywords ?? []).join(',')}`;
   if (!state.cardDefs[defId]) {
     const def: CardDef = {
       id: defId,
       name: spec.name ?? `${subtypeLabel} Token`,
       manaCost: null, manaValue: 0, colors: spec.colors,
-      typeLine: `Token Creature — ${subtypeLabel}`,
-      cardTypes: ['creature'], supertypes: [], subtypes: spec.subtypes,
+      typeLine: `Token ${artifact ? 'Artifact ' : ''}Creature - ${subtypeLabel}`,
+      cardTypes: artifact ? ['creature', 'artifact'] : ['creature'], supertypes: [], subtypes: spec.subtypes,
       power: spec.power, toughness: spec.toughness,
       keywords: spec.keywords ?? [], oracleText: '', isToken: true, tokenColors: spec.colors,
     };
@@ -269,8 +270,9 @@ function resolvePlayerTargets(state: GameState, ctx: EffectCtx, target: EffectTa
     case 'triggerPlayer':
       return [ctx.controller];
     case 'chosen0':
-    case 'chosen1': {
-      const ref = targetAt(ctx, target === 'chosen0' ? 0 : 1);
+    case 'chosen1':
+    case 'chosen2': {
+      const ref = targetAt(ctx, target === 'chosen0' ? 0 : target === 'chosen1' ? 1 : 2);
       return ref === 'p1' || ref === 'p2' ? [ref] : [];
     }
     default:
@@ -290,6 +292,7 @@ function resolvePermanentTargets(state: GameState, ctx: EffectCtx, target: strin
   switch (target) {
     case 'chosen0': add(targetAt(ctx, 0)); break;
     case 'chosen1': add(targetAt(ctx, 1)); break;
+    case 'chosen2': add(targetAt(ctx, 2)); break;
     case 'self':
     case 'triggerCreature':
       add(ctx.sourceId);
@@ -768,16 +771,28 @@ export function checkStateBasedActions(state: GameState, events: GameEvent[]): v
     let changed = false;
     const died: DiedInfo[] = [];
 
-    // Creatures with lethal damage, toughness 0, or destroyed effects.
+    // Creatures with lethal damage, toughness 0, or destroyed effects — and any other
+    // permanent (land, artifact, enchantment) marked by a destroy effect.
     for (const p of ['p1', 'p2'] as const) {
       for (const perm of [...state.players[p].battlefield]) {
         if (!findPermanent(state, perm.id)) continue;
         const def = defOf(state, perm.id);
-        if (!def.cardTypes.includes('creature')) continue;
         const kws = keywordsOf(state, perm);
+        const destroyed = !!perm.markedDestroyed;
+        const isCreature = def.cardTypes.includes('creature');
+        if (!isCreature) {
+          if (destroyed) {
+            if (kws.has('indestructible')) {
+              perm.markedDestroyed = false;
+            } else {
+              movePermToZone(state, perm.id, 'graveyard', events, { reason: 'destroy' });
+              changed = true;
+            }
+          }
+          continue;
+        }
         const tough = effectiveToughness(state, perm);
         const lethalDamage = perm.damage >= tough || (tough <= 0 && perm.damage >= 0) || (!!perm.deathtouchDamage && perm.damage > 0);
-        const destroyed = !!perm.markedDestroyed;
         if (kws.has('indestructible') && tough > 0) {
           if (destroyed) perm.markedDestroyed = false;
           continue;

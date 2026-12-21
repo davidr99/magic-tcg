@@ -14,7 +14,11 @@ export function abilityTargetKinds(ability: ActivatedAbility): TargetKind[] {
   return ability.targets ?? [];
 }
 
-/** All ordered target combinations for the given kinds. Returns [] when no target is legal. */
+/**
+ * All ordered target combinations for the given kinds. Returns [] when no target is legal.
+ * Each separate target slot may choose any legal target, including the same permanent/player
+ * as another slot (e.g. Agony Warp or Bounty of Might with multiple "target creature" sentences).
+ */
 export function targetCombos(state: GameState, player: PlayerId, kinds: TargetKind[], sourceId?: string): string[][] {
   if (kinds.length === 0) return [[]];
   const lists = kinds.map((k) => targetCandidates(state, player, k, sourceId));
@@ -28,7 +32,6 @@ export function targetCombos(state: GameState, player: PlayerId, kinds: TargetKi
       return;
     }
     for (const id of lists[i]!) {
-      if (chosen.includes(id)) continue;
       chosen.push(id);
       rec(i + 1);
       chosen.pop();
@@ -36,21 +39,6 @@ export function targetCombos(state: GameState, player: PlayerId, kinds: TargetKi
     }
   };
   rec(0);
-  // Fall back to allowing repeated targets if uniqueness left no combination (e.g. "target creature" twice with one creature).
-  if (out.length === 0 && kinds.length > 1) {
-    const rec2 = (i: number): void => {
-      if (i === lists.length) {
-        out.push([...chosen]);
-        return;
-      }
-      for (const id of lists[i]!) {
-        chosen.push(id);
-        rec2(i + 1);
-        chosen.pop();
-      }
-    };
-    rec2(0);
-  }
   return out;
 }
 

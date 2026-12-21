@@ -278,7 +278,7 @@ function parseSpellLine(lineRaw) {
     [/^destroy target artifact$/i, 'artifact'],
     [/^destroy target enchantment$/i, 'enchantment'],
     [/^destroy target land$/i, 'land'],
-    [/^destroy target permanent$/i, 'nonlandPermanent'],
+    [/^destroy target permanent$/i, 'permanent'],
   ];
   for (const [re, kind] of destroyKinds) {
     if (re.test(low)) return { targets: [kind], effects: [{ kind: 'destroy', target: 'chosen0' }] };
@@ -359,13 +359,22 @@ function parseSpellLine(lineRaw) {
     return { targets: [], effects: [{ kind: 'searchLand', count: 1, tapped: true }] };
   }
   // Token creation: "Create a 1/1 white Soldier creature token." / "Create two 1/1 blue Drake creature tokens with flying."
-  if ((m = line.match(/^create (a|an|one|two|three|four|five|\d+) (\d+)\/(\d+) (white|blue|black|red|green|colorless) (?:artifact )?([A-Za-z][A-Za-z -]*?) creature tokens?(?: with ([a-z ,]+))?$/i))) {
+  // Also handles multi-colour ("red and green Satyr") and artifact tokens ("colorless Servo artifact creature tokens").
+  if ((m = line.match(/^create (a|an|one|two|three|four|five|\d+) (\d+)\/(\d+) ((?:white|blue|black|red|green|colorless)(?: and (?:white|blue|black|red|green))?) ([A-Za-z][A-Za-z -]*?) creature tokens?(?: with ([a-z ,]+))?$/i))) {
     const n = parseNumberWord(m[1]);
     if (n === null) return null;
-    const colorWord = m[4].toLowerCase();
-    const colors = colorWord === 'colorless' ? [] : [COLOR_WORDS[colorWord]].filter(Boolean);
-    if (colorWord !== 'colorless' && colors.length === 0) return null;
-    const subtypes = m[5].trim().split(/\s+/).filter(Boolean);
+    const colorWords = m[4].toLowerCase().split(/\s+and\s+/).map((w) => w.trim());
+    let colors;
+    if (colorWords.length === 1 && colorWords[0] === 'colorless') {
+      colors = [];
+    } else {
+      colors = colorWords.map((w) => COLOR_WORDS[w]);
+      if (colors.some((c) => !c)) return null;
+    }
+    const words = m[5].trim().split(/\s+/).filter(Boolean);
+    const artifact = words.some((w) => w.toLowerCase() === 'artifact');
+    const subtypes = words.filter((w) => w.toLowerCase() !== 'artifact');
+    if (subtypes.length === 0 && !artifact) return null;
     let keywords;
     if (m[6]) {
       keywords = parseKeywordGain(m[6]);
@@ -373,7 +382,10 @@ function parseSpellLine(lineRaw) {
     }
     return {
       targets: [],
-      effects: [{ kind: 'createTokens', count: n, power: Number(m[2]), toughness: Number(m[3]), colors, subtypes, ...(keywords ? { keywords } : {}) }],
+      effects: [{
+        kind: 'createTokens', count: n, power: Number(m[2]), toughness: Number(m[3]), colors, subtypes,
+        ...(artifact ? { artifact: true } : {}), ...(keywords ? { keywords } : {}),
+      }],
     };
   }
   return null;
@@ -401,8 +413,16 @@ function convertSpell(card, parsed, meta) {
   for (const line of lines) {
     const res = parseSpellLine(line);
     if (!res) return null;
-    for (const t of res.targets) targets.push({ for: 'spell', kind: t });
-    effects.push(...res.effects);
+    if (res.targets.length > 0) {
+      // Each targeted sentence gets its own target slot: chosen0, chosen1, chosen2, ...
+      const lineEffects = res.targets.length === 1
+        ? JSON.parse(JSON.stringify(res.effects).replace(/"chosen0"/g, `"chosen${targets.length}"`))
+        : res.effects;
+      for (const t of res.targets) targets.push({ for: 'spell', kind: t });
+      effects.push(...lineEffects);
+    } else {
+      effects.push(...res.effects);
+    }
   }
   if (!effects.length) return null;
   return {

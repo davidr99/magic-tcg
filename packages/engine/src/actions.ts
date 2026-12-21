@@ -36,7 +36,7 @@ const VALID_KEYWORDS = new Set([
 const VALID_TARGET_KINDS = new Set<string>([
   'anyTarget', 'creature', 'creatureYouControl', 'opponentCreature', 'otherCreature', 'nonblackCreature',
   'nonartifactCreature', 'nonartifactNonblackCreature', 'artifact', 'enchantment', 'artifactOrEnchantment',
-  'nonlandPermanent', 'nonlandPermanentYouControl', 'permanentYouControl', 'land', 'player', 'opponent', 'anyPlayer',
+  'permanent', 'nonlandPermanent', 'nonlandPermanentYouControl', 'permanentYouControl', 'land', 'player', 'opponent', 'anyPlayer',
   'spell', 'creatureSpell', 'noncreatureSpell', 'creatureInYourGraveyard', 'instantOrSorceryInYourGraveyard',
   'creatureInAnyGraveyard',
 ]);

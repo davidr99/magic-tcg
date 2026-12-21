@@ -103,7 +103,7 @@ export function describeEvent(e: GameEvent, ctx: LogCtx): { text: string; kind: 
       const name = permName(ctx, e.permanentId);
       if (e.to === 'graveyard') {
         if (e.token) return { text: `${name} ceases to exist.`, kind: 'destroy' };
-        const verbText = e.reason === 'sacrifice' ? 'is sacrificed' : e.reason === 'destroy' || e.reason === 'damage' || e.reason === 'toughness' ? 'dies' : 'is put into the graveyard';
+        const verbText = e.reason === 'sacrifice' ? 'is sacrificed' : e.reason === 'destroy' ? 'is destroyed' : e.reason === 'damage' || e.reason === 'toughness' ? 'dies' : 'is put into the graveyard';
         return { text: `${name} ${verbText}.`, kind: 'destroy' };
       }
       if (e.to === 'exile') return { text: `${name} is exiled.`, kind: 'destroy' };

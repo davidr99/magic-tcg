@@ -25,7 +25,7 @@ export interface ManaProduction {
 export type TargetKind =
   | 'anyTarget' | 'creature' | 'creatureYouControl' | 'opponentCreature' | 'otherCreature'
   | 'nonblackCreature' | 'nonartifactCreature' | 'nonartifactNonblackCreature'
-  | 'artifact' | 'enchantment' | 'artifactOrEnchantment' | 'nonlandPermanent' | 'nonlandPermanentYouControl'
+  | 'artifact' | 'enchantment' | 'artifactOrEnchantment' | 'permanent' | 'nonlandPermanent' | 'nonlandPermanentYouControl'
   | 'permanentYouControl' | 'land'
   | 'player' | 'opponent' | 'anyPlayer'
   | 'spell' | 'creatureSpell' | 'noncreatureSpell'
@@ -38,16 +38,16 @@ export interface TargetSpec {
 }
 
 export type EffectTarget =
-  | 'you' | 'chosen0' | 'chosen1' | 'self' | 'triggerCreature'
+  | 'you' | 'chosen0' | 'chosen1' | 'chosen2' | 'self' | 'triggerCreature'
   | 'opponent' | 'eachOpponent' | 'eachPlayer' | 'triggerPlayer';
 
 export type PermanentEffectTarget =
-  | 'chosen0' | 'chosen1' | 'self' | 'triggerCreature'
+  | 'chosen0' | 'chosen1' | 'chosen2' | 'self' | 'triggerCreature'
   | 'allCreatures' | 'allOtherCreatures' | 'eachCreature' | 'opponentsCreatures' | 'creaturesYouControl' | 'otherCreaturesYouControl'
   | 'allArtifacts' | 'allEnchantments' | 'allNonlandPermanents';
 
 export type Effect =
-  | { kind: 'damage'; target: PermanentEffectTarget | 'chosen0' | 'chosen1' | 'self' | 'triggerCreature' | 'opponent' | 'eachOpponent' | 'eachPlayer'; amount: number }
+  | { kind: 'damage'; target: PermanentEffectTarget | 'self' | 'triggerCreature' | 'opponent' | 'eachOpponent' | 'eachPlayer'; amount: number }
   | { kind: 'destroy'; target: PermanentEffectTarget }
   | { kind: 'exile'; target: PermanentEffectTarget; controllerGainsLife?: boolean }
   | { kind: 'returnToHand'; target: PermanentEffectTarget }
@@ -62,7 +62,7 @@ export type Effect =
   | { kind: 'loseLife'; player: EffectTarget; amount: number }
   | { kind: 'mill'; player: EffectTarget; count: number }
   | { kind: 'scry'; player: EffectTarget; count: number }
-  | { kind: 'createTokens'; count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[] }
+  | { kind: 'createTokens'; count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[]; artifact?: boolean }
   | { kind: 'searchLand'; count: number; tapped: boolean; oneToHand?: boolean }
   | { kind: 'counterSpell'; target: 'chosen0' }
   | { kind: 'counterUnlessPay'; target: 'chosen0'; amount: number }

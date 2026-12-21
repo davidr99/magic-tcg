@@ -149,12 +149,12 @@ A creature is destroyed by state-based actions when its marked damage is at leas
 
 `TargetKind` values:
 
-- permanents: `creature`, `creatureYouControl`, `opponentCreature`, `otherCreature`, `nonblackCreature`, `nonartifactCreature`, `nonartifactNonblackCreature`, `artifact`, `enchantment`, `artifactOrEnchantment`, `nonlandPermanent`, `nonlandPermanentYouControl`, `permanentYouControl`, `land`;
+- permanents: `creature`, `creatureYouControl`, `opponentCreature`, `otherCreature`, `nonblackCreature`, `nonartifactCreature`, `nonartifactNonblackCreature`, `artifact`, `enchantment`, `artifactOrEnchantment`, `permanent`, `nonlandPermanent`, `nonlandPermanentYouControl`, `permanentYouControl`, `land`;
 - players: `anyTarget` (creature or player), `player`, `opponent`, `anyPlayer`;
 - stack: `spell`, `creatureSpell`, `noncreatureSpell`;
 - graveyards: `creatureInYourGraveyard`, `instantOrSorceryInYourGraveyard`, `creatureInAnyGraveyard`.
 
-`targetCandidates(state, player, kind, sourceId?)` applies hexproof (opponents cannot target), shroud (nobody can target), controller and card-type filters, and returns deterministic candidates. `targetCombos` builds unique ordered combinations for a list of target specs (for `declareAttackers`-style choices the client picks them directly). Target identifiers are permanent instance ids, player ids (`p1`/`p2`), or stack item ids (`s1`, …). A spell whose target is gone simply does nothing for that target (or fizzles in the case of an Aura with no legal target).
+`targetCandidates(state, player, kind, sourceId?)` applies hexproof (opponents cannot target), shroud (nobody can target), controller and card-type filters, and returns deterministic candidates. `targetCombos` builds ordered combinations for a list of target specs; each separate target slot may choose any legal target, including the same one as another slot (as with Agony Warp's two "target creature" sentences or Bounty of Might's three). For `declareAttackers`/`declareBlockers` subsets the client picks them directly and `applyAction` validates. Target identifiers are permanent instance ids, player ids (`p1`/`p2`), or stack item ids (`s1`, …). A spell whose target is gone simply does nothing for that target (or fizzles in the case of an Aura with no legal target).
 
 ## 6. Card definitions
 
@@ -218,7 +218,7 @@ Card references in client-facing events (`cardsDrawn`, `cardDiscarded`, `cardsMo
 
 ## 11. Tests
 
-`npm test` runs 68 tests in 7 files. Engine tests build controlled scenarios from real card definitions via `packages/engine/test/scenario.ts`; card tests validate all playable definitions and simulate full Computer-vs-Computer games with all starter decks and all difficulties; server tests use real `ws` clients against an ephemeral HTTP server.
+`npm test` runs 72 tests in 7 files. Engine tests build controlled scenarios from real card definitions via `packages/engine/test/scenario.ts`; card tests validate all playable definitions and simulate full Computer-vs-Computer games with all starter decks and all difficulties; server tests use real `ws` clients against an ephemeral HTTP server.
 
 ```sh
 npx vitest run packages/engine/test/engine.test.ts   # rules engine

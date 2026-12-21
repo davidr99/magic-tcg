@@ -391,6 +391,29 @@ describe('spells, targets and triggered abilities', () => {
     expect(s.players.p2.exile.map((id) => nameOf(s, id))).toEqual(['Craw Wurm']);
   });
 
+  it('Disenchant and Naturalize destroy artifacts and enchantments (including Auras)', () => {
+    // Disenchant frees a Pacifism-ed creature.
+    let s = freshGame({ p1Hand: ['Pacifism', 'Disenchant'], p1Board: ['Plains', 'Plains', 'Plains', 'Plains'], p2Board: ['Grizzly Bears'] });
+    const bearId = boardCard(s, 'p2', 'Grizzly Bears').id;
+    s = play(s, 'p1', { type: 'castSpell', card: handCard(s, 'p1', 'Pacifism'), targets: [bearId] }).state;
+    expect(s.players.p1.battlefield.map((p) => nameOf(s, p.id))).toContain('Pacifism');
+    expect(canAttackNow(s, boardCard(s, 'p2', 'Grizzly Bears'))).toBe(false);
+    const pacifismId = s.players.p1.battlefield.find((p) => nameOf(s, p.id) === 'Pacifism')!.id;
+    s = play(s, 'p1', { type: 'castSpell', card: handCard(s, 'p1', 'Disenchant'), targets: [pacifismId] }).state;
+    expect(s.players.p1.battlefield.map((p) => nameOf(s, p.id))).not.toContain('Pacifism');
+    expect(s.players.p1.graveyard.map((id) => nameOf(s, id))).toEqual(expect.arrayContaining(['Pacifism', 'Disenchant']));
+    expect(canAttackNow(s, boardCard(s, 'p2', 'Grizzly Bears'))).toBe(true);
+
+    // Naturalize destroys an enchantment; Glorious Anthem's +1/+1 bonus disappears with it.
+    let n = freshGame({ p1Hand: ['Naturalize'], p1Board: ['Forest', 'Forest', 'Glorious Anthem', 'Grizzly Bears'] });
+    const anthemId = boardCard(n, 'p1', 'Glorious Anthem').id;
+    const beforePow = effectivePower(n, boardCard(n, 'p1', 'Grizzly Bears'));
+    expect(beforePow).toBe(3);
+    n = play(n, 'p1', { type: 'castSpell', card: handCard(n, 'p1', 'Naturalize'), targets: [anthemId] }).state;
+    expect(n.players.p1.battlefield.map((p) => nameOf(n, p.id))).toEqual(['Forest', 'Forest', 'Grizzly Bears']);
+    expect(effectivePower(n, boardCard(n, 'p1', 'Grizzly Bears'))).toBe(2);
+  });
+
   it('Pacifism is an Aura that stops the enchanted creature from attacking or blocking', () => {
     let s = freshGame({ p1Hand: ['Pacifism'], p1Board: ['Plains', 'Plains'], p2Board: ['Grizzly Bears'] });
     const bearId = boardCard(s, 'p2', 'Grizzly Bears').id;
@@ -587,6 +610,62 @@ describe('spells, targets and triggered abilities', () => {
     expect(s.players.p1.hand.map((id) => nameOf(s, id))).toEqual(['Grizzly Bears']);
     expect(s.players.p1.battlefield.map((p) => nameOf(s, p.id))).toContain('Gravedigger');
     expect(s.players.p1.graveyard.map((id) => nameOf(s, id))).toEqual(['Lightning Bolt']);
+  });
+
+  it('multi-target spells apply each sentence to its own target (Agony Warp)', () => {
+    let s = freshGame({ p1Hand: ['Agony Warp'], p1Board: ['Island', 'Swamp'], p2Board: ['Grizzly Bears', 'Grizzly Bears'] });
+    const [b1, b2] = s.players.p2.battlefield.map((b) => b.id);
+    s = play(s, 'p1', { type: 'castSpell', card: handCard(s, 'p1', 'Agony Warp'), targets: [b1!, b2!] }).state;
+    // Target 0 gets -3/-0 (0/2 survives), target 1 gets -0/-3 (toughness 0 dies).
+    expect(s.players.p2.battlefield).toHaveLength(1);
+    expect(s.players.p2.battlefield[0]!.id).toBe(b1);
+    expect(effectivePower(s, s.players.p2.battlefield[0]!)).toBe(0);
+    expect(effectiveToughness(s, s.players.p2.battlefield[0]!)).toBe(2);
+    expect(s.players.p2.graveyard.map((id) => nameOf(s, id))).toEqual(['Grizzly Bears']);
+
+    // Separate "target creature" sentences may point at the same creature: both halves hit one Bear (-3/-3).
+    let same = freshGame({ p1Hand: ['Agony Warp'], p1Board: ['Island', 'Swamp'], p2Board: ['Grizzly Bears', 'Grizzly Bears'] });
+    const [c1, c2] = same.players.p2.battlefield.map((b) => b.id);
+    const bothOnOne = getLegalActions(same, 'p1').find((a) => a.type === 'castSpell' && a.targets?.[0] === c1 && a.targets?.[1] === c1);
+    expect(bothOnOne).toBeTruthy();
+    same = play(same, 'p1', bothOnOne!).state;
+    expect(same.players.p2.battlefield.map((p) => p.id)).toEqual([c2]);
+    expect(same.players.p2.graveyard.map((id) => nameOf(same, id))).toEqual(['Grizzly Bears']);
+  });
+
+  it('Vindicate can destroy any permanent, including lands', () => {
+    let s = freshGame({ p1Hand: ['Vindicate'], p1Board: ['Plains', 'Plains', 'Swamp'], p2Board: ['Mountain', 'Grizzly Bears'] });
+    const mountain = boardCard(s, 'p2', 'Mountain').id;
+    s = play(s, 'p1', { type: 'castSpell', card: handCard(s, 'p1', 'Vindicate'), targets: [mountain] }).state;
+    expect(s.players.p2.battlefield.map((p) => nameOf(s, p.id))).toEqual(['Grizzly Bears']);
+    expect(s.players.p2.graveyard.map((id) => nameOf(s, id))).toEqual(['Mountain']);
+  });
+
+  it('creates artifact and multi-colour tokens with the right characteristics', () => {
+    let s = freshGame({ p1Hand: ['Mass Production'], p1Board: Array(6).fill('Plains') });
+    s = play(s, 'p1', { type: 'castSpell', card: handCard(s, 'p1', 'Mass Production') }).state;
+    const made = s.players.p1.battlefield.filter((p) => s.cardDefs[s.cardOf[p.id]!]?.isToken);
+    expect(made).toHaveLength(4);
+    for (const p of made) {
+      const d = s.cardDefs[s.cardOf[p.id]!]!;
+      expect(d.isToken).toBe(true);
+      expect(d.cardTypes).toEqual(expect.arrayContaining(['creature', 'artifact']));
+      expect(d.subtypes).toEqual(['Soldier']);
+      expect(d.colors).toEqual([]);
+      expect(d.power).toBe(1);
+      expect(d.toughness).toBe(1);
+    }
+    let r = freshGame({ p1Hand: ['Revel of the Fallen God'], p1Board: ['Mountain', 'Mountain', 'Mountain', 'Mountain', 'Mountain', 'Forest', 'Forest'] });
+    r = play(r, 'p1', { type: 'castSpell', card: handCard(r, 'p1', 'Revel of the Fallen God') }).state;
+    const satyrs = r.players.p1.battlefield.filter((p) => r.cardDefs[r.cardOf[p.id]!]?.isToken);
+    expect(satyrs).toHaveLength(4);
+    for (const p of satyrs) {
+      const d = r.cardDefs[r.cardOf[p.id]!]!;
+      expect(d.colors.sort()).toEqual(['G', 'R']);
+      expect(d.subtypes).toEqual(['Satyr']);
+      expect(d.keywords).toContain('haste');
+      expect(d.cardTypes).not.toContain('artifact');
+    }
   });
 });
 
