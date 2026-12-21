@@ -1,0 +1,30 @@
+{
+  "name": "magic-tcg",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "tsc -b packages/engine packages/cards packages/protocol packages/server && tsc -p packages/client/tsconfig.json && vite build packages/client && node scripts/build-sw.mjs",
+    "build:server": "tsc -b packages/engine packages/cards packages/protocol packages/server",
+    "build:light": "node scripts/build-light.mjs",
+    "android:assets": "node scripts/build-android-assets.mjs",
+    "android:apk": "node scripts/build-android.mjs",
+    "clean": "tsc -b --clean packages/engine packages/cards packages/protocol packages/server",
+    "dev": "node scripts/dev.mjs",
+    "start": "node packages/server/dist/index.js",
+    "cards:build": "node scripts/build-card-data.mjs",
+    "cards:assets": "node scripts/sync-card-assets.mjs",
+    "cards:sync": "npm run cards:build && npm run cards:assets",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc -p tsconfig.test.json && tsc -p packages/client/tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "~5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

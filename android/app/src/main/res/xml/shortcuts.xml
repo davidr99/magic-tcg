@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="play"
+        android:shortcutLongLabel="@string/shortcut_play_long"
+        android:shortcutShortLabel="@string/shortcut_play_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="magictcg://play"
+            android:targetClass="com.magictcg.local.MainActivity"
+            android:targetPackage="com.magictcg.local" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="builder"
+        android:shortcutLongLabel="@string/shortcut_builder_long"
+        android:shortcutShortLabel="@string/shortcut_builder_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="magictcg://builder"
+            android:targetClass="com.magictcg.local.MainActivity"
+            android:targetPackage="com.magictcg.local" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="collection"
+        android:shortcutLongLabel="@string/shortcut_collection_long"
+        android:shortcutShortLabel="@string/shortcut_collection_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="magictcg://collection"
+            android:targetClass="com.magictcg.local.MainActivity"
+            android:targetPackage="com.magictcg.local" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="shop"
+        android:shortcutLongLabel="@string/shortcut_shop_long"
+        android:shortcutShortLabel="@string/shortcut_shop_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="magictcg://shop"
+            android:targetClass="com.magictcg.local.MainActivity"
+            android:targetPackage="com.magictcg.local" />
+    </shortcut>
+</shortcuts>

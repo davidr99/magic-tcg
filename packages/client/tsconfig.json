@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "jsxImportSource": "preact",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "noFallthroughCasesInSwitch": true,
+    "types": ["vite/client", "node"],
+    "paths": {
+      "@magic-tcg/engine": ["../engine/src/index.ts"],
+      "@magic-tcg/cards": ["../cards/src/index.ts"],
+      "@magic-tcg/protocol": ["../protocol/src/index.ts"]
+    }
+  },
+  "include": ["src", "vite.config.ts"]
+}

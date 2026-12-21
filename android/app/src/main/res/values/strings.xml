@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Magic TCG</string>
+    <string name="splash_title">Magic TCG</string>
+    <string name="splash_tagline">BATTLE ARENA · OFFLINE</string>
+    <string name="splash_loading">Shuffling your library…</string>
+    <string name="splash_error">Could not load the game.\nTap to try again.</string>
+
+    <string name="shortcut_play_short">Play offline</string>
+    <string name="shortcut_play_long">Play offline vs Computer</string>
+    <string name="shortcut_builder_short">Deck Builder</string>
+    <string name="shortcut_builder_long">Open Deck Builder</string>
+    <string name="shortcut_collection_short">Collection</string>
+    <string name="shortcut_collection_long">Open your Collection</string>
+    <string name="shortcut_shop_short">Shop &amp; Packs</string>
+    <string name="shortcut_shop_long">Open Shop &amp; Packs</string>
+</resources>

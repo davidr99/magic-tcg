@@ -1,0 +1,149 @@
+// Human-readable log lines for engine events.
+import type { GameEvent, PlayerId, PlayerView } from '@magic-tcg/engine';
+import { cardName } from './cards';
+
+export interface LogCtx {
+  me: PlayerId;
+  names: Record<PlayerId, string>;
+  permNames: Map<string, string>;
+}
+
+export interface LogLine {
+  id: number;
+  text: string;
+  kind: 'neutral' | 'turn' | 'draw' | 'play' | 'attack' | 'damage' | 'destroy' | 'life' | 'good' | 'bad' | 'system';
+}
+
+export function refreshLogNames(view: PlayerView, ctx: LogCtx): void {
+  for (const p of ['p1', 'p2'] as const) {
+    for (const b of view.players[p].battlefield) ctx.permNames.set(b.id, cardName(b.cardId, view.defs));
+  }
+  for (const s of view.stack) ctx.permNames.set(s.instanceId, s.name);
+}
+
+function who(ctx: LogCtx, p: PlayerId): string {
+  return p === ctx.me ? 'You' : ctx.names[p] || (p === 'p1' ? 'Player 1' : 'Player 2');
+}
+
+/** Conjugate a base verb for "You" (base form) or a named third-person subject. */
+function verb(ctx: LogCtx, p: PlayerId, base: string): string {
+  if (p === ctx.me) return base;
+  if (base === 'go') return 'goes';
+  if (base.endsWith('y') && !/[aeiou]y$/.test(base)) return `${base.slice(0, -1)}ies`;
+  if (/(s|sh|ch|x|z|o)$/.test(base)) return `${base}es`;
+  return `${base}s`;
+}
+
+/** Possessive for a player: "your" for the viewer, "Alice's" for anyone else. */
+function possessive(ctx: LogCtx, p: PlayerId): string {
+  return p === ctx.me ? 'your' : `${who(ctx, p)}'s`;
+}
+
+function permName(ctx: LogCtx, id: string | undefined): string {
+  if (!id) return 'something';
+  if (id === 'p1' || id === 'p2') return who(ctx, id);
+  return ctx.permNames.get(id) ?? cardName(id);
+}
+
+/** Describe one engine event, or return null when it should not clutter the log. */
+export function describeEvent(e: GameEvent, ctx: LogCtx): { text: string; kind: LogLine['kind'] } | null {
+  switch (e.type) {
+    case 'gameCreated':
+      return { text: `A new game begins. ${who(ctx, e.firstPlayer)} ${verb(ctx, e.firstPlayer, 'go')} first (${e.life} life).`, kind: 'turn' };
+    case 'keptHand':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'keep')} ${e.mulligans ? `a mulligan hand (${e.mulligans})` : 'an opening hand'}.`, kind: 'neutral' };
+    case 'mulliganTaken':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'take')} a mulligan (${e.count}).`, kind: 'neutral' };
+    case 'turnStarted': {
+      const subject = who(ctx, e.player);
+      return { text: subject === 'You' ? `Turn ${e.turn} — Your turn.` : `Turn ${e.turn} — ${subject}'s turn.`, kind: 'turn' };
+    }
+    case 'turnEnded':
+    case 'stepChanged':
+    case 'manaPaid':
+    case 'combatDamageDone':
+    case 'tokenCreated':
+    case 'permanentAttached':
+    case 'choiceRequested':
+    case 'choiceResolved':
+    case 'libraryShuffled':
+    case 'scryed':
+    case 'spellResolved':
+      return null;
+    case 'cardsDrawn': {
+      if (e.player === ctx.me && e.cards.length > 0) {
+        return { text: `You draw ${e.cards.map((id) => cardName(id)).join(', ')}.`, kind: 'draw' };
+      }
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'draw')} ${e.count} card${e.count === 1 ? '' : 's'}.`, kind: 'draw' };
+    }
+    case 'cardDiscarded':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'discard')} ${cardName(e.card)}.`, kind: 'destroy' };
+    case 'cardsMoved': {
+      if (e.from === 'library' && e.to === 'graveyard') return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'mill')} ${e.count} card${e.count === 1 ? '' : 's'}.`, kind: 'destroy' };
+      if (e.from === 'graveyard' && e.to === 'hand') return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'return')} ${e.cards.map((id) => cardName(id)).join(', ') || 'a card'} to hand.`, kind: 'play' };
+      if (e.to === 'library' && e.from === 'hand') return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'put')} ${e.count} card${e.count === 1 ? '' : 's'} on the bottom of their library.`, kind: 'neutral' };
+      return null;
+    }
+    case 'searched':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'search')} their library${e.card ? ` for ${cardName(e.card)}` : ''}${e.to === 'battlefield' ? ' and puts it onto the battlefield tapped' : ' and puts it into their hand'}.`, kind: 'play' };
+    case 'landPlayed':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'play')} ${cardName(e.card)}.`, kind: 'play' };
+    case 'spellCast':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'cast')} ${cardName(e.card)}${e.targets.length ? ` targeting ${e.targets.map((t) => permName(ctx, t)).join(' and ')}` : ''}.`, kind: 'play' };
+    case 'abilityActivated':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'activate')} ${e.name}${e.targets.length ? ` targeting ${e.targets.map((t) => permName(ctx, t)).join(' and ')}` : ''}.`, kind: 'play' };
+    case 'spellCountered':
+      return { text: `${cardName(e.card)} is countered.`, kind: 'destroy' };
+    case 'spellFizzled':
+      return { text: `${cardName(e.card)} fizzles (its target is gone).`, kind: 'neutral' };
+    case 'permanentEntered':
+      if (e.token) return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'create')} ${permName(ctx, e.permanentId)}.`, kind: 'play' };
+      return { text: `${cardName(e.card)} enters the battlefield${e.tapped ? ' tapped' : ''}.`, kind: 'play' };
+    case 'permanentLeft': {
+      const name = permName(ctx, e.permanentId);
+      if (e.to === 'graveyard') {
+        if (e.token) return { text: `${name} ceases to exist.`, kind: 'destroy' };
+        const verbText = e.reason === 'sacrifice' ? 'is sacrificed' : e.reason === 'destroy' || e.reason === 'damage' || e.reason === 'toughness' ? 'dies' : 'is put into the graveyard';
+        return { text: `${name} ${verbText}.`, kind: 'destroy' };
+      }
+      if (e.to === 'exile') return { text: `${name} is exiled.`, kind: 'destroy' };
+      if (e.to === 'hand') return { text: `${name} returns to ${possessive(ctx, e.owner)} hand.`, kind: 'neutral' };
+      return null;
+    }
+    case 'lifeGained':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'gain')} ${e.amount} life (${e.total}).`, kind: e.player === ctx.me ? 'good' : 'bad' };
+    case 'lifeLost':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'lose')} ${e.amount} life (${e.total}).`, kind: e.player === ctx.me ? 'bad' : 'good' };
+    case 'damageDealt': {
+      const src = e.source ? permName(ctx, e.source) : null;
+      const tgt = permName(ctx, e.target);
+      const subject = src ? `${src} deals` : 'Something deals';
+      return { text: `${subject} ${e.amount} damage to ${tgt === 'You' ? 'you' : tgt}.`, kind: 'damage' };
+    }
+    case 'creatureDestroyed':
+      return null;
+    case 'attacked':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'attack')} with ${e.attackers.map((id) => permName(ctx, id)).join(', ') || 'no creatures'}.`, kind: 'attack' };
+    case 'blocked': {
+      const entries = Object.entries(e.blocks);
+      if (entries.length === 0) return null;
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'block')}: ${entries.map(([b, a]) => `${permName(ctx, b)} blocks ${permName(ctx, a)}`).join('; ')}.`, kind: 'attack' };
+    }
+    case 'turnLimitReached':
+      return { text: 'The turn limit was reached.', kind: 'system' };
+    case 'gameEnded':
+      return { text: `${who(ctx, e.winner)} ${verb(ctx, e.winner, 'win')} (${endReasonText(e.reason)}).`, kind: 'turn' };
+    default:
+      return null;
+  }
+}
+
+export function endReasonText(reason: string, youWon = true): string {
+  switch (reason) {
+    case 'life': return youWon ? 'Your opponent was reduced to 0 life.' : 'You were reduced to 0 life.';
+    case 'deckOut': return youWon ? 'Your opponent could not draw from an empty library.' : 'You could not draw from an empty library.';
+    case 'concede': return youWon ? 'Your opponent conceded.' : 'You conceded the game.';
+    case 'turnLimit': return 'The turn limit was reached — the healthier planeswalker wins.';
+    default: return 'The game is over.';
+  }
+}

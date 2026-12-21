@@ -1,0 +1,27 @@
+{
+  "name": "@magic-tcg/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/server.js",
+  "types": "./dist/server.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@magic-tcg/cards": "0.1.0",
+    "@magic-tcg/engine": "0.1.0",
+    "@magic-tcg/protocol": "0.1.0",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.1"
+  }
+}

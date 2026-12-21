@@ -1,0 +1,130 @@
+{
+  "cards": [
+    { "name": "Plains", "mana": { "colors": ["W"] } },
+    { "name": "Island", "mana": { "colors": ["U"] } },
+    { "name": "Swamp", "mana": { "colors": ["B"] } },
+    { "name": "Mountain", "mana": { "colors": ["R"] } },
+    { "name": "Forest", "mana": { "colors": ["G"] } },
+    { "name": "Wastes", "mana": { "colors": ["C"] } },
+    {
+      "name": "Evolving Wilds", "entersTapped": true,
+      "activated": [{ "name": "Search for a basic land", "cost": { "tap": true, "sacrifice": true }, "effects": [{ "kind": "searchLand", "count": 1, "tapped": true }] }]
+    },
+    {
+      "name": "Terramorphic Expanse",
+      "activated": [{ "name": "Search for a basic land", "cost": { "tap": true, "sacrifice": true }, "effects": [{ "kind": "searchLand", "count": 1, "tapped": true }] }]
+    },
+
+    { "name": "Monastery Swiftspear", "keywords": ["haste", "prowess"] },
+    {
+      "name": "Fanatical Firebrand", "keywords": ["haste"],
+      "activated": [{ "name": "Throw at target", "cost": { "tap": true, "sacrifice": true }, "targets": ["anyTarget"], "effects": [{ "kind": "damage", "target": "chosen0", "amount": 1 }] }]
+    },
+    { "name": "Viashino Pyromancer", "targets": [{ "for": "etb", "kind": "player" }], "etb": [{ "kind": "damage", "target": "chosen0", "amount": 2 }] },
+    { "name": "Borderland Marauder", "attackTrigger": [{ "kind": "pump", "target": "self", "power": 2, "toughness": 0 }] },
+    {
+      "name": "Cunning Sparkmage", "keywords": ["haste"],
+      "activated": [{ "name": "Spark", "cost": { "tap": true }, "targets": ["anyTarget"], "effects": [{ "kind": "damage", "target": "chosen0", "amount": 1 }] }]
+    },
+    { "name": "Lightning Bolt", "targets": [{ "for": "spell", "kind": "anyTarget" }], "spellEffects": [{ "kind": "damage", "target": "chosen0", "amount": 3 }] },
+    { "name": "Shock", "targets": [{ "for": "spell", "kind": "anyTarget" }], "spellEffects": [{ "kind": "damage", "target": "chosen0", "amount": 2 }] },
+    { "name": "Incinerate", "targets": [{ "for": "spell", "kind": "anyTarget" }], "spellEffects": [{ "kind": "damage", "target": "chosen0", "amount": 3 }] },
+    { "name": "Lightning Strike", "targets": [{ "for": "spell", "kind": "anyTarget" }], "spellEffects": [{ "kind": "damage", "target": "chosen0", "amount": 3 }] },
+    { "name": "Lava Spike", "targets": [{ "for": "spell", "kind": "opponent" }], "spellEffects": [{ "kind": "damage", "target": "chosen0", "amount": 3 }] },
+
+    { "name": "Wind Drake", "keywords": ["flying"] },
+    { "name": "Cloudkin Seer", "keywords": ["flying"], "etb": [{ "kind": "draw", "player": "you", "count": 1 }] },
+    { "name": "Man-o'-War", "targets": [{ "for": "etb", "kind": "creature" }], "etb": [{ "kind": "returnToHand", "target": "chosen0" }] },
+    { "name": "Air Elemental", "keywords": ["flying"] },
+    { "name": "Opt", "spellEffects": [{ "kind": "scry", "player": "you", "count": 1 }, { "kind": "draw", "player": "you", "count": 1 }] },
+    { "name": "Preordain", "spellEffects": [{ "kind": "scry", "player": "you", "count": 2 }, { "kind": "draw", "player": "you", "count": 1 }] },
+    { "name": "Unsummon", "targets": [{ "for": "spell", "kind": "creature" }], "spellEffects": [{ "kind": "returnToHand", "target": "chosen0" }] },
+    { "name": "Essence Scatter", "targets": [{ "for": "spell", "kind": "creatureSpell" }], "spellEffects": [{ "kind": "counterSpell", "target": "chosen0" }] },
+    { "name": "Cancel", "targets": [{ "for": "spell", "kind": "spell" }], "spellEffects": [{ "kind": "counterSpell", "target": "chosen0" }] },
+    { "name": "Counterspell", "targets": [{ "for": "spell", "kind": "spell" }], "spellEffects": [{ "kind": "counterSpell", "target": "chosen0" }] },
+    { "name": "Negate", "targets": [{ "for": "spell", "kind": "noncreatureSpell" }], "spellEffects": [{ "kind": "counterSpell", "target": "chosen0" }] },
+    { "name": "Mana Leak", "targets": [{ "for": "spell", "kind": "spell" }], "spellEffects": [{ "kind": "counterUnlessPay", "target": "chosen0", "amount": 3 }] },
+    { "name": "Divination", "spellEffects": [{ "kind": "draw", "player": "you", "count": 2 }] },
+
+    { "name": "Vampire Nighthawk", "keywords": ["flying", "deathtouch", "lifelink"] },
+    { "name": "Gravedigger", "targets": [{ "for": "etb", "kind": "creatureInYourGraveyard" }], "etb": [{ "kind": "returnFromGraveyardToHand", "target": "chosen0" }] },
+    { "name": "Phyrexian Rager", "etb": [{ "kind": "draw", "player": "you", "count": 1 }, { "kind": "loseLife", "player": "you", "amount": 1 }] },
+    { "name": "Ravenous Rats", "etb": [{ "kind": "discard", "player": "opponent", "count": 1 }] },
+    { "name": "Murder", "targets": [{ "for": "spell", "kind": "creature" }], "spellEffects": [{ "kind": "destroy", "target": "chosen0" }] },
+    { "name": "Doom Blade", "targets": [{ "for": "spell", "kind": "nonblackCreature" }], "spellEffects": [{ "kind": "destroy", "target": "chosen0" }] },
+    { "name": "Sign in Blood", "targets": [{ "for": "spell", "kind": "player" }], "spellEffects": [{ "kind": "draw", "player": "chosen0", "count": 2 }, { "kind": "loseLife", "player": "chosen0", "amount": 2 }] },
+    { "name": "Mind Rot", "targets": [{ "for": "spell", "kind": "player" }], "spellEffects": [{ "kind": "discard", "player": "chosen0", "count": 2 }] },
+    { "name": "Disfigure", "targets": [{ "for": "spell", "kind": "creature" }], "spellEffects": [{ "kind": "pump", "target": "chosen0", "power": -2, "toughness": -2 }] },
+    { "name": "Unholy Strength", "targets": [{ "for": "spell", "kind": "creature" }], "static": [{ "kind": "attachedPump", "power": 2, "toughness": 1 }] },
+
+    { "name": "Llanowar Elves", "mana": { "colors": ["G"] } },
+    { "name": "Elvish Mystic", "mana": { "colors": ["G"] } },
+    { "name": "Giant Spider", "keywords": ["reach"] },
+    { "name": "Giant Growth", "targets": [{ "for": "spell", "kind": "creature" }], "spellEffects": [{ "kind": "pump", "target": "chosen0", "power": 3, "toughness": 3 }] },
+    { "name": "Titanic Growth", "targets": [{ "for": "spell", "kind": "creature" }], "spellEffects": [{ "kind": "pump", "target": "chosen0", "power": 4, "toughness": 4 }] },
+    { "name": "Rampant Growth", "spellEffects": [{ "kind": "searchLand", "count": 1, "tapped": true }] },
+    { "name": "Prey Upon", "targets": [{ "for": "spell", "kind": "creatureYouControl" }, { "for": "spell", "kind": "opponentCreature" }], "spellEffects": [{ "kind": "fight", "a": "chosen0", "b": "chosen1" }] },
+    { "name": "Naturalize", "targets": [{ "for": "spell", "kind": "artifactOrEnchantment" }], "spellEffects": [{ "kind": "destroy", "target": "chosen0" }] },
+
+    { "name": "Ajani's Pridemate", "lifeGainTrigger": [{ "kind": "addCounters", "target": "self", "count": 1 }] },
+    { "name": "Mesa Unicorn", "keywords": ["lifelink"] },
+    { "name": "Serra Angel", "keywords": ["flying", "vigilance"] },
+    { "name": "Pacifism", "targets": [{ "for": "spell", "kind": "creature" }], "static": [{ "kind": "attachedCantAttackOrBlock" }] },
+    { "name": "Raise the Alarm", "spellEffects": [{ "kind": "createTokens", "count": 2, "power": 1, "toughness": 1, "colors": ["W"], "subtypes": ["Soldier"] }] },
+    { "name": "Revitalize", "spellEffects": [{ "kind": "gainLife", "player": "you", "amount": 3 }, { "kind": "draw", "player": "you", "count": 1 }] },
+    { "name": "Disenchant", "targets": [{ "for": "spell", "kind": "artifactOrEnchantment" }], "spellEffects": [{ "kind": "destroy", "target": "chosen0" }] },
+    { "name": "Wrath of God", "spellEffects": [{ "kind": "destroy", "target": "allCreatures" }] },
+    { "name": "Swords to Plowshares", "targets": [{ "for": "spell", "kind": "creature" }], "spellEffects": [{ "kind": "exile", "target": "chosen0", "controllerGainsLife": true }] },
+    { "name": "Glorious Anthem", "static": [{ "kind": "anthem", "scope": "you", "power": 1, "toughness": 1 }] },
+    { "name": "Holy Strength", "targets": [{ "for": "spell", "kind": "creature" }], "static": [{ "kind": "attachedPump", "power": 1, "toughness": 2 }] },
+    { "name": "Flight", "targets": [{ "for": "spell", "kind": "creature" }], "static": [{ "kind": "attachedPump", "power": 0, "toughness": 0, "keywords": ["flying"] }] },
+    { "name": "Unflinching Courage", "targets": [{ "for": "spell", "kind": "creature" }], "static": [{ "kind": "attachedPump", "power": 2, "toughness": 2, "keywords": ["trample", "lifelink"] }] }
+  ],
+  "decks": [
+    {
+      "id": "ember-legion", "name": "Ember Legion", "color": "R", "accent": "#e2543a",
+      "blurb": "Mono-red aggro: cheap hasty creatures, burn spells and Cunning Sparkmage pinging away.",
+      "cards": {
+        "Monastery Swiftspear": 4, "Fanatical Firebrand": 4, "Viashino Pyromancer": 4, "Borderland Marauder": 4, "Cunning Sparkmage": 4,
+        "Lightning Bolt": 4, "Shock": 4, "Incinerate": 4, "Lava Spike": 4,
+        "Mountain": 24
+      }
+    },
+    {
+      "id": "azure-tempest", "name": "Azure Tempest", "color": "U", "accent": "#3b82f6",
+      "blurb": "Mono-blue tempo: evasive flyers, bounce, card draw and countermagic to control the stack.",
+      "cards": {
+        "Wind Drake": 4, "Cloudkin Seer": 4, "Man-o'-War": 4, "Air Elemental": 4,
+        "Opt": 4, "Unsummon": 4, "Essence Scatter": 4, "Cancel": 4, "Divination": 4,
+        "Island": 24
+      }
+    },
+    {
+      "id": "grave-pact", "name": "Grave Pact", "color": "B", "accent": "#9b6dd6",
+      "blurb": "Mono-black midrange: removal, hand disruption, card advantage and lifelinking flyers.",
+      "cards": {
+        "Walking Corpse": 4, "Vampire Nighthawk": 4, "Gravedigger": 4, "Phyrexian Rager": 4, "Ravenous Rats": 4,
+        "Murder": 4, "Doom Blade": 4, "Sign in Blood": 4, "Mind Rot": 4, "Disfigure": 4,
+        "Swamp": 20
+      }
+    },
+    {
+      "id": "verdant-tide", "name": "Verdant Tide", "color": "G", "accent": "#37a35a",
+      "blurb": "Mono-green stompy: mana acceleration, giant creatures, combat tricks and land ramp.",
+      "cards": {
+        "Llanowar Elves": 4, "Grizzly Bears": 4, "Centaur Courser": 4, "Leatherback Baloth": 4, "Giant Spider": 4, "Craw Wurm": 4,
+        "Giant Growth": 4, "Rampant Growth": 4, "Prey Upon": 4, "Naturalize": 4,
+        "Forest": 20
+      }
+    },
+    {
+      "id": "radiant-host", "name": "Radiant Host", "color": "W", "accent": "#e9d8a6",
+      "blurb": "Mono-white weenie and lifegain: go wide with Soldiers, grow Ajani's Pridemate and finish with Serra Angel.",
+      "cards": {
+        "Elite Vanguard": 4, "Savannah Lions": 4, "Ajani's Pridemate": 4, "Mesa Unicorn": 4, "Serra Angel": 4,
+        "Pacifism": 4, "Raise the Alarm": 4, "Revitalize": 4, "Disenchant": 4, "Wrath of God": 2, "Swords to Plowshares": 2,
+        "Plains": 20
+      }
+    }
+  ]
+}

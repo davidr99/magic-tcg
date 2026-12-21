@@ -1,0 +1,416 @@
+// Turn flow, priority, stack resolution, combat and state-based cleanup.
+import type { GameEvent, GameState, Permanent, PlayerId, Step } from './types.js';
+import {
+  canAttackNow, defOf, effectivePower, effectiveToughness, findPermanent, hasKeyword, isCreatureCard,
+  keywordsOf, opponentOf,
+} from './core.js';
+import {
+  checkStateBasedActions, cleanupDiscard, clearEndOfTurnEffects, damagePermanent, damagePlayer, drawCards, endGame,
+  movePermToZone, putCardOntoBattlefield, runEffects,
+} from './effects.js';
+import { blockerBlockReason, hasInstantActions, hasPossibleBlockers, possibleAttackers } from './legal.js';
+
+function emit(events: GameEvent[], e: GameEvent): void {
+  events.push(e);
+}
+
+// ---------------------------------------------------------------------------
+// Priority and step flow
+// ---------------------------------------------------------------------------
+
+/** True when the priority holder has nothing meaningful to decide and may be auto-passed. */
+export function shouldAutoPass(state: GameState, p: PlayerId): boolean {
+  if (state.phase !== 'play' || state.priority !== p) return false;
+  const isActive = p === state.activePlayer;
+  const instants = hasInstantActions(state, p);
+
+  // The active player always chooses when to leave a main phase with an empty stack.
+  if (isActive && state.stack.length === 0 && (state.step === 'main1' || state.step === 'main2')) return false;
+
+  // Declaring attackers: the active player decides if any creature can attack.
+  if (isActive && state.step === 'declareAttackers' && state.combat === null) {
+    return !instants && possibleAttackers(state, p).length === 0;
+  }
+  // Declaring blockers: the defending player decides if any block is possible.
+  if (!isActive && state.step === 'declareBlockers' && state.combat && !state.combat.blocksDeclared) {
+    return !instants && !hasPossibleBlockers(state, p);
+  }
+  return !instants;
+}
+
+/** Apply one pass of priority for `p`, resolving the stack or advancing the step when both players pass. */
+export function doPass(state: GameState, p: PlayerId, events: GameEvent[]): void {
+  if (state.priority !== p) return;
+  if (state.consecutivePasses === 0) {
+    state.consecutivePasses = 1;
+    state.priority = opponentOf(p);
+    return;
+  }
+  state.consecutivePasses = 0;
+  if (state.stack.length > 0) {
+    resolveTopOfStack(state, events);
+    return;
+  }
+  advanceStep(state, events);
+}
+
+/** Run state-based actions and auto-pass until input is needed or the game ends. */
+export function settle(state: GameState, events: GameEvent[]): void {
+  let guard = 0;
+  while (guard++ < 500) {
+    if (state.phase !== 'play' || state.pending) return;
+    checkStateBasedActions(state, events);
+    if (state.phase !== 'play' || state.pending) return;
+    if (state.step === 'combatDamage') {
+      resolveCombatDamage(state, events);
+      if (state.phase !== 'play' || state.pending) return;
+      state.combat = null;
+      state.step = 'endCombat';
+      state.priority = state.activePlayer;
+      state.consecutivePasses = 0;
+      emit(events, { type: 'stepChanged', player: state.activePlayer, step: state.step, turn: state.turn });
+      continue;
+    }
+    if (!state.priority) return;
+    if (shouldAutoPass(state, state.priority)) {
+      doPass(state, state.priority, events);
+      continue;
+    }
+    return;
+  }
+}
+
+export function advanceStep(state: GameState, events: GameEvent[]): void {
+  if (state.phase !== 'play') return;
+  const prev = state.step;
+  const active = state.activePlayer;
+  switch (prev) {
+    case 'main1':
+      state.step = 'beginCombat';
+      break;
+    case 'beginCombat':
+      state.step = 'declareAttackers';
+      state.combat = null;
+      break;
+    case 'declareAttackers': {
+      if (!state.combat || state.combat.attackers.length === 0) {
+        state.combat = null;
+        state.step = 'endCombat';
+      } else {
+        state.step = 'declareBlockers';
+      }
+      break;
+    }
+    case 'declareBlockers': {
+      if (!state.combat || state.combat.attackers.length === 0) {
+        state.combat = null;
+        state.step = 'endCombat';
+      } else {
+        state.step = 'combatDamage';
+      }
+      break;
+    }
+    case 'combatDamage':
+      state.combat = null;
+      state.step = 'endCombat';
+      break;
+    case 'endCombat':
+      state.combat = null;
+      state.step = 'main2';
+      break;
+    case 'main2':
+      state.step = 'end';
+      break;
+    case 'end':
+      cleanupStep(state, events);
+      return;
+    default:
+      state.step = 'main1';
+      break;
+  }
+  state.consecutivePasses = 0;
+  emit(events, { type: 'stepChanged', player: active, step: state.step, turn: state.turn });
+  if (state.step === 'combatDamage') {
+    resolveCombatDamage(state, events);
+    if (state.phase !== 'play' || state.pending) return;
+    state.combat = null;
+    state.step = 'endCombat';
+    state.priority = active;
+    state.consecutivePasses = 0;
+    emit(events, { type: 'stepChanged', player: active, step: state.step, turn: state.turn });
+    return;
+  }
+  if (state.step === 'declareBlockers') state.priority = opponentOf(active);
+  else state.priority = active;
+}
+
+function cleanupStep(state: GameState, events: GameEvent[]): void {
+  const active = state.activePlayer;
+  emit(events, { type: 'turnEnded', player: active, turn: state.turn });
+  if (cleanupDiscard(state, active, events)) {
+    state.priority = null;
+    return;
+  }
+  clearEndOfTurnEffects(state);
+  beginNextTurn(state, events);
+}
+
+/** Called after a pending cleanup discard is completed. */
+export function finishCleanup(state: GameState, events: GameEvent[]): void {
+  clearEndOfTurnEffects(state);
+  if (state.phase === 'play') beginNextTurn(state, events);
+}
+
+export function beginNextTurn(state: GameState, events: GameEvent[]): void {
+  state.turn++;
+  if (state.turn > state.turnLimit) {
+    emit(events, { type: 'turnLimitReached' });
+    const p1 = state.players.p1, p2 = state.players.p2;
+    let winner: PlayerId;
+    if (p1.life !== p2.life) winner = p1.life > p2.life ? 'p1' : 'p2';
+    else if (p1.library.length !== p2.library.length) winner = p1.library.length > p2.library.length ? 'p1' : 'p2';
+    else winner = opponentOf(state.activePlayer);
+    endGame(state, winner, 'turnLimit', events);
+    return;
+  }
+  state.activePlayer = opponentOf(state.activePlayer);
+  const p = state.activePlayer;
+  const ps = state.players[p];
+  for (const perm of ps.battlefield) {
+    perm.tapped = false;
+    perm.summoningSick = false;
+    delete perm.abilityUses;
+  }
+  ps.landsPlayedThisTurn = 0;
+  state.step = 'main1';
+  state.combat = null;
+  state.consecutivePasses = 0;
+  state.priority = p;
+  emit(events, { type: 'turnStarted', player: p, turn: state.turn });
+  // The first player skips their draw on turn 1.
+  if (!(state.turn === 1 && p === state.firstPlayer)) {
+    drawCards(state, p, 1, events);
+  }
+  emit(events, { type: 'stepChanged', player: p, step: 'main1', turn: state.turn });
+}
+
+// ---------------------------------------------------------------------------
+// Stack resolution
+// ---------------------------------------------------------------------------
+
+export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
+  const item = state.stack.pop();
+  state.priority = state.activePlayer;
+  state.consecutivePasses = 0;
+  if (!item) return;
+  const def = defOf(state, item.card);
+  if (item.kind === 'spell') {
+    const isPermanent = def.cardTypes.includes('creature') || def.cardTypes.includes('artifact') || def.cardTypes.includes('enchantment');
+    if (isPermanent) {
+      const isAura = def.subtypes.some((s) => s.toLowerCase() === 'aura') || !!def.static?.some((s) => s.kind === 'attachedPump' || s.kind === 'attachedCantAttackOrBlock');
+      if (isAura) {
+        const targetId = item.targets[0];
+        const target = targetId ? findPermanent(state, targetId)?.perm : undefined;
+        if (!target) {
+          state.players[item.controller].graveyard.push(item.card);
+          emit(events, { type: 'spellFizzled', player: item.controller, card: def.id });
+          return;
+        }
+        putCardOntoBattlefield(state, item.card, item.controller, { events, auraTarget: target.id, runEtb: false });
+        emit(events, { type: 'spellResolved', player: item.controller, card: def.id });
+        return;
+      }
+      putCardOntoBattlefield(state, item.card, item.controller, { events, runEtb: false });
+      emit(events, { type: 'spellResolved', player: item.controller, card: def.id });
+      if (def.etb?.length) {
+        runEffects(state, { controller: item.controller, sourceId: item.card, stackItemId: item.id, targets: item.targets }, def.etb, 'finishResolution', events, 'spell');
+      }
+      return;
+    }
+    // Instant / sorcery: the card goes to the graveyard as the spell finishes resolving.
+    state.players[item.controller].graveyard.push(item.card);
+    emit(events, { type: 'spellResolved', player: item.controller, card: def.id });
+    if (def.spellEffects?.length) {
+      runEffects(state, { controller: item.controller, stackItemId: item.id, targets: item.targets }, def.spellEffects, 'finishResolution', events, 'spell');
+    }
+    return;
+  }
+  // Activated ability.
+  const ability = def.activated?.[item.abilityIndex ?? -1];
+  if (ability) {
+    runEffects(state, { controller: item.controller, sourceId: item.card, stackItemId: item.id, targets: item.targets }, ability.effects, 'finishResolution', events, 'ability');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Declaring attackers and blockers (called by the action dispatcher)
+// ---------------------------------------------------------------------------
+
+export function performDeclareAttackers(state: GameState, player: PlayerId, attackers: string[], events: GameEvent[]): void {
+  const combat = { attackers: [...attackers], blocks: {}, blocksDeclared: false, damageDone: false };
+  state.combat = combat;
+  for (const id of attackers) {
+    const perm = findPermanent(state, id)?.perm;
+    if (!perm) continue;
+    if (!hasKeyword(state, perm, 'vigilance')) perm.tapped = true;
+  }
+  emit(events, { type: 'attacked', player, attackers: [...attackers] });
+  // Attack triggers are non-targeted and resolve immediately.
+  for (const id of attackers) {
+    const perm = findPermanent(state, id)?.perm;
+    if (!perm) continue;
+    const def = defOf(state, id);
+    if (def.attackTrigger?.length) {
+      runEffects(state, { controller: player, sourceId: id, targets: [] }, def.attackTrigger, 'none', events, 'ability');
+      if (state.pending) break;
+    }
+  }
+  state.priority = opponentOf(player);
+  state.consecutivePasses = 0;
+}
+
+export function performDeclareBlockers(state: GameState, player: PlayerId, blocks: Record<string, string>, events: GameEvent[]): void {
+  if (!state.combat) return;
+  state.combat.blocks = { ...blocks };
+  state.combat.blocksDeclared = true;
+  emit(events, { type: 'blocked', player, blocks: { ...blocks } });
+  state.priority = opponentOf(player);
+  state.consecutivePasses = 0;
+}
+
+// ---------------------------------------------------------------------------
+// Combat damage
+// ---------------------------------------------------------------------------
+
+export function resolveCombatDamage(state: GameState, events: GameEvent[]): void {
+  const combat = state.combat;
+  if (!combat || combat.damageDone) return;
+  const active = state.activePlayer;
+  const defender = opponentOf(active);
+  const attackerIds = combat.attackers.filter((id) => {
+    const p = findPermanent(state, id)?.perm;
+    return !!p && p.controller === active && isCreatureCard(defOf(state, p.id));
+  });
+  if (attackerIds.length === 0) {
+    combat.damageDone = true;
+    emit(events, { type: 'combatDamageDone', player: active });
+    return;
+  }
+  const participantIds = new Set<string>(attackerIds);
+  for (const [b, a] of Object.entries(combat.blocks)) {
+    if (!attackerIds.includes(a)) continue;
+    const bp = findPermanent(state, b)?.perm;
+    if (bp && bp.controller === defender) participantIds.add(b);
+  }
+  const hasFirst = [...participantIds].some((id) => {
+    const p = findPermanent(state, id)?.perm;
+    if (!p) return false;
+    const kws = keywordsOf(state, p);
+    return kws.has('firstStrike') || kws.has('doubleStrike');
+  });
+  if (hasFirst && !combat.firstStrikeRoundDone) {
+    combat.firstStrikeRoundDone = true;
+    dealCombatRound(state, events, combat, true);
+    checkStateBasedActions(state, events);
+    if (state.phase !== 'play' || state.pending) {
+      combat.damageDone = true;
+      return;
+    }
+    dealCombatRound(state, events, combat, false);
+    checkStateBasedActions(state, events);
+  } else {
+    dealCombatRound(state, events, combat, false);
+    checkStateBasedActions(state, events);
+  }
+  combat.damageDone = true;
+  emit(events, { type: 'combatDamageDone', player: active });
+}
+
+function eligibleForRound(perm: Permanent, state: GameState, firstRound: boolean): boolean {
+  const kws = keywordsOf(state, perm);
+  const first = kws.has('firstStrike') || kws.has('doubleStrike');
+  const normal = !kws.has('firstStrike') || kws.has('doubleStrike');
+  return firstRound ? first : normal;
+}
+
+function dealCombatRound(state: GameState, events: GameEvent[], combat: NonNullable<GameState['combat']>, firstRound: boolean): void {
+  const active = state.activePlayer;
+  const defender = opponentOf(active);
+
+  // Attacking creatures deal damage.
+  for (const attackerId of combat.attackers) {
+    const attacker = findPermanent(state, attackerId)?.perm;
+    if (!attacker || attacker.controller !== active) continue;
+    if (!eligibleForRound(attacker, state, firstRound)) continue;
+    const power = effectivePower(state, attacker);
+    if (power <= 0) continue;
+
+    // A creature that was ever blocked stays blocked even if its blockers have left.
+    const assignedBlockers = Object.entries(combat.blocks).filter(([, a]) => a === attackerId).map(([b]) => b);
+    const aliveBlockers = assignedBlockers
+      .map((b) => findPermanent(state, b)?.perm)
+      .filter((p): p is Permanent => !!p && p.controller === defender && isCreatureCard(defOf(state, p.id)));
+
+    if (aliveBlockers.length === 0) {
+      // Unblocked, or blocked creatures all left before this damage round.
+      const aKws = keywordsOf(state, attacker);
+      const wasBlocked = assignedBlockers.length > 0;
+      if (!wasBlocked || aKws.has('trample')) {
+        damagePlayer(state, defender, power, attackerId, active, 'combat', events);
+      }
+      continue;
+    }
+
+    const aKws = keywordsOf(state, attacker);
+    // Deterministic damage assignment order: weakest blockers first. Without trample all damage
+    // must be assigned to the blockers (the last blocker takes any leftover); with trample only
+    // lethal damage is assigned to each blocker and the rest goes to the defending player.
+    aliveBlockers.sort((a, b) => effectiveToughness(state, a) - effectiveToughness(state, b) || a.id.localeCompare(b.id));
+    let remaining = power;
+    for (let i = 0; i < aliveBlockers.length && remaining > 0; i++) {
+      const blocker = aliveBlockers[i]!;
+      const isLast = i === aliveBlockers.length - 1;
+      const tough = effectiveToughness(state, blocker);
+      const lethalNeeded = aKws.has('deathtouch') ? 1 : Math.max(0, tough - blocker.damage);
+      let assign: number;
+      if (!isLast) assign = Math.min(remaining, Math.max(1, lethalNeeded));
+      else if (aKws.has('trample')) assign = Math.min(remaining, Math.max(0, lethalNeeded));
+      else assign = remaining;
+      if (assign <= 0) continue;
+      damagePermanent(state, blocker, assign, attackerId, active, 'combat', events);
+      remaining -= assign;
+    }
+    if (remaining > 0 && aKws.has('trample')) {
+      damagePlayer(state, defender, remaining, attackerId, active, 'combat', events);
+    }
+  }
+
+  // Blocking creatures deal damage to the attackers they block.
+  for (const [blockerId, attackerId] of Object.entries(combat.blocks)) {
+    const blocker = findPermanent(state, blockerId)?.perm;
+    if (!blocker || blocker.controller !== defender) continue;
+    if (!eligibleForRound(blocker, state, firstRound)) continue;
+    const attacker = findPermanent(state, attackerId)?.perm;
+    if (!attacker || attacker.controller !== active) continue;
+    if (!combat.attackers.includes(attackerId)) continue;
+    const power = effectivePower(state, blocker);
+    if (power <= 0) continue;
+    damagePermanent(state, attacker, power, blockerId, defender, 'combat', events);
+  }
+}
+
+/** Exported for tests: check whether a creature would be destroyed by lethal damage right now. */
+export function isLethallyDamaged(state: GameState, perm: Permanent): boolean {
+  const tough = effectiveToughness(state, perm);
+  return perm.damage >= tough || !!perm.deathtouchDamage || tough <= 0;
+}
+
+/** Convenience helper for moving a creature that blocks; used by the bot. */
+export function canCreatureBlock(state: GameState, blockerId: string, attackerId: string): boolean {
+  return blockerBlockReason(state, blockerId, attackerId) === null;
+}
+
+/** Debug helper for tests. */
+export function _canAttack(state: GameState, perm: Permanent): boolean {
+  return canAttackNow(state, perm);
+}

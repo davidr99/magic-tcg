@@ -1,0 +1,533 @@
+// Heuristic computer opponent. It only picks from the engine's legal actions and
+// answers pending choices, so it always plays by the same rules as a human.
+import {
+  applyAction, canAttackNow, canBlockNow, defOf, effectivePower, effectiveToughness, findPermanent, getLegalActions, hasKeyword,
+  keywordsOf, manaSources, opponentOf, blockerBlockReason,
+  type Action, type CardDef, type GameState, type PlayerId, type PendingChoice,
+} from '@magic-tcg/engine';
+
+export const COMPUTER_NAME = 'Arcane AI';
+export type BotDifficulty = 'easy' | 'normal' | 'hard';
+export type BotRng = () => number;
+
+function hash(state: GameState, salt: number): number {
+  let x = (state.rng ^ Math.imul(state.turn + 1, 2654435761) ^ Math.imul(salt, 40503)) >>> 0;
+  x ^= x << 13; x >>>= 0;
+  x ^= x >>> 17;
+  x ^= x << 5; x >>>= 0;
+  return x / 4294967296;
+}
+
+function handLands(state: GameState, player: PlayerId): number {
+  return state.players[player].hand.filter((id) => defOf(state, id).cardTypes.includes('land')).length;
+}
+
+function cardValue(state: GameState, instanceId: string): number {
+  const d = defOf(state, instanceId);
+  if (d.cardTypes.includes('creature')) return 2 + (d.power ?? 0) + (d.toughness ?? 0) + (d.keywords.length * 0.5);
+  if (d.cardTypes.includes('land')) return 1.2;
+  return 1.5 + d.manaValue * 0.4;
+}
+
+function answerChoice(state: GameState, player: PlayerId, pending: PendingChoice, difficulty: BotDifficulty): Action {
+  const eff = pending.resume.effect;
+  if (pending.kind === 'cards') {
+    const cands = pending.candidates ?? [];
+    const min = pending.min ?? 0;
+    const max = pending.max ?? cands.length;
+    let chosen: string[] = [];
+    if (eff.kind === 'scry') {
+      const lands = handLands(state, player);
+      for (const c of cands) {
+        const d = defOf(state, c.instanceId);
+        const isLand = d.cardTypes.includes('land');
+        if ((isLand && lands >= 5) || (!isLand && d.manaValue >= 6 && lands < 2 && difficulty !== 'easy')) chosen.push(c.instanceId);
+      }
+      chosen = chosen.slice(0, max);
+    } else if (eff.kind === 'searchLand') {
+      // Pick a basic land that produces a colour we already have cards for (prefer on-colour duals later).
+      const colors = new Set<string>();
+      for (const id of state.players[player].hand) {
+        const d = defOf(state, id);
+        for (const c of d.colors) colors.add(c);
+      }
+      const ranked = [...cands].sort((a, b) => {
+        const da = defOf(state, a.instanceId), db = defOf(state, b.instanceId);
+        const ca = (da.mana?.colors ?? []).filter((c) => colors.has(c)).length;
+        const cb = (db.mana?.colors ?? []).filter((c) => colors.has(c)).length;
+        return cb - ca;
+      });
+      chosen = ranked.slice(0, Math.max(min, 1)).map((c) => c.instanceId);
+    } else if (eff.kind === 'mulliganBottom') {
+      const lands = handLands(state, player);
+      const ranked = [...cands].sort((a, b) => {
+        const da = defOf(state, a.instanceId), db = defOf(state, b.instanceId);
+        const aLand = da.cardTypes.includes('land'), bLand = db.cardTypes.includes('land');
+        const sa = aLand ? (lands > 4 ? 5 : -1) : da.manaValue;
+        const sb = bLand ? (lands > 4 ? 5 : -1) : db.manaValue;
+        return sb - sa;
+      });
+      chosen = ranked.slice(0, max).map((c) => c.instanceId);
+    } else {
+      // Discard: excess lands first, otherwise the most expensive cards.
+      const lands = handLands(state, player);
+      const ranked = [...cands].sort((a, b) => {
+        const da = defOf(state, a.instanceId), db = defOf(state, b.instanceId);
+        const aLand = da.cardTypes.includes('land'), bLand = db.cardTypes.includes('land');
+        const sa = aLand ? (lands > 4 ? 100 + lands : 0) : 10 + da.manaValue;
+        const sb = bLand ? (lands > 4 ? 100 + lands : 0) : 10 + db.manaValue;
+        return sb - sa;
+      });
+      chosen = ranked.slice(0, min).map((c) => c.instanceId);
+    }
+    if (chosen.length < min) {
+      for (const c of cands) {
+        if (chosen.length >= min) break;
+        if (!chosen.includes(c.instanceId)) chosen.push(c.instanceId);
+      }
+    }
+    if (chosen.length > max) chosen = chosen.slice(0, max);
+    return { type: 'resolveChoice', choiceId: pending.id, selected: chosen };
+  }
+  if (pending.kind === 'yesNo') {
+    if (eff.kind === 'counterUnlessPay') {
+      const parsed = eff.amount;
+      // Pay if we can afford it and the spell is worth saving; the engine auto-taps lands.
+      const sources = manaSources(state, eff.player).length;
+      return { type: 'resolveChoice', choiceId: pending.id, yes: sources >= parsed };
+    }
+    return { type: 'resolveChoice', choiceId: pending.id, yes: false };
+  }
+  return { type: 'resolveChoice', choiceId: pending.id, option: 0 };
+}
+
+function wantsKeep(state: GameState, player: PlayerId, difficulty: BotDifficulty): boolean {
+  const hand = state.players[player].hand;
+  const lands = hand.filter((id) => defOf(state, id).cardTypes.includes('land')).length;
+  const mulligans = state.mulligan[player].count;
+  if (mulligans >= 3) return true;
+  if (difficulty === 'easy') return hash(state, lands * 7 + mulligans) > 0.15 || lands >= 1;
+  if (lands === 0) return false;
+  if (lands === 1) {
+    const hasCheap = hand.some((id) => {
+      const d = defOf(state, id);
+      return !d.cardTypes.includes('land') && d.manaValue <= 2;
+    });
+    return hasCheap || mulligans >= 2;
+  }
+  if (lands > 5) return false;
+  return true;
+}
+
+function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: BotDifficulty): Action | null {
+  const opp = opponentOf(player);
+  if (state.priority !== player) return null;
+  const legal = getLegalActions(state, player);
+  const passes = legal.find((a) => a.type === 'pass');
+  const pass: Action = passes ?? { type: 'pass' };
+  const combat = state.combat;
+  const active = state.activePlayer === player;
+  const mainEmpty = active && (state.step === 'main1' || state.step === 'main2') && state.stack.length === 0;
+
+  // Declare attackers step.
+  if (active && state.step === 'declareAttackers' && combat === null) {
+    // Only creatures the engine agrees can attack (accounts for summoning sickness, defender, Pacifism, etc.).
+    const candidates = state.players[player].battlefield.filter((p) => {
+      const d = defOf(state, p.id);
+      if (!d.cardTypes.includes('creature')) return false;
+      if (!canAttackNow(state, p)) return false;
+      return effectivePower(state, p) > 0 || hasKeyword(state, p, 'unblockable');
+    }).map((p) => p.id);
+    if (candidates.length === 0) return pass;
+    let chosen = candidates;
+    if (difficulty === 'easy') {
+      chosen = candidates.filter((_, i) => hash(state, i + 3) > 0.25);
+      if (chosen.length === 0) chosen = [candidates[0]!];
+    } else {
+      // Attack with everything; hard keeps back mana dorks unless they have haste.
+      chosen = candidates.filter((id) => {
+        const p = findPermanent(state, id)!.perm;
+        const d = defOf(state, p.id);
+        if (difficulty === 'hard' && d.mana && effectivePower(state, p) <= 1 && !hasKeyword(state, p, 'haste') && state.players[player].hand.some((h) => !defOf(state, h).cardTypes.includes('land'))) return false;
+        return true;
+      });
+      if (chosen.length === 0) return pass;
+    }
+    return { type: 'declareAttackers', attackers: chosen };
+  }
+
+  // Declare blockers step.
+  if (!active && state.step === 'declareBlockers' && combat && !combat.blocksDeclared) {
+    const attackers = combat.attackers;
+    const myCreatures = state.players[player].battlefield.filter((p) => canBlockNow(state, p));
+    const blocks: Record<string, string> = {};
+    const used = new Set<string>();
+    const sorted = [...attackers].sort((a, b) => {
+      const pa = findPermanent(state, a)?.perm, pb = findPermanent(state, b)?.perm;
+      return (pb ? effectivePower(state, pb) : 0) - (pa ? effectivePower(state, pa) : 0);
+    });
+    for (const attackerId of sorted) {
+      const attacker = findPermanent(state, attackerId)?.perm;
+      if (!attacker) continue;
+      const eligible = myCreatures.filter((b) => !used.has(b.id) && blockerBlockReason(state, b.id, attackerId) === null);
+      if (eligible.length === 0) continue;
+      if (hash(state, sorted.indexOf(attackerId) + 11) < 0.08) continue; // occasional odd block
+      const attackerPower = effectivePower(state, attacker);
+      const aTough = effectiveToughness(state, attacker);
+      // Score blockers: prefer surviving and killing the attacker; otherwise chump only when worthwhile.
+      const scored = eligible.map((b) => {
+        const bPower = effectivePower(state, b);
+        const bTough = effectiveToughness(state, b);
+        const survives = bTough > attackerPower || hasKeyword(state, b, 'indestructible');
+        const kills = bPower >= aTough || hasKeyword(state, b, 'deathtouch');
+        return { b, score: (kills ? 10 : 0) + (survives ? 6 : 0) + bPower + bTough };
+      }).sort((x, y) => y.score - x.score);
+      const desperate = state.players[player].life <= attackerPower + 2 || attackerPower >= 4 || state.players[player].life <= 6;
+      if (hasKeyword(state, attacker, 'menace')) {
+        // A menacing attacker is legal with either zero or at least two blockers — never exactly one.
+        if (scored.length < 2) continue;
+        const pair = scored.slice(0, 2);
+        const combinedKills = pair.some((p) => hasKeyword(state, p.b, 'deathtouch')) || pair.reduce((sum, p) => sum + effectivePower(state, p.b), 0) >= aTough;
+        if (combinedKills || desperate) {
+          for (const p of pair) {
+            blocks[p.b.id] = attackerId;
+            used.add(p.b.id);
+          }
+        }
+        continue;
+      }
+      const pick = scored[0]!;
+      const bPower = effectivePower(state, pick.b);
+      const survives = effectiveToughness(state, pick.b) > attackerPower;
+      const kills = bPower >= aTough;
+      const worthIt = kills || survives || desperate || difficulty === 'easy';
+      if (worthIt) {
+        blocks[pick.b.id] = attackerId;
+        used.add(pick.b.id);
+      }
+    }
+    if (Object.keys(blocks).length === 0) return pass;
+    return { type: 'declareBlockers', blocks };
+  }
+
+  // Main phase with an empty stack: the bot's proactive turn.
+  if (mainEmpty) {
+    // 1. Play a land.
+    const landActs = legal.filter((a): a is Extract<Action, { type: 'playLand' }> => a.type === 'playLand');
+    if (landActs.length > 0 && (difficulty !== 'easy' || hash(state, 5) > 0.05)) {
+      // Hard prefers a land that produces colours needed by cards in hand.
+      if (difficulty === 'hard') {
+        const needed = new Set<string>();
+        for (const id of state.players[player].hand) {
+          const d = defOf(state, id);
+          if (d.cardTypes.includes('land')) continue;
+          for (const c of d.colors) needed.add(c);
+        }
+        landActs.sort((a, b) => {
+          const da = defOf(state, a.card), db = defOf(state, b.card);
+          const sa = (da.mana?.colors ?? []).filter((c) => needed.has(c)).length;
+          const sb = (db.mana?.colors ?? []).filter((c) => needed.has(c)).length;
+          return sb - sa;
+        });
+      }
+      return landActs[0]!;
+    }
+
+    const castActs = legal.filter((a): a is Extract<Action, { type: 'castSpell' }> => a.type === 'castSpell');
+    const actActs = legal.filter((a): a is Extract<Action, { type: 'activateAbility' }> => a.type === 'activateAbility');
+
+    // Easy sometimes just passes instead of casting.
+    if (difficulty === 'easy' && hash(state, 7) < 0.12 && castActs.length > 0) return pass;
+
+    // Score cast actions. Group by def and choose targets via pickTargets.
+    const byCard = new Map<string, Action[]>();
+    for (const a of castActs) {
+      const key = a.card;
+      if (!byCard.has(key)) byCard.set(key, []);
+      byCard.get(key)!.push(a);
+    }
+    const choices: { action: Action; score: number }[] = [];
+    for (const [card, acts] of byCard) {
+      const def = defOf(state, card);
+      const effs = def.spellEffects ?? [];
+      const hasTarget = (def.targets?.length ?? 0) > 0 || !!def.etb?.some((e) => 'target' in e);
+      let targetAction: Action | null = null;
+      if (hasTarget && (def.cardTypes.includes('instant') || def.cardTypes.includes('sorcery'))) {
+        // pickTargets expects a def id lookup: pass actions that cast this card.
+        targetAction = pickTargetsForCard(state, player, def, acts, difficulty);
+        if (!targetAction) continue;
+      } else if (hasTarget) {
+        // ETB-targeted creatures (e.g. Viashino Pyromancer, Ravenous Rats, Man-o'-War): prefer opponent targets.
+        const actsWithTarget = acts as Extract<Action, { type: 'castSpell' }>[];
+        const preferred = actsWithTarget.filter((a) => {
+          const t = a.targets?.[0];
+          if (!t) return false;
+          if (t === opp) return true;
+          const p = findPermanent(state, t)?.perm;
+          if (p) return p.controller === opp;
+          if (def.etb?.some((e) => e.kind === 'returnFromGraveyardToHand')) {
+            return state.players[player].graveyard.includes(t);
+          }
+          return false;
+        });
+        targetAction = preferred[0] ?? (acts[0] as Action);
+      } else {
+        targetAction = acts[0] as Action;
+      }
+      let score = 0;
+      const isCreature = def.cardTypes.includes('creature');
+      if (isCreature) {
+        if (def.mana && (def.power ?? 0) <= 1) score = 2 + def.manaValue * 0.3; // mana dorks early
+        else score = 10 + def.manaValue * 1.2 + (def.power ?? 0) + (def.toughness ?? 0) * 0.6 + def.keywords.length * 2;
+        if (def.etb?.some((e) => e.kind === 'searchLand')) score += 6;
+      } else if (effs.some((e) => e.kind === 'draw' && e.player === 'you') || effs.some((e) => e.kind === 'scry')) {
+        score = 8 + def.manaValue * 0.8; // card draw / selection
+      } else if (effs.some((e) => e.kind === 'createTokens')) {
+        score = 12 + def.manaValue * 1.2;
+      } else if (effs.some((e) => e.kind === 'searchLand')) {
+        score = 13; // ramp is great early
+      } else if (effs.some((e) => e.kind === 'destroy' || e.kind === 'exile' || e.kind === 'counterSpell' || e.kind === 'counterUnlessPay' || e.kind === 'returnToHand' || e.kind === 'fight')) {
+        // Removal only if it can target something opposing.
+        const t = (targetAction as Extract<Action, { type: 'castSpell' }>).targets?.[0] ?? '';
+        if (t === opp || findPermanent(state, t)?.perm.controller === opp) score = 16 + def.manaValue;
+        else continue;
+      } else if (effs.some((e) => e.kind === 'damage')) {
+        const t = (targetAction as Extract<Action, { type: 'castSpell' }>).targets?.[0] ?? '';
+        const dmg = effs.reduce((s, e) => s + (e.kind === 'damage' ? e.amount : 0), 0);
+        if (t === opp) score = state.players[opp].life <= dmg ? 100 : 5 + dmg;
+        else {
+          const p = findPermanent(state, t)?.perm;
+          if (p && p.controller === opp) {
+            const lethal = dmg >= effectiveToughness(state, p) - p.damage;
+            score = lethal ? 18 + effectivePower(state, p) * 2 : 3;
+          } else continue;
+        }
+      } else if (effs.some((e) => e.kind === 'discard')) {
+        const hand = state.players[opp].hand.length;
+        if (hand === 0) continue;
+        score = 7 + def.manaValue;
+      } else if (effs.some((e) => e.kind === 'loseLife' && e.player === 'chosen0') || effs.some((e) => e.kind === 'discard')) {
+        score = 6;
+      } else if (effs.some((e) => e.kind === 'pump' && e.power > 0)) {
+        // Combat tricks are held for combat, not cast in the main phase.
+        continue;
+      } else {
+        score = 3;
+      }
+      // Don't cast pure life gain / utility if low impact unless easy.
+      if (difficulty === 'easy' && hash(state, card.length + score) < 0.1) continue;
+      choices.push({ action: targetAction, score });
+    }
+
+    // Activated abilities (e.g. pingers). Estimate by effect.
+    for (const a of actActs) {
+      const perm = findPermanent(state, a.permanent)?.perm;
+      if (!perm) continue;
+      const def = defOf(state, perm.id);
+      const ab = def.activated?.[a.ability];
+      if (!ab) continue;
+      const effs = ab.effects;
+      if (effs.some((e) => e.kind === 'damage')) {
+        const dmg = effs.reduce((s, e) => s + (e.kind === 'damage' ? e.amount : 0), 0);
+        const t = a.targets?.[0];
+        if (t === undefined) {
+          // Ping to each opponent.
+          choices.push({ action: a, score: 9 });
+        } else if (t === opp) {
+          choices.push({ action: a, score: state.players[opp].life <= dmg ? 100 : 4 });
+        } else {
+          const p = findPermanent(state, t)?.perm;
+          if (p && p.controller === opp) {
+            const lethal = !hasKeyword(state, p, 'indestructible') && dmg >= effectiveToughness(state, p) - p.damage;
+            if (lethal || difficulty !== 'hard') choices.push({ action: a, score: lethal ? 17 + effectivePower(state, p) * 2 : 2 });
+          }
+        }
+      } else if (effs.some((e) => e.kind === 'searchLand')) {
+        choices.push({ action: a, score: 11 });
+      }
+    }
+
+    if (choices.length === 0) return pass;
+    choices.sort((a, b) => b.score - a.score);
+    if (difficulty === 'easy') {
+      const pick = choices[Math.floor(hash(state, choices.length + 17) * choices.length)] ?? choices[0]!;
+      return pick.action;
+    }
+    return choices[0]!.action;
+  }
+
+  // Instant-speed priority (stack non-empty, combat, or opponent's turn).
+  return chooseInstantAction(state, player, legal, pass, difficulty, opponentOf(player));
+}
+
+/** Wrapper that reuses target preference logic with a specific card's cast actions. */
+function pickTargetsForCard(state: GameState, player: PlayerId, def: CardDef, actions: Action[], difficulty: BotDifficulty): Action | null {
+  const opp = opponentOf(player);
+  const casts = actions as Extract<Action, { type: 'castSpell' }>[];
+  if (casts.length === 0) return null;
+  const effs = def.spellEffects ?? [];
+  const isDamage = effs.some((e) => e.kind === 'damage');
+  const isPump = effs.some((e) => e.kind === 'pump');
+  const isCounter = effs.some((e) => e.kind === 'counterSpell' || e.kind === 'counterUnlessPay');
+  const isRemoval = effs.some((e) => e.kind === 'destroy' || e.kind === 'exile' || e.kind === 'fight');
+  const isBounce = effs.some((e) => e.kind === 'returnToHand');
+  if (isCounter) {
+    const good = casts.filter((a) => {
+      const item = state.stack.find((s) => s.id === a.targets?.[0]);
+      return item && item.controller === opp;
+    });
+    return good[0] ?? null;
+  }
+  if (isPump) {
+    // Only cast pumps on our own creatures during combat.
+    if (!state.combat) return null;
+    const own = casts.filter((a) => {
+      const p = findPermanent(state, a.targets?.[0] ?? '')?.perm;
+      return p && p.controller === player;
+    });
+    return own[0] ?? null;
+  }
+  if (isBounce) {
+    const good = casts.filter((a) => {
+      const p = findPermanent(state, a.targets?.[0] ?? '')?.perm;
+      return p && p.controller === opp && (effectivePower(state, p) >= 3 || hasKeyword(state, p, 'flying'));
+    });
+    return good[0] ?? null;
+  }
+  if (isRemoval) {
+    const good = casts.filter((a) => {
+      const p = findPermanent(state, a.targets?.[0] ?? '')?.perm;
+      return !!p && p.controller === opp;
+    });
+    if (good.length === 0) return null;
+    good.sort((a, b) => {
+      const pa = findPermanent(state, a.targets?.[0] ?? '')?.perm;
+      const pb = findPermanent(state, b.targets?.[0] ?? '')?.perm;
+      return (pb ? effectivePower(state, pb) + effectiveToughness(state, pb) : 0) - (pa ? effectivePower(state, pa) + effectiveToughness(state, pa) : 0);
+    });
+    return good[0]!;
+  }
+  if (isDamage) {
+    let amount = 0;
+    for (const e of effs) if (e.kind === 'damage') amount += e.amount;
+    const options = casts.map((a) => ({ a, target: a.targets?.[0] ?? '' })).filter(({ target }) => {
+      if (target === opp) return true;
+      if (target === player) return false;
+      const p = findPermanent(state, target)?.perm;
+      return !!p && p.controller === opp;
+    });
+    if (options.length === 0) return null;
+    const score = (t: string): number => {
+      if (t === opp) return state.players[opp].life <= amount ? 100 : 3;
+      const p = findPermanent(state, t)?.perm;
+      if (!p) return 0;
+      const kills = !hasKeyword(state, p, 'indestructible') && amount >= effectiveToughness(state, p) - p.damage;
+      return (kills ? 20 : 5) + effectivePower(state, p);
+    };
+    options.sort((x, y) => score(y.target) - score(x.target));
+    return options[0]!.a;
+  }
+  // Targeted utility: pick opponent player if the spell targets a player, otherwise the first opposing target.
+  if (casts.every((a) => !a.targets || a.targets.length === 0)) return casts[0]!;
+  const oppTargets = casts.filter((a) => a.targets?.some((t) => t === opp || findPermanent(state, t)?.perm.controller === opp));
+  return oppTargets[0] ?? casts[0]!;
+}
+
+function chooseInstantAction(state: GameState, player: PlayerId, legal: Action[], pass: Action, difficulty: BotDifficulty, opp: PlayerId): Action {
+  // Never respond to our own spell on the stack (let it resolve).
+  const top = state.stack[state.stack.length - 1];
+  const casts = legal.filter((a): a is Extract<Action, { type: 'castSpell' }> => a.type === 'castSpell');
+  const acts = legal.filter((a): a is Extract<Action, { type: 'activateAbility' }> => a.type === 'activateAbility');
+
+  if (top && top.controller === player) return pass;
+
+  if (top && top.controller === opp) {
+    // Countermagic first.
+    for (const a of casts) {
+      const def = defOf(state, a.card);
+      const effs = def.spellEffects ?? [];
+      if (!effs.some((e) => e.kind === 'counterSpell' || e.kind === 'counterUnlessPay')) continue;
+      const t = a.targets?.[0];
+      if (t !== top.id) continue;
+      if (difficulty === 'easy' && hash(state, 31) < 0.4) continue;
+      // Don't waste a counterspell on a tiny spell when the opponent has cards and mana; simple threshold.
+      const topDef = top.kind === 'spell' ? defOf(state, top.card) : null;
+      if (difficulty === 'hard' && topDef && topDef.manaValue < 2 && state.turn <= 4) continue;
+      return a;
+    }
+    // Instant removal of the spell's source or a key creature is not modeled; pass.
+    return pass;
+  }
+
+  // Combat tricks and instant removal during combat.
+  if (state.combat && state.step !== 'endCombat' && state.step !== 'main1' && state.step !== 'main2') {
+    const inCombat = (id: string | undefined, side: PlayerId): boolean => {
+      if (!id) return false;
+      const p = findPermanent(state, id)?.perm;
+      if (!p || p.controller !== side) return false;
+      const c = state.combat!;
+      return c.attackers.includes(id) || Object.prototype.hasOwnProperty.call(c.blocks, id);
+    };
+    for (const a of casts) {
+      const def = defOf(state, a.card);
+      const effs = def.spellEffects ?? [];
+      if (effs.some((e) => e.kind === 'pump' && e.power > 0)) {
+        const t = a.targets?.[0];
+        if (inCombat(t, player) && difficulty !== 'easy') return a;
+      }
+      if (effs.some((e) => e.kind === 'damage')) {
+        const dmg = effs.reduce((s, e) => s + (e.kind === 'damage' ? e.amount : 0), 0);
+        const t = a.targets?.[0];
+        if (t === opp && state.players[opp].life <= dmg) return a;
+        const p = findPermanent(state, t ?? '')?.perm;
+        if (p && p.controller === opp && (state.combat.attackers.includes(p.id) || Object.values(state.combat.blocks).includes(p.id))) {
+          if (dmg >= effectiveToughness(state, p) - p.damage && difficulty !== 'easy') return a;
+        }
+      }
+    }
+  }
+
+  // At the end of the opponent's turn, use instant-speed activated abilities (e.g. pingers) if useful.
+  if (state.activePlayer === opp && difficulty !== 'easy') {
+    for (const a of acts) {
+      const perm = findPermanent(state, a.permanent)?.perm;
+      if (!perm) continue;
+      const ab = defOf(state, perm.id).activated?.[a.ability];
+      if (!ab) continue;
+      if (ab.effects.some((e) => e.kind === 'damage')) {
+        const dmg = ab.effects.reduce((s, e) => s + (e.kind === 'damage' ? e.amount : 0), 0);
+        const t = a.targets?.[0];
+        if (t === undefined) return a; // each opponent
+        if (t === opp) return a;
+        const p = findPermanent(state, t)?.perm;
+        if (p && p.controller === opp && dmg >= effectiveToughness(state, p) - p.damage) return a;
+      }
+    }
+  }
+  return pass;
+}
+
+/**
+ * Choose an action for the computer player. Returns null if it is not this player's
+ * turn to decide anything (no priority, not in setup, no pending choice).
+ */
+export function chooseBotAction(state: GameState, player: PlayerId, difficulty: BotDifficulty = 'normal', _rng?: BotRng): Action | null {
+  if (state.phase === 'ended') return null;
+  if (state.pending) {
+    if (state.pending.player !== player) return null;
+    return answerChoice(state, player, state.pending, difficulty);
+  }
+  if (state.phase === 'setup') {
+    if (state.mulligan[player].kept) return null;
+    return wantsKeep(state, player, difficulty) ? { type: 'keepHand' } : { type: 'mulligan' };
+  }
+  if (state.priority !== player) return null;
+  return choosePlayPhaseAction(state, player, difficulty) ?? { type: 'pass' };
+}
+
+// Exported for tests so they can verify bot decisions never fail validation.
+export function botActionIsLegal(state: GameState, player: PlayerId, action: Action): boolean {
+  return applyAction(state, player, action).ok;
+}
+
+void keywordsOf;

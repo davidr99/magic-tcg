@@ -1,0 +1,16 @@
+{
+  "name": "Magic TCG — Battle Arena",
+  "short_name": "Magic TCG",
+  "description": "Collect real Magic: The Gathering cards, battle friends or the computer, open booster packs and build 60-card decks.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b0920",
+  "theme_color": "#0d0b1f",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

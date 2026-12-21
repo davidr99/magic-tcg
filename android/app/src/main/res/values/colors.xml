@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="navy">#0b0820</color>
+    <color name="navy_light">#1d133d</color>
+    <color name="gold">#e8b44a</color>
+    <color name="muted">#b3a6d2</color>
+    <color name="white">#ffffff</color>
+</resources>

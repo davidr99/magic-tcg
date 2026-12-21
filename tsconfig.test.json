@@ -1,0 +1,20 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "types": ["node"],
+    "paths": {
+      "@magic-tcg/engine": ["./packages/engine/src/index.ts"],
+      "@magic-tcg/cards": ["./packages/cards/src/index.ts"],
+      "@magic-tcg/protocol": ["./packages/protocol/src/index.ts"],
+      "@magic-tcg/server": ["./packages/server/src/server.ts"]
+    }
+  },
+  "include": ["packages/*/src/**/*.ts", "packages/*/test/**/*.ts", "vitest.config.ts"],
+  "exclude": ["packages/client/**"]
+}
