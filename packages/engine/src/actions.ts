@@ -11,10 +11,10 @@ import {
 } from './flow.js';
 import {
   checkStateBasedActions, completePendingEffect, endGame, loseLife, movePermToZone, payManaCost,
-  putCardOntoBattlefield, requestMulliganBottom, runEffects,
+  putCardOntoBattlefield, requestMulliganBottom, runDiesTrigger, runEffects,
 } from './effects.js';
 import {
-  abilityTargetKinds, activationBlockReason, castBlockReason, playLandBlockReason, spellTargetKinds, targetCombos,
+  abilityTargetKinds, activationBlockReason, castBlockReason, castTargetCombos, playLandBlockReason, spellTargetKinds, targetCombos,
   validateDeclareAttackers, validateDeclareBlockers,
 } from './legal.js';
 import { nextRandom, seedToRng, shuffle } from './rng.js';
@@ -381,7 +381,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       if (why) throw new ActionError(why);
       const def = defOf(state, action.card);
       const kinds = spellTargetKinds(def);
-      const combos = targetCombos(state, player, kinds);
+      const combos = castTargetCombos(state, player, def);
       const targets = action.targets ?? [];
       if (kinds.length === 0) {
         if (targets.length !== 0) throw new ActionError('This spell takes no targets');
@@ -421,14 +421,15 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
         throw new ActionError('Invalid or missing targets for this ability');
       }
       const cost = ability.cost;
-      if (cost.mana && !payManaCost(state, player, cost.mana, events)) throw new ActionError('Not enough mana');
+      if (cost.mana && !payManaCost(state, player, cost.mana, events, cost.tap ? [perm.id] : [])) throw new ActionError('Not enough mana');
       if (cost.life) loseLife(state, player, cost.life, events);
       if (cost.tap) {
         if (perm.tapped) throw new ActionError('This permanent is already tapped');
         perm.tapped = true;
       }
+      let sacrificed: ReturnType<typeof movePermToZone> = null;
       if (cost.sacrifice) {
-        movePermToZone(state, perm.id, 'graveyard', events, { reason: 'sacrifice' });
+        sacrificed = movePermToZone(state, perm.id, 'graveyard', events, { reason: 'sacrifice' });
       }
       const stackId = `s${state.nextStackId++}`;
       const abilityName = ability.name || `${def.name} ability`;
@@ -437,6 +438,8 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
         abilityIndex: action.ability, abilityName,
       });
       events.push({ type: 'abilityActivated', player, permanent: perm.id, card: def.id, ability: action.ability, name: abilityName, targets: [...targets] });
+      // A creature sacrificed as a cost dies: its "when this creature dies" trigger runs.
+      if (sacrificed && isCreatureCard(def)) runDiesTrigger(state, sacrificed.controller, perm.id, def, events);
       state.priority = opponentOf(player);
       state.consecutivePasses = 0;
       settle(state, events);
@@ -535,7 +538,7 @@ export function getLegalActions(state: GameState, player: PlayerId): Action[] {
     if (playLandBlockReason(state, player, id) === null) out.push({ type: 'playLand', card: id });
     if (castBlockReason(state, player, id, true) === null) {
       const def = defOf(state, id);
-      const combos = targetCombos(state, player, spellTargetKinds(def));
+      const combos = castTargetCombos(state, player, def);
       for (const targets of combos) {
         out.push({ type: 'castSpell', card: id, ...(targets.length ? { targets } : {}) });
       }

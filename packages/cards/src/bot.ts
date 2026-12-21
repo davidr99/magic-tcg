@@ -3,7 +3,7 @@
 import {
   applyAction, canAttackNow, canBlockNow, defOf, effectivePower, effectiveToughness, findPermanent, getLegalActions, hasKeyword,
   keywordsOf, manaSources, opponentOf, blockerBlockReason,
-  type Action, type CardDef, type GameState, type PlayerId, type PendingChoice,
+  type Action, type CardDef, type GameState, type Permanent, type PlayerId, type PendingChoice,
 } from '@magic-tcg/engine';
 
 export const COMPUTER_NAME = 'Arcane AI';
@@ -144,12 +144,16 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
       chosen = candidates.filter((_, i) => hash(state, i + 3) > 0.25);
       if (chosen.length === 0) chosen = [candidates[0]!];
     } else {
-      // Attack with everything; hard keeps back mana dorks unless they have haste.
+      // Attack unless the creature would just die to a blocker without trading; go all in when the
+      // total attack is lethal. Hard also keeps back mana dorks unless they have haste.
+      const totalPower = candidates.reduce((sum, id) => sum + effectivePower(state, findPermanent(state, id)!.perm), 0);
+      const lethalAlpha = totalPower >= state.players[opp].life;
       chosen = candidates.filter((id) => {
         const p = findPermanent(state, id)!.perm;
         const d = defOf(state, p.id);
         if (difficulty === 'hard' && d.mana && effectivePower(state, p) <= 1 && !hasKeyword(state, p, 'haste') && state.players[player].hand.some((h) => !defOf(state, h).cardTypes.includes('land'))) return false;
-        return true;
+        if (lethalAlpha) return true;
+        return !isBadAttack(state, p, opp);
       });
       if (chosen.length === 0) return pass;
     }
@@ -257,20 +261,39 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
         targetAction = pickTargetsForCard(state, player, def, acts, difficulty);
         if (!targetAction) continue;
       } else if (hasTarget) {
-        // ETB-targeted creatures (e.g. Viashino Pyromancer, Ravenous Rats, Man-o'-War): prefer opponent targets.
         const actsWithTarget = acts as Extract<Action, { type: 'castSpell' }>[];
-        const preferred = actsWithTarget.filter((a) => {
-          const t = a.targets?.[0];
-          if (!t) return false;
-          if (t === opp) return true;
-          const p = findPermanent(state, t)?.perm;
-          if (p) return p.controller === opp;
-          if (def.etb?.some((e) => e.kind === 'returnFromGraveyardToHand')) {
-            return state.players[player].graveyard.includes(t);
-          }
-          return false;
-        });
-        targetAction = preferred[0] ?? (acts[0] as Action);
+        const aura = auraPolarity(def);
+        if (aura === 'buff') {
+          // Beneficial Auras (Holy Strength, Flight, ...) go on our own best creature.
+          const own = actsWithTarget
+            .map((a) => ({ a, p: findPermanent(state, a.targets?.[0] ?? '')?.perm }))
+            .filter((x) => !!x.p && x.p.controller === player && !staticCantAttack(state, x.p))
+            .sort((x, y) => effectivePower(state, y.p!) + effectiveToughness(state, y.p!) - effectivePower(state, x.p!) - effectiveToughness(state, x.p!));
+          if (own.length === 0) continue;
+          targetAction = own[0]!.a;
+        } else if (aura === 'debuff') {
+          // Pacifism-style Auras go on the opponent's best creature.
+          const theirs = actsWithTarget
+            .map((a) => ({ a, p: findPermanent(state, a.targets?.[0] ?? '')?.perm }))
+            .filter((x) => !!x.p && x.p.controller === opp)
+            .sort((x, y) => effectivePower(state, y.p!) - effectivePower(state, x.p!));
+          if (theirs.length === 0) continue;
+          targetAction = theirs[0]!.a;
+        } else {
+          // ETB-targeted creatures (e.g. Viashino Pyromancer, Ravenous Rats, Man-o'-War): prefer opponent targets.
+          const preferred = actsWithTarget.filter((a) => {
+            const t = a.targets?.[0];
+            if (!t) return false;
+            if (t === opp) return true;
+            const p = findPermanent(state, t)?.perm;
+            if (p) return p.controller === opp;
+            if (def.etb?.some((e) => e.kind === 'returnFromGraveyardToHand')) {
+              return state.players[player].graveyard.includes(t);
+            }
+            return false;
+          });
+          targetAction = preferred[0] ?? (acts[0] as Action);
+        }
       } else {
         targetAction = acts[0] as Action;
       }
@@ -280,7 +303,13 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
         if (def.mana && (def.power ?? 0) <= 1) score = 2 + def.manaValue * 0.3; // mana dorks early
         else score = 10 + def.manaValue * 1.2 + (def.power ?? 0) + (def.toughness ?? 0) * 0.6 + def.keywords.length * 2;
         if (def.etb?.some((e) => e.kind === 'searchLand')) score += 6;
-      } else if (effs.some((e) => e.kind === 'draw' && e.player === 'you') || effs.some((e) => e.kind === 'scry')) {
+      } else if (effs.some((e) => e.kind === 'pump' && (e.power < 0 || e.toughness < 0))) {
+        // -X/-X spells are removal: only worth casting when they kill an opposing creature.
+        const t = (targetAction as Extract<Action, { type: 'castSpell' }>).targets?.[0] ?? '';
+        const p = findPermanent(state, t)?.perm;
+        if (!p || p.controller !== opp) continue;
+        score = 16 + effectivePower(state, p);
+      } else if (effs.some((e) => e.kind === 'draw' && (e.player === 'you' || e.player === 'chosen0')) || effs.some((e) => e.kind === 'scry')) {
         score = 8 + def.manaValue * 0.8; // card draw / selection
       } else if (effs.some((e) => e.kind === 'createTokens')) {
         score = 12 + def.manaValue * 1.2;
@@ -308,7 +337,7 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
         score = 7 + def.manaValue;
       } else if (effs.some((e) => e.kind === 'loseLife' && e.player === 'chosen0') || effs.some((e) => e.kind === 'discard')) {
         score = 6;
-      } else if (effs.some((e) => e.kind === 'pump' && e.power > 0)) {
+      } else if (effs.some((e) => e.kind === 'pump' && e.power >= 0 && e.toughness >= 0 && (e.power > 0 || e.toughness > 0))) {
         // Combat tricks are held for combat, not cast in the main phase.
         continue;
       } else {
@@ -378,6 +407,15 @@ function pickTargetsForCard(state: GameState, player: PlayerId, def: CardDef, ac
     });
     return good[0] ?? null;
   }
+  const shrink = shrinkAmount(def);
+  if (shrink > 0) {
+    // -X/-X: kill the most powerful opposing creature it can.
+    const kills = casts
+      .map((a) => ({ a, p: findPermanent(state, a.targets?.[0] ?? '')?.perm }))
+      .filter((x) => !!x.p && x.p.controller === opp && effectiveToughness(state, x.p) <= shrink)
+      .sort((x, y) => effectivePower(state, y.p!) - effectivePower(state, x.p!));
+    return kills[0]?.a ?? null;
+  }
   if (isPump) {
     // Only cast pumps on our own creatures during combat.
     if (!state.combat) return null;
@@ -427,10 +465,72 @@ function pickTargetsForCard(state: GameState, player: PlayerId, def: CardDef, ac
     options.sort((x, y) => score(y.target) - score(x.target));
     return options[0]!.a;
   }
-  // Targeted utility: pick opponent player if the spell targets a player, otherwise the first opposing target.
+  // Targeted utility. Beneficial effects (draw, gain life, untap) target ourselves or our own
+  // permanents; harmful ones (discard, mill, life loss, tap) target the opponent.
   if (casts.every((a) => !a.targets || a.targets.length === 0)) return casts[0]!;
-  const oppTargets = casts.filter((a) => a.targets?.some((t) => t === opp || findPermanent(state, t)?.perm.controller === opp));
-  return oppTargets[0] ?? casts[0]!;
+  const lifeLoss = effs.reduce((sum, e) => sum + (e.kind === 'loseLife' && e.player === 'chosen0' ? e.amount : 0), 0);
+  const beneficial = effs.some((e) => (e.kind === 'draw' || e.kind === 'gainLife') && e.player === 'chosen0') || effs.some((e) => e.kind === 'untap');
+  const harmfulToSelf = lifeLoss >= state.players[player].life;
+  const finishesOpp = lifeLoss > 0 && lifeLoss >= state.players[opp].life;
+  const wantOwn = beneficial && !harmfulToSelf && !finishesOpp;
+  const isMine = (t: string): boolean => t === player || findPermanent(state, t)?.perm.controller === player;
+  const isTheirs = (t: string): boolean => t === opp || findPermanent(state, t)?.perm.controller === opp;
+  const preferred = casts.filter((a) => {
+    const t = a.targets?.[0] ?? '';
+    return wantOwn ? isMine(t) : isTheirs(t);
+  });
+  if (preferred.length) return preferred[0]!;
+  // Never hurt ourselves or help the opponent when no sensible target exists.
+  return null;
+}
+
+/** Total -X toughness of a -X/-X spell (0 when it is not one). */
+function shrinkAmount(def: CardDef): number {
+  let n = 0;
+  for (const e of def.spellEffects ?? []) if (e.kind === 'pump' && e.toughness < 0 && e.target === 'chosen0') n -= e.toughness;
+  return n;
+}
+
+/** Whether an Aura helps ('buff') or hinders ('debuff') the creature it enchants. */
+function auraPolarity(def: CardDef): 'buff' | 'debuff' | null {
+  const statics = def.static ?? [];
+  if (statics.some((st) => st.kind === 'attachedCantAttackOrBlock')) return 'debuff';
+  const pump = statics.find((st) => st.kind === 'attachedPump');
+  if (pump && pump.kind === 'attachedPump') return pump.power < 0 || pump.toughness < 0 ? 'debuff' : 'buff';
+  return null;
+}
+
+function staticCantAttack(state: GameState, perm: Permanent): boolean {
+  return !canAttackNow(state, { ...perm, tapped: false, summoningSick: false }) && !hasKeyword(state, perm, 'defender');
+}
+
+/** Could `blocker` legally block `attacker` if it attacked (ignoring menace)? */
+function couldBlock(state: GameState, blocker: Permanent, attacker: Permanent): boolean {
+  if (!canBlockNow(state, blocker)) return false;
+  const a = keywordsOf(state, attacker);
+  const b = keywordsOf(state, blocker);
+  if (a.has('unblockable')) return false;
+  if (a.has('flying') && !b.has('flying') && !b.has('reach')) return false;
+  return true;
+}
+
+/**
+ * An attack is bad when the defender has an untapped creature that can block it, kill it and
+ * survive (so the attacker dies for nothing).
+ */
+function isBadAttack(state: GameState, attacker: Permanent, defender: PlayerId): boolean {
+  if (hasKeyword(state, attacker, 'indestructible')) return false;
+  const aPower = effectivePower(state, attacker);
+  const aTough = effectiveToughness(state, attacker);
+  const aDeathtouch = hasKeyword(state, attacker, 'deathtouch');
+  const blockers = state.players[defender].battlefield.filter((b) => couldBlock(state, b, attacker));
+  if (hasKeyword(state, attacker, 'menace') && blockers.length < 2) return false;
+  return blockers.some((b) => {
+    const kills = effectivePower(state, b) >= aTough || hasKeyword(state, b, 'deathtouch');
+    const survives = hasKeyword(state, b, 'indestructible') || (!aDeathtouch && effectiveToughness(state, b) > aPower);
+    const firstStrikes = (hasKeyword(state, b, 'firstStrike') || hasKeyword(state, b, 'doubleStrike')) && !hasKeyword(state, attacker, 'firstStrike') && !hasKeyword(state, attacker, 'doubleStrike');
+    return kills && (survives || (firstStrikes && effectivePower(state, b) >= aTough));
+  });
 }
 
 function chooseInstantAction(state: GameState, player: PlayerId, legal: Action[], pass: Action, difficulty: BotDifficulty, opp: PlayerId): Action {
@@ -471,9 +571,14 @@ function chooseInstantAction(state: GameState, player: PlayerId, legal: Action[]
     for (const a of casts) {
       const def = defOf(state, a.card);
       const effs = def.spellEffects ?? [];
-      if (effs.some((e) => e.kind === 'pump' && e.power > 0)) {
+      if (effs.some((e) => e.kind === 'pump' && e.power >= 0 && e.toughness >= 0 && (e.power > 0 || e.toughness > 0))) {
         const t = a.targets?.[0];
         if (inCombat(t, player) && difficulty !== 'easy') return a;
+      }
+      const shrink = shrinkAmount(def);
+      if (shrink > 0 && difficulty !== 'easy') {
+        const p = findPermanent(state, a.targets?.[0] ?? '')?.perm;
+        if (p && inCombat(p.id, opp) && effectiveToughness(state, p) <= shrink) return a;
       }
       if (effs.some((e) => e.kind === 'damage')) {
         const dmg = effs.reduce((s, e) => s + (e.kind === 'damage' ? e.amount : 0), 0);

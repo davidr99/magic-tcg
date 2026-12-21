@@ -229,10 +229,11 @@ interface ManaSourceInfo {
   isCreature: boolean;
 }
 
-export function manaSources(state: GameState, player: PlayerId): ManaSourceInfo[] {
+export function manaSources(state: GameState, player: PlayerId, exclude: readonly string[] = []): ManaSourceInfo[] {
   const out: ManaSourceInfo[] = [];
   for (const perm of state.players[player].battlefield) {
     if (perm.tapped) continue;
+    if (exclude.includes(perm.id)) continue;
     if (perm.attachedTo) continue;
     const def = defOf(state, perm.id);
     if (!def.mana) continue;
@@ -253,13 +254,16 @@ function sourceCanPay(src: ManaSourceInfo, pip: 'W' | 'U' | 'B' | 'R' | 'G' | 'C
   return src.colors.includes(pip) || src.colors.includes('any');
 }
 
-/** Find a deterministic set of untapped mana sources that pays `cost`, or null. */
-export function findManaPayment(state: GameState, player: PlayerId, cost: string | null | undefined): string[] | null {
+/**
+ * Find a deterministic set of untapped mana sources that pays `cost`, or null. `exclude` lists
+ * permanents that may not be tapped for mana (e.g. the source of an ability with a {T} cost).
+ */
+export function findManaPayment(state: GameState, player: PlayerId, cost: string | null | undefined, exclude: readonly string[] = []): string[] | null {
   const parsed = parseManaCost(cost);
   if (!parsed.valid) return null;
   const totalPips = parsed.pips.length + parsed.generic;
   if (totalPips === 0) return [];
-  const sources = manaSources(state, player);
+  const sources = manaSources(state, player, exclude);
   if (sources.length < totalPips) return null;
 
   // Most restricted coloured pips first.
@@ -306,8 +310,8 @@ export function findManaPayment(state: GameState, player: PlayerId, cost: string
   return chosen.map((i) => sources[i]!.perm.id);
 }
 
-export function canPayMana(state: GameState, player: PlayerId, cost: string | null | undefined): boolean {
-  return findManaPayment(state, player, cost) !== null;
+export function canPayMana(state: GameState, player: PlayerId, cost: string | null | undefined, exclude: readonly string[] = []): boolean {
+  return findManaPayment(state, player, cost, exclude) !== null;
 }
 
 // ---------------------------------------------------------------------------

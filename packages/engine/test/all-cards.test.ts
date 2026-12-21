@@ -277,3 +277,29 @@ describe('every playable card can be played', () => {
     expect(failures.slice(0, 50)).toEqual([]);
   });
 });
+
+describe('ETB-targeted permanents', () => {
+  it('can be cast onto an empty board when their ETB trigger has no legal target', () => {
+    const failures: string[] = [];
+    const etbOnly = ALL_CARDS.filter((d) => (d.targets?.length ?? 0) > 0 && d.targets!.every((t) => t.for === 'etb'));
+    for (const def of etbOnly) {
+      try {
+        let s = blank();
+        addManaLands(s, 'p1', def.manaCost);
+        addToLibrary(s, 'p1', LIBRARY_BASICS);
+        addToLibrary(s, 'p2', LIBRARY_BASICS);
+        const handId = addToHand(s, 'p1', def.id);
+        const acts = getLegalActions(s, 'p1').filter((a) => a.type === 'castSpell' && a.card === handId);
+        const needsTarget = def.targets!.some((t) => !['creatureInYourGraveyard', 'instantOrSorceryInYourGraveyard', 'creatureInAnyGraveyard', 'creature', 'otherCreature', 'opponentCreature', 'creatureYouControl', 'nonlandPermanent', 'artifact', 'enchantment', 'artifactOrEnchantment'].includes(t.kind));
+        if (acts.length === 0) throw new Error(`not castable: ${castBlockReason(s, 'p1', handId)}`);
+        if (!needsTarget && acts.some((a) => a.type === 'castSpell' && (a.targets?.length ?? 0) > 0)) throw new Error('unexpected target');
+        s = resolveAll(doAction(s, 'p1', acts[0]!));
+        if (!s.players.p1.battlefield.some((p) => p.id === handId)) throw new Error('did not enter the battlefield');
+      } catch (e) {
+        failures.push(`${def.name}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    expect(etbOnly.length).toBeGreaterThan(0);
+    expect(failures).toEqual([]);
+  });
+});

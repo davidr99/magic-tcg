@@ -19,9 +19,15 @@ export function abilityTargetKinds(ability: ActivatedAbility): TargetKind[] {
  * Each separate target slot may choose any legal target, including the same permanent/player
  * as another slot (e.g. Agony Warp or Bounty of Might with multiple "target creature" sentences).
  */
-export function targetCombos(state: GameState, player: PlayerId, kinds: TargetKind[], sourceId?: string): string[][] {
+export function targetCombos(
+  state: GameState, player: PlayerId, kinds: TargetKind[], sourceId?: string, optional?: readonly boolean[],
+): string[][] {
   if (kinds.length === 0) return [[]];
-  const lists = kinds.map((k) => targetCandidates(state, player, k, sourceId));
+  // An optional slot (an enters-the-battlefield trigger's target) with no legal choice is left empty ('').
+  const lists = kinds.map((k, i) => {
+    const l = targetCandidates(state, player, k, sourceId);
+    return l.length === 0 && optional?.[i] ? [''] : l;
+  });
   if (lists.some((l) => l.length === 0)) return [];
   const out: string[][] = [];
   const chosen: string[] = [];
@@ -39,7 +45,21 @@ export function targetCombos(state: GameState, player: PlayerId, kinds: TargetKi
     }
   };
   rec(0);
-  return out;
+  // Trailing empty optional slots are dropped, so a creature whose ETB trigger has no target is cast with no targets.
+  return out.map((c) => {
+    let n = c.length;
+    while (n > 0 && c[n - 1] === '') n--;
+    return n === c.length ? c : c.slice(0, n);
+  });
+}
+
+/**
+ * Target combinations for casting `def`. Spell targets are required; ETB trigger targets are
+ * optional: a creature can be cast when its ETB trigger has no legal target (the trigger then does nothing).
+ */
+export function castTargetCombos(state: GameState, player: PlayerId, def: CardDef): string[][] {
+  const specs = def.targets ?? [];
+  return targetCombos(state, player, specs.map((t) => t.kind), undefined, specs.map((t) => t.for === 'etb'));
 }
 
 /** Returns null if `player` may cast the card in hand right now, else a readable reason. */
@@ -57,8 +77,7 @@ export function castBlockReason(state: GameState, player: PlayerId, instanceId: 
     if (state.stack.length > 0) return 'You can only cast this when the stack is empty';
   }
   if (!canPayMana(state, player, def.manaCost)) return `Not enough mana (needs ${def.manaCost ?? '0'})`;
-  const kinds = spellTargetKinds(def);
-  if (kinds.length > 0 && targetCombos(state, player, kinds).length === 0) return 'No legal targets';
+  if ((def.targets?.length ?? 0) > 0 && castTargetCombos(state, player, def).length === 0) return 'No legal targets';
   return null;
 }
 
@@ -98,7 +117,8 @@ export function activationBlockReason(state: GameState, player: PlayerId, permId
     if (isCreatureCard(def) && perm.summoningSick && !hasKeyword(state, perm, 'haste')) return 'This creature has summoning sickness';
   }
   if (cost.life && state.players[player].life < cost.life) return 'Not enough life';
-  if (cost.mana && !canPayMana(state, player, cost.mana)) return `Not enough mana (needs ${cost.mana})`;
+  // A permanent tapped as part of the cost cannot also be tapped for mana to pay it.
+  if (cost.mana && !canPayMana(state, player, cost.mana, cost.tap ? [perm.id] : [])) return `Not enough mana (needs ${cost.mana})`;
   const kinds = abilityTargetKinds(ability);
   if (kinds.length > 0 && targetCombos(state, player, kinds, permId).length === 0) return 'No legal targets';
   return null;

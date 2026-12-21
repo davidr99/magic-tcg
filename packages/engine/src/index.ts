@@ -15,7 +15,7 @@ export {
   canPayMana, findManaPayment, manaSources, isBasicLand, isInstantSpeed, ALL_COLORS, COLOR_NAMES,
 } from './core.js';
 export {
-  castBlockReason, playLandBlockReason, activationBlockReason, hasInstantActions, targetCombos,
+  castBlockReason, playLandBlockReason, activationBlockReason, hasInstantActions, targetCombos, castTargetCombos,
   possibleAttackers, hasPossibleBlockers, blockerBlockReason, validateDeclareAttackers as checkDeclareAttackers,
   validateDeclareBlockers as checkDeclareBlockers,
 } from './legal.js';

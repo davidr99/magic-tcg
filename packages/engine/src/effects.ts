@@ -18,8 +18,8 @@ function emit(events: GameEvent[], e: GameEvent): void {
 // Mana payment
 // ---------------------------------------------------------------------------
 
-export function payManaCost(state: GameState, player: PlayerId, cost: string, events: GameEvent[]): boolean {
-  const sources = findManaPayment(state, player, cost);
+export function payManaCost(state: GameState, player: PlayerId, cost: string, events: GameEvent[], exclude: readonly string[] = []): boolean {
+  const sources = findManaPayment(state, player, cost, exclude);
   if (!sources) return false;
   for (const id of sources) {
     const found = findPermanent(state, id);
@@ -437,13 +437,18 @@ function applyImmediateEffect(
       const pb = effectivePower(state, b);
       const aKws = keywordsOf(state, a);
       const bKws = keywordsOf(state, b);
-      // Simultaneous damage; use current power before any state-based actions.
-      a.damage += pb;
-      if (bKws.has('deathtouch')) a.deathtouchDamage = true;
-      emit(events, { type: 'damageDealt', target: a.id, source: b.id, amount: pb, kind: 'fight', controller: b.controller });
-      b.damage += pa;
-      if (aKws.has('deathtouch')) b.deathtouchDamage = true;
-      emit(events, { type: 'damageDealt', target: b.id, source: a.id, amount: pa, kind: 'fight', controller: a.controller });
+      // Simultaneous damage; use current power before any state-based actions. A creature with
+      // 0 power deals no damage (so its deathtouch/lifelink do nothing).
+      if (pb > 0) {
+        a.damage += pb;
+        if (bKws.has('deathtouch')) a.deathtouchDamage = true;
+        emit(events, { type: 'damageDealt', target: a.id, source: b.id, amount: pb, kind: 'fight', controller: b.controller });
+      }
+      if (pa > 0) {
+        b.damage += pa;
+        if (aKws.has('deathtouch')) b.deathtouchDamage = true;
+        emit(events, { type: 'damageDealt', target: b.id, source: a.id, amount: pa, kind: 'fight', controller: a.controller });
+      }
       if (aKws.has('lifelink') && pa > 0) gainLife(state, a.controller, pa, events);
       if (bKws.has('lifelink') && pb > 0) gainLife(state, b.controller, pb, events);
       break;
@@ -830,12 +835,18 @@ export function checkStateBasedActions(state: GameState, events: GameEvent[]): v
     // Run dies triggers once after the board has settled for this pass.
     for (const d of died) {
       if (state.phase !== 'play' || state.pending) break;
-      runEffects(state, { controller: d.controller, sourceId: d.permId, targets: [] }, d.def.dies ?? [], 'none', events);
+      runDiesTrigger(state, d.controller, d.permId, d.def, events);
     }
 
     if (!changed) break;
     if (state.pending) break;
   }
+}
+
+/** Run a creature's "when this creature dies" trigger (after it has been put into a graveyard). */
+export function runDiesTrigger(state: GameState, controller: PlayerId, permId: string, def: CardDef, events: GameEvent[]): void {
+  if (!def.dies?.length || state.phase !== 'play' || state.pending) return;
+  runEffects(state, { controller, sourceId: permId, targets: [] }, def.dies, 'none', events, 'ability');
 }
 
 export function endGame(state: GameState, winner: PlayerId, reason: GameState['endReason'], events: GameEvent[]): void {

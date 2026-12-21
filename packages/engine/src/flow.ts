@@ -1,8 +1,8 @@
 // Turn flow, priority, stack resolution, combat and state-based cleanup.
-import type { GameEvent, GameState, Permanent, PlayerId, Step } from './types.js';
+import type { GameEvent, GameState, Permanent, PlayerId, StackItem, Step, TargetKind } from './types.js';
 import {
   canAttackNow, defOf, effectivePower, effectiveToughness, findPermanent, hasKeyword, isCreatureCard,
-  keywordsOf, opponentOf,
+  isLegalTarget, keywordsOf, opponentOf,
 } from './core.js';
 import {
   checkStateBasedActions, cleanupDiscard, clearEndOfTurnEffects, damagePermanent, damagePlayer, drawCards, endGame,
@@ -198,6 +198,30 @@ export function beginNextTurn(state: GameState, events: GameEvent[]): void {
 // Stack resolution
 // ---------------------------------------------------------------------------
 
+/**
+ * Re-check an item's targets as it resolves. Targets that are no longer legal (gone, or now
+ * hexproof/shroud, or no longer matching the target restriction) are blanked so their effects do
+ * nothing. `fizzled` is true when the item had targets and none of them is still legal.
+ */
+function recheckTargets(
+  state: GameState, item: StackItem, kinds: readonly TargetKind[],
+): { targets: string[]; fizzled: boolean } {
+  const sourceId = item.kind === 'ability' ? item.card : undefined;
+  let had = 0;
+  let legal = 0;
+  const targets = item.targets.map((id, i) => {
+    if (!id) return '';
+    had++;
+    const kind = kinds[i];
+    if (!kind || isLegalTarget(state, item.controller, kind, id, sourceId)) {
+      legal++;
+      return id;
+    }
+    return '';
+  });
+  return { targets, fizzled: had > 0 && legal === 0 };
+}
+
 export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
   const item = state.stack.pop();
   state.priority = state.activePlayer;
@@ -205,11 +229,13 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
   if (!item) return;
   const def = defOf(state, item.card);
   if (item.kind === 'spell') {
+    const specs = def.targets ?? [];
+    const { targets, fizzled } = recheckTargets(state, item, specs.map((t) => t.kind));
     const isPermanent = def.cardTypes.includes('creature') || def.cardTypes.includes('artifact') || def.cardTypes.includes('enchantment');
     if (isPermanent) {
       const isAura = def.subtypes.some((s) => s.toLowerCase() === 'aura') || !!def.static?.some((s) => s.kind === 'attachedPump' || s.kind === 'attachedCantAttackOrBlock');
       if (isAura) {
-        const targetId = item.targets[0];
+        const targetId = targets[0];
         const target = targetId ? findPermanent(state, targetId)?.perm : undefined;
         if (!target) {
           state.players[item.controller].graveyard.push(item.card);
@@ -220,25 +246,37 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
         emit(events, { type: 'spellResolved', player: item.controller, card: def.id });
         return;
       }
+      // A permanent spell only targets through its ETB trigger: the permanent always enters, and the
+      // trigger simply skips any target that has become illegal.
       putCardOntoBattlefield(state, item.card, item.controller, { events, runEtb: false });
       emit(events, { type: 'spellResolved', player: item.controller, card: def.id });
-      if (def.etb?.length) {
-        runEffects(state, { controller: item.controller, sourceId: item.card, stackItemId: item.id, targets: item.targets }, def.etb, 'finishResolution', events, 'spell');
+      if (def.etb?.length && !fizzled) {
+        runEffects(state, { controller: item.controller, sourceId: item.card, stackItemId: item.id, targets }, def.etb, 'finishResolution', events, 'spell');
       }
       return;
     }
-    // Instant / sorcery: the card goes to the graveyard as the spell finishes resolving.
+    // Instant / sorcery: the card goes to the graveyard as the spell finishes resolving. A spell
+    // whose targets are all illegal does not resolve at all.
     state.players[item.controller].graveyard.push(item.card);
+    if (fizzled) {
+      emit(events, { type: 'spellFizzled', player: item.controller, card: def.id });
+      return;
+    }
     emit(events, { type: 'spellResolved', player: item.controller, card: def.id });
     if (def.spellEffects?.length) {
-      runEffects(state, { controller: item.controller, stackItemId: item.id, targets: item.targets }, def.spellEffects, 'finishResolution', events, 'spell');
+      runEffects(state, { controller: item.controller, stackItemId: item.id, targets }, def.spellEffects, 'finishResolution', events, 'spell');
     }
     return;
   }
   // Activated ability.
   const ability = def.activated?.[item.abilityIndex ?? -1];
   if (ability) {
-    runEffects(state, { controller: item.controller, sourceId: item.card, stackItemId: item.id, targets: item.targets }, ability.effects, 'finishResolution', events, 'ability');
+    const { targets, fizzled } = recheckTargets(state, item, ability.targets ?? []);
+    if (fizzled) {
+      emit(events, { type: 'spellFizzled', player: item.controller, card: def.id });
+      return;
+    }
+    runEffects(state, { controller: item.controller, sourceId: item.card, stackItemId: item.id, targets }, ability.effects, 'finishResolution', events, 'ability');
   }
 }
 

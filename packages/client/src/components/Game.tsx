@@ -128,6 +128,9 @@ export function Game({ s }: { s: AppState }) {
   const myChoice = pending && pending.player === me;
 
   const [selCard, setSelCard] = useState<string | null>(null);
+  // For spells with several targets: the first target picked on the board, narrowing the choices.
+  const [firstTarget, setFirstTarget] = useState<string | null>(null);
+  useEffect(() => setFirstTarget(null), [selCard]);
   const [selPerm, setSelPerm] = useState<string | null>(null);
   const [pile, setPile] = useState<{ player: PlayerId; zone: 'graveyard' | 'exile' } | null>(null);
   const [selectedAttackers, setSelectedAttackers] = useState<string[]>([]);
@@ -218,12 +221,19 @@ export function Game({ s }: { s: AppState }) {
     setSelCard((cur) => (cur === id ? null : id));
   };
 
+  // Cast right away when the clicked target settles the choice; otherwise (several targets) list
+  // only the combinations that start with it so the player picks the rest explicitly.
+  const pickFirstTarget = (id: string) => {
+    const matching = selActions.filter((x) => x.type === 'castSpell' && x.targets?.[0] === id);
+    if (matching.length === 1) { act(matching[0]!); setSelCard(null); }
+    else if (matching.length > 1) setFirstTarget(id);
+  };
+
   const clickPermanent = (perm: PermanentView, owner: PlayerId) => {
     if (pending) return;
     // Targeting with the selected spell/ability from hand.
     if (selCard && targetIds.has(perm.id)) {
-      const a = selActions.find((x) => x.type === 'castSpell' && x.targets?.[0] === perm.id);
-      if (a) { act(a); setSelCard(null); }
+      pickFirstTarget(perm.id);
       return;
     }
     // Attackers: click own creatures to toggle.
@@ -266,8 +276,7 @@ export function Game({ s }: { s: AppState }) {
 
   const clickPlayerTarget = (p: PlayerId) => {
     if (!selCard || !targetPlayerIds.has(p)) return;
-    const a = selActions.find((x) => x.type === 'castSpell' && x.targets?.[0] === p);
-    if (a) { act(a); setSelCard(null); }
+    pickFirstTarget(p);
   };
 
   const status = (() => {
@@ -309,7 +318,8 @@ export function Game({ s }: { s: AppState }) {
   const selectedCardRef = selCard ? mine.hand?.find((c) => c.instanceId === selCard) : undefined;
   const selectedCardDef = selectedCardRef ? getDef(selectedCardRef.cardId, v.defs) : undefined;
   const selPermObj = selPerm ? mine.battlefield.find((b) => b.id === selPerm) : null;
-  const selectedHandActs = selCard ? cardActions(selCard) : [];
+  const selectedHandActs = (selCard ? cardActions(selCard) : [])
+    .filter((a) => !firstTarget || (a.type === 'castSpell' && a.targets?.[0] === firstTarget));
 
   const renderRow = (side: PlayerSideView, owner: PlayerId, landsOnly: boolean) => {
     const perms = side.battlefield.filter((p) => {
@@ -491,7 +501,9 @@ export function Game({ s }: { s: AppState }) {
             <div class="pop-title">{selectedCardDef?.name ?? cardName(selectedCardRef.cardId, v.defs)} <ManaCost cost={selectedCardDef?.manaCost} size={14} /></div>
             {selectedCardDef?.cardTypes.includes('creature') && <div class="muted small">{selectedCardDef.power}/{selectedCardDef.toughness} · {selectedCardDef.typeLine}</div>}
             {selectedCardDef?.oracleText && <div class="pop-rules">{selectedCardDef.oracleText}</div>}
-            {targetIds.size > 0 || targetPlayerIds.size > 0 ? <div class="muted small">Click a highlighted card or player on the board, or pick a target below.</div> : null}
+            {firstTarget
+              ? <div class="muted small">First target: {targetName(v, me, opp, names, firstTarget)}. Choose the rest below.</div>
+              : targetIds.size > 0 || targetPlayerIds.size > 0 ? <div class="muted small">Click a highlighted card or player on the board, or pick a target below.</div> : null}
             {selectedHandActs.map((a, i) => (
               <button type="button" key={i} class="primary" disabled={s.busy} onClick={() => { act(a); setSelCard(null); }}>
                 {a.type === 'castSpell' && selectedHandActs.length === 1 && !a.targets?.length ? `Cast ${selectedCardDef?.name ?? 'spell'}` : actionLabel(a, v, me, opp, names)}
