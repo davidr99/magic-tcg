@@ -96,6 +96,47 @@ Then open http://localhost:3000.
 
 The server keeps all rooms in memory. Restarting it ends games in progress; Planeswalker Cards are saved in each player's browser and are unaffected. `GET /healthz` returns `{"ok":true}`. `GET /img/<card-id>` proxies and caches a catalogue card image for browsers that cannot reach the Scryfall CDN directly.
 
+## Docker
+
+The repository includes a multi-stage `Dockerfile` that builds the client and server, prunes dev dependencies and serves the web client, WebSocket game server and card-image proxy from one container on internal port 3000.
+
+```sh
+docker build -t magic-tcg:latest .
+docker run -d --name magic-tcg --restart unless-stopped -p 3001:3000 magic-tcg:latest
+```
+
+The host port is configurable (`-p 3001:3000` above avoids clashing with the Pokémon TCG app running on port 3000). `GET /healthz` is used by the container health check.
+
+### Live LAN service
+
+The game runs alongside the Pokémon TCG app on the same Docker host, on a different host port:
+
+| Service | Value |
+|---|---|
+| Game URL | <http://192.168.10.131:3001> |
+| Source | <https://github.com/davidr99/magic-tcg> |
+| Remote host | `david@192.168.10.131` |
+| Deploy directory | `/home/david/magic-tcg` |
+| Image / container | `magic-tcg:latest` / `magic-tcg` |
+| Port mapping | host `3001` → container `3000` |
+| Health check | `GET /healthz` |
+| Android APK | `/download/MagicTCG-Android.apk` |
+
+Redeploy after pushing to Git:
+
+```sh
+REMOTE=david@192.168.10.131
+ROOT=/home/david/magic-tcg
+git archive --format=tar.gz -o /tmp/magic-tcg-deploy.tar.gz HEAD
+scp /tmp/magic-tcg-deploy.tar.gz "$REMOTE:/tmp/"
+scp artifacts/MagicTCG-Android.apk "$REMOTE:/tmp/"
+ssh "$REMOTE" "rm -rf $ROOT && mkdir -p $ROOT/packages/client/public/download && tar -xzf /tmp/magic-tcg-deploy.tar.gz -C $ROOT && cp /tmp/MagicTCG-Android.apk $ROOT/packages/client/public/download/MagicTCG-Android.apk && cd $ROOT && docker build -t magic-tcg:latest ."
+ssh "$REMOTE" "docker rm -f magic-tcg; docker run -d --name magic-tcg --restart unless-stopped -p 3001:3000 magic-tcg:latest"
+ssh "$REMOTE" "curl -fsS http://127.0.0.1:3001/healthz"
+```
+
+The container keeps rooms in memory, so recreate it during a quiet period. Planeswalker Card progress is stored in each player's browser and survives restarts.
+
 ## How the Magic rules work
 
 The engine implements a focused, fully-tested subset of Magic designed around real card text:
