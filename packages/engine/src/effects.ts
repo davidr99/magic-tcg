@@ -340,7 +340,10 @@ function addPump(perm: Permanent, power: number, toughness: number, keywords: Ke
 // Immediate effects
 // ---------------------------------------------------------------------------
 
-function applyImmediateEffect(state: GameState, ctx: EffectCtx, e: Exclude<Effect, { kind: 'discard' | 'scry' | 'searchLand' }>, events: GameEvent[], stackKind: DamageKind): void {
+function applyImmediateEffect(
+  state: GameState, ctx: EffectCtx, e: Exclude<Effect, { kind: 'discard' | 'scry' | 'searchLand' }>,
+  events: GameEvent[], stackKind: DamageKind, remaining: Effect[] = [], after: AfterEffect = 'none',
+): void {
   const opp = opponentOf(ctx.controller);
   switch (e.kind) {
     case 'damage': {
@@ -491,7 +494,7 @@ function applyImmediateEffect(state: GameState, ctx: EffectCtx, e: Exclude<Effec
         prompt: `Pay {${e.amount}} to stop your ${item.kind === 'spell' ? cardNameOf(state, item.card) : 'ability'} from being countered?`,
         resume: {
           effect: { kind: 'counterUnlessPay', player: spellController, spellId: targetId!, amount: e.amount, cost: parsedCost },
-          ctx, remaining: [], after: 'finishResolution',
+          ctx, remaining, after,
         },
       });
       break;
@@ -617,7 +620,7 @@ export function runEffects(
         return null;
       }
       default: {
-        applyImmediateEffect(state, ctx, e, events, stackKind);
+        applyImmediateEffect(state, ctx, e, events, stackKind, remaining, after);
         if (state.pending) return null;
         break;
       }

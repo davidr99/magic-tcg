@@ -239,14 +239,15 @@ For a static web deploy that doesn't need the image proxy, run `npm run build:li
 
 ## Verified
 
-- **Tests:** 72 tests pass across 7 test files (`npm test`):
-  - 41 engine tests covering deck validation, mulligans, land drops, mana payment (including Llanowar Elves and summoning sickness), stack/LIFO responses, Counterspell, Mana Leak's pay-or-counter choice, every combat keyword, first strike, trample, deathtouch/lifelink, menace, Wrath/Swords/Pacifism/Disfigure/Giant Growth, Disenchant/Naturalize destroying Auras and enchantments, Vindicate destroying lands, multi-target spells (Agony Warp), artifact and multi-colour token characteristics, Rampant Growth search, Opt's scry-then-draw continuation, Ajani's Pridemate + Revitalize, Ravenous Rats/Mind Rot discards, Cunning Sparkmage/Fanatical Firebrand, Terramorphic Expanse, Gravedigger, lethal burn, deck-out, hidden-information redaction and immutable actions.
+- **Tests:** 74 tests pass across 8 test files (`npm test`):
+  - 42 engine rule tests covering deck validation, mulligans, land drops, mana payment (including Llanowar Elves and summoning sickness), stack/LIFO responses, Counterspell, Mana Leak and Runeboggle's pay-or-counter choices (including follow-up effects), every combat keyword, first strike, trample, deathtouch/lifelink, menace, Wrath/Swords/Pacifism/Disfigure/Giant Growth, Disenchant/Naturalize destroying Auras and enchantments, Vindicate destroying lands, multi-target spells (Agony Warp, including choosing the same creature twice), artifact and multi-colour token characteristics, Rampant Growth search, Opt's scry-then-draw continuation, Ajani's Pridemate + Revitalize, Ravenous Rats/Mind Rot discards, Cunning Sparkmage/Fanatical Firebrand, Terramorphic Expanse, Gravedigger, lethal burn, deck-out, hidden-information redaction and immutable actions.
+  - 1 full-pool integration test (`packages/engine/test/all-cards.test.ts`) that casts or plays **every one of the 1,488 playable cards** with real mana and legal targets, answers all pending choices, resolves the stack, and activates every activated ability — all 1,488 pass.
   - 15 card/bot tests covering all 1,488 playable definitions, the catalogue, starter decks, collection/pack/single/deck rules and full Computer self-play on Easy, Normal and Hard.
   - 7 profile tests (persistence, once-per-match rewards, packs, singles, 12-deck cap, pruning unplayable saved decks).
   - 2 offline local-game tests (complete bot game through the local session, rematch, forfeit-on-leave, invalid decks).
   - 5 server integration tests using real WebSocket clients (health endpoint, bad handshakes, room creation/join/full, deck validation, redacted game views, priority enforcement, chat, concede, reconnect, single-player rooms against the Computer and rematches).
   - 2 protocol constant/type tests.
-  - Counts: engine 41, cards 11, bot self-play 4, profile 7, local game 2, server 5, protocol 2 = **72 tests across 7 files**.
+  - Counts: engine 43 (42 rule tests + 1 full-pool integration test), cards 11, bot self-play 4, profile 7, local game 2, server 5, protocol 2 = **74 tests across 8 files**.
 - **Typecheck:** `npm run typecheck` passes.
 - **Build:** `npm run build` succeeds (client bundle ~10.7 MB, 3.27 MB gzipped; 62 precached PWA files).
 - **Fuzz self-play:** 80+ full games with random playable decks drafted from the entire auto-converted pool across all three difficulties finish legally without errors.

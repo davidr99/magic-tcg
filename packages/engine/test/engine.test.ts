@@ -205,6 +205,28 @@ describe('lands, mana and the stack', () => {
     expect(creaturesOf(s, 'p1')).toEqual(['Wind Drake']);
   });
 
+  it('a counter-unless-paid spell still resolves its remaining effects (Runeboggle draws a card)', () => {
+    let s = freshGame({
+      p1Hand: ['Wind Drake'], p1Board: Array(4).fill('Island'),
+      p2Hand: ['Runeboggle'], p2Board: ['Island', 'Island', 'Island'], p2Library: ['Mountain', 'Mountain'], turn: 2,
+    });
+    s = play(s, 'p1', { type: 'castSpell', card: handCard(s, 'p1', 'Wind Drake') }).state;
+    expect(s.stack).toHaveLength(1);
+    const drakeSpell = s.stack[0]!.id;
+    s = play(s, 'p2', { type: 'castSpell', card: handCard(s, 'p2', 'Runeboggle'), targets: [drakeSpell] }).state;
+    expect(s.pending?.player).toBe('p1');
+    expect(s.pending?.kind).toBe('yesNo');
+    expect(s.players.p2.hand).toHaveLength(0);
+    s = play(s, 'p1', { type: 'resolveChoice', choiceId: s.pending!.id, yes: true }).state;
+    // p1 paid {1} with the last Island; Runeboggle's controller drew a card; Wind Drake then resolved and entered.
+    expect(s.pending).toBeNull();
+    expect(s.players.p1.battlefield.filter((p) => p.tapped)).toHaveLength(4);
+    expect(s.players.p2.hand.map((id) => nameOf(s, id))).toEqual(['Mountain']);
+    expect(s.players.p2.graveyard.map((id) => nameOf(s, id))).toEqual(['Runeboggle']);
+    expect(s.stack).toHaveLength(0);
+    expect(s.players.p1.battlefield.some((p) => nameOf(s, p.id) === 'Wind Drake')).toBe(true);
+  });
+
   it('pays for a triple-coloured cost with Llanowar Elves but not while the Elf is summoning sick', () => {
     // Sick Elf: only two Forests can make mana, so the {G}{G}{G} spell is not castable.
     let s = freshGame({ p1Hand: ['Leatherback Baloth'], p1Board: ['Forest', 'Forest', 'Llanowar Elves'], p1Sick: ['Llanowar Elves'] });

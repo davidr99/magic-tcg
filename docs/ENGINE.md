@@ -218,11 +218,12 @@ Card references in client-facing events (`cardsDrawn`, `cardDiscarded`, `cardsMo
 
 ## 11. Tests
 
-`npm test` runs 72 tests in 7 files. Engine tests build controlled scenarios from real card definitions via `packages/engine/test/scenario.ts`; card tests validate all playable definitions and simulate full Computer-vs-Computer games with all starter decks and all difficulties; server tests use real `ws` clients against an ephemeral HTTP server.
+`npm test` runs 74 tests in 8 files. Engine tests build controlled scenarios from real card definitions via `packages/engine/test/scenario.ts`; `packages/engine/test/all-cards.test.ts` is a full-pool integration harness that casts or plays every one of the 1,488 playable cards with real mana payment and legal targets, answers all pending choices, resolves the stack and activates every activated ability. Card tests validate all playable definitions and simulate full Computer-vs-Computer games with all starter decks and all difficulties; server tests use real `ws` clients against an ephemeral HTTP server.
 
 ```sh
-npx vitest run packages/engine/test/engine.test.ts   # rules engine
-npx vitest run packages/cards/test                   # cards, progression, bot self-play
-npx vitest run packages/server/test                  # WebSocket rooms and server
-npm test                                             # everything
+npx vitest run packages/engine/test/engine.test.ts     # rules engine
+npx vitest run packages/engine/test/all-cards.test.ts  # every playable card, cast and activated
+npx vitest run packages/cards/test                     # cards, progression, bot self-play
+npx vitest run packages/server/test                    # WebSocket rooms and server
+npm test                                               # everything
 ```
