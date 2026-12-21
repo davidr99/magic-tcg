@@ -1,20 +1,22 @@
 // Public engine entry points: create games, validate and apply actions, enumerate legal actions.
 import type {
-  Action, ApplyResult, CardDef, CreateGameResult, DeckInput, GameConfig, GameEvent, GameState, PlayerId, TargetKind,
+  AbilityCost, Action, ApplyResult, CardDef, CreateGameResult, DeckInput, GameConfig, GameEvent, GameState, PlayerId, StackItem, TargetKind,
 } from './types.js';
 import {
   DECK_SIZE, DEFAULT_TURN_LIMIT, ENGINE_VERSION, MAX_COPIES, OPENING_HAND, STARTING_LIFE, defOf, findPermanent,
-  isBasicLand, isCreatureCard, opponentOf, parseManaCost, opponentOf as other,
+  costWithX, isBasicLand, isCreatureCard, isQuery, opponentOf, parseManaCost, parseQuery, opponentOf as other,
 } from './core.js';
 import {
   beginNextTurn, doPass, finishCleanup, performDeclareAttackers, performDeclareBlockers, settle,
 } from './flow.js';
 import {
   checkStateBasedActions, completePendingEffect, endGame, loseLife, movePermToZone, payManaCost,
-  putCardOntoBattlefield, requestMulliganBottom, runDiesTrigger, runEffects,
+  putCardOntoBattlefield, requestChoice, requestMulliganBottom, runDiesTrigger, runEffects, sacrificePermanent,
 } from './effects.js';
+import { collectTriggers, triggerWard } from './triggers.js';
 import {
-  abilityTargetKinds, activationBlockReason, castBlockReason, castTargetCombos, playLandBlockReason, spellTargetKinds, targetCombos,
+  abilityCosts, abilitySources, abilityTargetKinds, activationBlockReason, castBlockReason, castVariants, castableCards, costChoices, isManaAbility, totalPower,
+  playLandBlockReason, requiredAttackers, targetCombos, variantTargets,
   validateDeclareAttackers, validateDeclareBlockers,
 } from './legal.js';
 import { nextRandom, seedToRng, shuffle } from './rng.js';
@@ -32,6 +34,9 @@ const VALID_CARD_TYPES = new Set(['land', 'creature', 'artifact', 'enchantment',
 const VALID_KEYWORDS = new Set([
   'flying', 'reach', 'vigilance', 'haste', 'trample', 'firstStrike', 'doubleStrike', 'deathtouch', 'lifelink',
   'hexproof', 'shroud', 'defender', 'menace', 'flash', 'indestructible', 'prowess', 'unblockable', 'cantBlock',
+  'cantAttack', 'mustAttack', 'doesntUntap', 'blocksOnlyFlying', 'uncounterable', 'fear', 'intimidate', 'shadow', 'horsemanship',
+  'skulk', 'changeling', 'infect', 'wither', 'plainswalk', 'islandwalk', 'swampwalk', 'mountainwalk', 'forestwalk',
+  'proW', 'proU', 'proB', 'proR', 'proG',
 ]);
 const VALID_TARGET_KINDS = new Set<string>([
   'anyTarget', 'creature', 'creatureYouControl', 'opponentCreature', 'otherCreature', 'nonblackCreature',
@@ -43,8 +48,30 @@ const VALID_TARGET_KINDS = new Set<string>([
 const VALID_EFFECTS = new Set([
   'damage', 'destroy', 'exile', 'returnToHand', 'pump', 'tap', 'untap', 'addCounters', 'fight', 'draw', 'discard',
   'gainLife', 'loseLife', 'mill', 'scry', 'createTokens', 'searchLand', 'counterSpell', 'counterUnlessPay',
-  'returnFromGraveyardToHand', 'noop',
+  'returnFromGraveyardToHand', 'noop', 'toLibrary', 'namedToken', 'search', 'dig', 'fromGraveyard', 'exileGraveyard', 'sacrifice',
+  'edict', 'attach', 'gainControl', 'regenerate', 'addMana', 'may', 'cond', 'delay', 'shuffle', 'fog', 'prevent', 'named', 'energy', 'monarch', 'impulse', 'animate', 'copyToken', 'handPick', 'extraTurn',
 ]);
+const VALID_TRIGGERS = new Set([
+  'enters', 'dies', 'leaves', 'toGraveyard', 'attacks', 'attacksAlone', 'youAttack', 'blocks', 'becomesBlocked', 'combatDamagePlayer',
+  'damagePlayer', 'dealtDamage', 'upkeep', 'endStep', 'beginCombat', 'cast', 'gainLife', 'draw', 'discard', 'sacrificed',
+]);
+
+function validTargetKind(kind: unknown): boolean {
+  if (typeof kind !== 'string') return false;
+  if (!isQuery(kind)) return VALID_TARGET_KINDS.has(kind);
+  try {
+    return typeof parseQuery(kind) === 'object';
+  } catch {
+    return false;
+  }
+}
+
+/** Every chosenN an effect list mentions must have a matching target. */
+function checkChosen(effects: unknown, slots: number, where: string, errs: string[]): void {
+  for (const m of JSON.stringify(effects ?? []).matchAll(/"(?:chosen|controllerOf)(\d)"/g)) {
+    if (Number(m[1]) >= slots) errs.push(`${where}: uses target ${m[1]} but has ${slots}`);
+  }
+}
 
 function checkEffectList(list: unknown, where: string, errs: string[]): void {
   if (list === undefined) return;
@@ -57,7 +84,9 @@ function checkEffectList(list: unknown, where: string, errs: string[]): void {
       errs.push(`${where}: unknown effect ${JSON.stringify((e as { kind?: string })?.kind)}`);
       continue;
     }
-    const eff = e as { kind: string; amount?: unknown; count?: unknown; target?: unknown };
+    const eff = e as { kind: string; amount?: unknown; count?: unknown; target?: unknown; effects?: unknown; otherwise?: unknown };
+    checkEffectList(eff.effects, where, errs);
+    checkEffectList(eff.otherwise, where, errs);
     if (eff.kind === 'damage' && (typeof eff.amount !== 'number' || eff.amount < 0)) errs.push(`${where}: damage amount must be a non-negative number`);
     if ((eff.kind === 'draw' || eff.kind === 'discard' || eff.kind === 'mill' || eff.kind === 'scry') && (typeof eff.count !== 'number' || eff.count < 0)) errs.push(`${where}: ${eff.kind} count must be a non-negative number`);
   }
@@ -73,7 +102,7 @@ export function validateCardDef(def: unknown): string[] {
   if (typeof d.name !== 'string' || !d.name) errs.push(`${where}: missing name`);
   if (d.manaCost !== null && d.manaCost !== undefined) {
     if (typeof d.manaCost !== 'string') errs.push(`${where}: manaCost must be a string or null`);
-    else if (!parseManaCost(d.manaCost).valid) errs.push(`${where}: unsupported mana cost "${d.manaCost}"`);
+    else if (!parseManaCost(costWithX(d.manaCost, 1)).valid) errs.push(`${where}: unsupported mana cost "${d.manaCost}"`);
   }
   if (!Array.isArray(d.cardTypes) || d.cardTypes.length === 0) errs.push(`${where}: cardTypes must be a non-empty array`);
   else for (const t of d.cardTypes) if (!VALID_CARD_TYPES.has(t)) errs.push(`${where}: unknown card type "${t}"`);
@@ -89,7 +118,7 @@ export function validateCardDef(def: unknown): string[] {
     if (!Array.isArray(d.targets)) errs.push(`${where}: targets must be an array`);
     else for (const t of d.targets) {
       if (!t || (t.for !== 'spell' && t.for !== 'etb')) errs.push(`${where}: target spec must have for "spell" or "etb"`);
-      if (!t || !VALID_TARGET_KINDS.has(t.kind)) errs.push(`${where}: unknown target kind "${t?.kind}"`);
+      if (!t || !validTargetKind(t.kind)) errs.push(`${where}: unknown target kind "${t?.kind}"`);
     }
   }
   if (d.mana && (!Array.isArray(d.mana.colors) || d.mana.colors.length === 0)) errs.push(`${where}: mana.colors must be non-empty`);
@@ -103,21 +132,39 @@ export function validateCardDef(def: unknown): string[] {
     checkEffectList(d.spellCastTrigger.effects, `${where} spellCastTrigger`, errs);
     if (!['noncreature', 'instantOrSorcery', 'creature'].includes(d.spellCastTrigger.filter)) errs.push(`${where}: invalid spellCastTrigger filter`);
   }
+  const slots = d.targets?.length ?? 0;
+  checkChosen(d.spellEffects, slots, where, errs);
+  checkChosen(d.etb, slots, where, errs);
+  for (const t of d.triggers ?? []) {
+    if (!VALID_TRIGGERS.has(t.on)) errs.push(`${where}: unknown trigger "${t.on}"`);
+    for (const part of [t, ...(t.modes ?? [])]) {
+      for (const k of part.targets ?? []) if (!validTargetKind(k)) errs.push(`${where}: trigger has unknown target kind "${k}"`);
+      checkEffectList(part.effects, `${where} trigger`, errs);
+      checkChosen(part.effects, part.targets?.length ?? 0, `${where} trigger`, errs);
+    }
+  }
+  for (const m of d.cast?.modes?.list ?? []) {
+    for (const k of m.targets ?? []) if (!validTargetKind(k)) errs.push(`${where}: mode has unknown target kind "${k}"`);
+    checkEffectList(m.effects, `${where} mode`, errs);
+    checkChosen(m.effects, m.targets?.length ?? 0, `${where} mode`, errs);
+  }
+  for (const c of [d.cast?.kicker, d.cast?.flashback, d.cast?.alt?.cost]) if (c && !parseManaCost(costWithX(c, 1)).valid) errs.push(`${where}: unsupported cost "${c}"`);
   if (d.activated !== undefined) {
     if (!Array.isArray(d.activated)) errs.push(`${where}: activated must be an array`);
     else d.activated.forEach((a, i) => {
       if (!a || typeof a !== 'object' || !a.cost) errs.push(`${where}: activated[${i}] needs a cost`);
       else {
-        if (a.cost.mana && !parseManaCost(a.cost.mana).valid) errs.push(`${where}: activated[${i}] has unsupported mana cost`);
-        if (a.targets) for (const k of a.targets) if (!VALID_TARGET_KINDS.has(k)) errs.push(`${where}: activated[${i}] unknown target kind "${k}"`);
+        if (a.cost.mana && !parseManaCost(costWithX(a.cost.mana, 1)).valid) errs.push(`${where}: activated[${i}] has unsupported mana cost`);
+        if (a.targets) for (const k of a.targets) if (!validTargetKind(k)) errs.push(`${where}: activated[${i}] unknown target kind "${k}"`);
       }
       checkEffectList(a?.effects, `${where} activated[${i}]`, errs);
+      checkChosen(a?.effects, a?.targets?.length ?? 0, `${where} activated[${i}]`, errs);
     });
   }
   if (d.static !== undefined) {
     if (!Array.isArray(d.static)) errs.push(`${where}: static must be an array`);
     else for (const s of d.static) {
-      if (!s || !['anthem', 'attachedPump', 'attachedCantAttackOrBlock'].includes((s as { kind?: string }).kind ?? '')) errs.push(`${where}: unknown static effect`);
+      if (!s || !['anthem', 'attachedPump', 'attachedCantAttackOrBlock', 'bonus', 'costLess', 'extraLand', 'noMaxHand', 'control'].includes((s as { kind?: string }).kind ?? '')) errs.push(`${where}: unknown static effect`);
     }
   }
   return errs;
@@ -297,6 +344,46 @@ function handleAfterChoice(state: GameState, after: ReturnType<typeof completePe
   }
 }
 
+const sameModes = (a: number[] | undefined, b: number[] | undefined): boolean => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
+
+/**
+ * Settle the sacrifices or discards a cost needs. Returns the chosen ids, or null when the player
+ * has been asked to choose (the action is applied again with their answer).
+ */
+function chosenPayment(state: GameState, player: PlayerId, action: Extract<Action, { type: 'castSpell' | 'activateAbility' }>, cost: AbilityCost | undefined, card: string, events: GameEvent[]): string[] | null {
+  const need = costChoices(state, player, cost, card);
+  if (!need) return [];
+  if (action.pay) {
+    if (need.power !== undefined) {
+      if (new Set(action.pay).size !== action.pay.length || action.pay.some((id) => !need.ids.includes(id)) || totalPower(state, action.pay) < need.power) throw new ActionError('Those creatures do not have enough power');
+      return action.pay;
+    }
+    if (action.pay.length !== need.count || new Set(action.pay).size !== need.count || action.pay.some((id) => !need.ids.includes(id))) throw new ActionError('Invalid payment for this cost');
+    return action.pay;
+  }
+  if (need.ids.length === need.count) return need.ids;
+  const most = need.power !== undefined ? need.ids.length : need.count;
+  requestChoice(state, events, {
+    player, kind: 'cards', purpose: 'payCost', zone: need.zone, prompt: need.prompt,
+    candidates: need.ids.map((id) => ({ instanceId: id, cardId: state.cardOf[id] ?? '' })), min: 0, max: most,
+    resume: { effect: { kind: 'payCost', player, count: need.power !== undefined ? 0 : need.count, action }, ctx: { controller: player, targets: [] }, remaining: [], after: 'none' },
+  });
+  return null;
+}
+
+function payChosen(state: GameState, player: PlayerId, ids: string[], events: GameEvent[]): void {
+  const ps = state.players[player];
+  for (const id of ids) {
+    const perm = findPermanent(state, id)?.perm;
+    if (perm) sacrificePermanent(state, perm, events);
+    else if (ps.hand.includes(id)) {
+      ps.hand.splice(ps.hand.indexOf(id), 1);
+      ps.graveyard.push(id);
+      events.push({ type: 'cardDiscarded', player, card: state.cardOf[id] ?? id });
+    }
+  }
+}
+
 function applyActionInPlace(state: GameState, player: PlayerId, action: Action, events: GameEvent[]): void {
   if (!action || typeof action !== 'object' || typeof (action as { type?: unknown }).type !== 'string') {
     throw new ActionError('Invalid action');
@@ -341,6 +428,16 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
   if (state.pending) {
     if (action.type !== 'resolveChoice') throw new ActionError('Resolve the pending choice first');
     if (state.pending.player !== player) throw new ActionError('That choice belongs to your opponent');
+    const paying = state.pending.resume.effect;
+    if (paying.kind === 'payCost') {
+      if (action.choiceId !== state.pending.id) throw new ActionError('That choice is no longer pending');
+      const pay = action.selected ?? [];
+      if (pay.length !== 0 && paying.count !== 0 && pay.length !== paying.count) throw new ActionError(`Choose ${paying.count}, or none to cancel`);
+      events.push({ type: 'choiceResolved', player, choiceId: state.pending.id });
+      state.pending = null;
+      if (pay.length > 0) applyActionInPlace(state, player, { ...paying.action, pay } as Action, events);
+      return;
+    }
     const after = completePendingEffect(state, action, events);
     handleAfterChoice(state, after, events);
     return;
@@ -354,6 +451,9 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       throw new ActionError('There is no pending choice');
     case 'pass': {
       if (state.priority !== player) throw new ActionError('You do not have priority');
+      if (state.activePlayer === player && state.step === 'declareAttackers' && !state.combat && requiredAttackers(state, player).length > 0) {
+        throw new ActionError('A creature that attacks each combat if able must attack');
+      }
       doPass(state, player, events);
       settle(state, events);
       return;
@@ -363,10 +463,11 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       const why = playLandBlockReason(state, player, action.card);
       if (why) throw new ActionError(why);
       const ps = state.players[player];
-      const idx = ps.hand.indexOf(action.card);
+      const from = ps.hand.includes(action.card) ? ps.hand : ps.exile;
+      const idx = from.indexOf(action.card);
       if (idx < 0) throw new ActionError('That card is not in your hand');
       const def = defOf(state, action.card);
-      ps.hand.splice(idx, 1);
+      from.splice(idx, 1);
       ps.landsPlayedThisTurn++;
       const perm = putCardOntoBattlefield(state, action.card, player, { events, runEtb: true, reason: 'land' });
       events.push({ type: 'landPlayed', player, card: def.id, permanentId: perm.id });
@@ -380,23 +481,35 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       const why = castBlockReason(state, player, action.card, true);
       if (why) throw new ActionError(why);
       const def = defOf(state, action.card);
-      const kinds = spellTargetKinds(def);
-      const combos = castTargetCombos(state, player, def);
+      const variant = castVariants(state, player, action.card).find((v) => v.x === action.x && !!v.kicked === !!action.kicked && !!v.flashback === !!action.flashback && sameModes(v.modes, action.modes));
+      if (!variant) throw new ActionError('This spell cannot be cast that way');
+      const combos = variantTargets(state, player, def, variant);
       const targets = action.targets ?? [];
-      if (kinds.length === 0) {
-        if (targets.length !== 0) throw new ActionError('This spell takes no targets');
-      } else if (!combos.some((c) => sameTargets(c, targets))) {
-        throw new ActionError('Invalid or missing targets for this spell');
+      if (!combos.some((c) => sameTargets(c, targets))) {
+        throw new ActionError(combos.length === 1 && combos[0]!.length === 0 ? 'This spell takes no targets' : 'Invalid or missing targets for this spell');
       }
+      const extra = def.cast?.additional;
+      const pay = chosenPayment(state, player, action, extra, action.card, events);
+      if (!pay) return;
       // Pay mana (auto-tap).
-      if (!payManaCost(state, player, def.manaCost ?? '', events)) throw new ActionError('Not enough mana');
+      if (!payManaCost(state, player, variant.cost, events, [], def.cast?.help)) throw new ActionError('Not enough mana');
       const ps = state.players[player];
-      const idx = ps.hand.indexOf(action.card);
+      const zone = variant.flashback ? ps.graveyard : ps.hand.includes(action.card) ? ps.hand : ps.exile;
+      const idx = zone.indexOf(action.card);
       if (idx < 0) throw new ActionError('That card is not in your hand');
-      ps.hand.splice(idx, 1);
+      zone.splice(idx, 1);
+      if (extra?.life) loseLife(state, player, extra.life, events);
       const stackId = `s${state.nextStackId++}`;
-      state.stack.push({ id: stackId, kind: 'spell', controller: player, card: action.card, targets: [...targets] });
+      const item: StackItem = {
+        id: stackId, kind: 'spell', controller: player, card: action.card, targets: [...targets],
+        ...(variant.x !== undefined ? { x: variant.x } : {}), ...(variant.modes ? { modes: variant.modes } : {}),
+        ...(variant.kicked ? { kicked: true } : {}), ...(variant.flashback ? { flashback: true } : {}),
+      };
+      state.stack.push(item);
+      payChosen(state, player, pay, events);
       events.push({ type: 'spellCast', player, card: def.id, stackId, targets: [...targets] });
+      collectTriggers(state, events);
+      triggerWard(state, item);
       triggerSpellCast(state, player, def, events);
       state.priority = opponentOf(player);
       state.consecutivePasses = 0;
@@ -407,13 +520,11 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       if (typeof action.permanent !== 'string' || !Number.isInteger(action.ability)) throw new ActionError('Invalid ability activation');
       const why = activationBlockReason(state, player, action.permanent, action.ability, true);
       if (why) throw new ActionError(why);
-      const found = findPermanent(state, action.permanent);
-      if (!found) throw new ActionError('That permanent is no longer on the battlefield');
-      const perm = found.perm;
-      const def = defOf(state, perm.id);
+      const def = defOf(state, action.permanent);
       const ability = def.activated![action.ability]!;
+      const perm = ability.zone ? undefined : findPermanent(state, action.permanent)?.perm;
       const kinds = abilityTargetKinds(ability);
-      const combos = targetCombos(state, player, kinds, perm.id);
+      const combos = targetCombos(state, player, kinds, action.permanent, undefined, def.colors);
       const targets = action.targets ?? [];
       if (kinds.length === 0) {
         if (targets.length !== 0) throw new ActionError('This ability takes no targets');
@@ -421,25 +532,57 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
         throw new ActionError('Invalid or missing targets for this ability');
       }
       const cost = ability.cost;
-      if (cost.mana && !payManaCost(state, player, cost.mana, events, cost.tap ? [perm.id] : [])) throw new ActionError('Not enough mana');
+      const paid = abilityCosts(state, player, action.permanent, ability).find((c) => c.x === action.x);
+      if (!paid) throw new ActionError('Not enough mana');
+      const pay = chosenPayment(state, player, action, cost, action.permanent, events);
+      if (!pay) return;
+      if (paid.mana && !payManaCost(state, player, paid.mana, events, cost.tap ? [action.permanent] : [])) throw new ActionError('Not enough mana');
       if (cost.life) loseLife(state, player, cost.life, events);
-      if (cost.tap) {
+      if (perm && ability.once) (perm.abilityUses ??= {})[`a${action.ability}`] = 1;
+      if (cost.tap && perm) {
         if (perm.tapped) throw new ActionError('This permanent is already tapped');
         perm.tapped = true;
       }
+      if (cost.energy) state.players[player].energy = (state.players[player].energy ?? 0) - cost.energy;
+      if (cost.counter && perm) {
+        if (cost.counter.name === '+1') perm.plus1Counters -= cost.counter.count;
+        else perm.counters![cost.counter.name] = perm.counters![cost.counter.name]! - cost.counter.count;
+      }
+      if (cost.crew !== undefined) for (const id of pay) findPermanent(state, id)!.perm.tapped = true;
+      else payChosen(state, player, pay, events);
+      if (ability.zone && (cost.discardSelf || cost.exileSelf)) {
+        const ps = state.players[player];
+        ps[ability.zone].splice(ps[ability.zone].indexOf(action.permanent), 1);
+        if (cost.discardSelf) {
+          ps.graveyard.push(action.permanent);
+          events.push({ type: 'cardDiscarded', player, card: def.id });
+        } else {
+          ps.exile.push(action.permanent);
+          events.push({ type: 'cardsMoved', player, cards: [def.id], from: ability.zone, to: 'exile', count: 1 });
+        }
+      }
       let sacrificed: ReturnType<typeof movePermToZone> = null;
-      if (cost.sacrifice) {
+      if (cost.sacrifice && perm) {
         sacrificed = movePermToZone(state, perm.id, 'graveyard', events, { reason: 'sacrifice' });
+      }
+      if (isManaAbility(ability)) {
+        // Mana abilities do not use the stack.
+        if (sacrificed && def.cardTypes.includes('creature')) runDiesTrigger(state, sacrificed.controller, action.permanent, def, events);
+        runEffects(state, { controller: player, sourceId: action.permanent, targets: [] }, ability.effects, 'none', events, 'ability');
+        settle(state, events);
+        return;
       }
       const stackId = `s${state.nextStackId++}`;
       const abilityName = ability.name || `${def.name} ability`;
-      state.stack.push({
-        id: stackId, kind: 'ability', controller: player, card: perm.id, targets: [...targets],
-        abilityIndex: action.ability, abilityName,
-      });
-      events.push({ type: 'abilityActivated', player, permanent: perm.id, card: def.id, ability: action.ability, name: abilityName, targets: [...targets] });
+      const item: StackItem = {
+        id: stackId, kind: 'ability', controller: player, card: action.permanent, targets: [...targets],
+        abilityIndex: action.ability, abilityName, ...(paid.x !== undefined ? { x: paid.x } : {}),
+      };
+      state.stack.push(item);
+      triggerWard(state, item);
+      events.push({ type: 'abilityActivated', player, permanent: action.permanent, card: def.id, ability: action.ability, name: abilityName, targets: [...targets] });
       // A creature sacrificed as a cost dies: its "when this creature dies" trigger runs.
-      if (sacrificed && isCreatureCard(def)) runDiesTrigger(state, sacrificed.controller, perm.id, def, events);
+      if (sacrificed && isCreatureCard(def)) runDiesTrigger(state, sacrificed.controller, action.permanent, def, events);
       state.priority = opponentOf(player);
       state.consecutivePasses = 0;
       settle(state, events);
@@ -486,9 +629,23 @@ function triggerSpellCast(state: GameState, player: PlayerId, castDef: CardDef, 
   }
 }
 
-/** Deep-clone a game state. Card definitions are plain JSON and cloned too. */
+/** Deep copy of plain JSON-like data (much faster than going through JSON text). */
+function copyData<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(copyData) as unknown as T;
+  const out: Record<string, unknown> = {};
+  for (const key in value) {
+    const v = value[key];
+    if (v !== undefined) out[key] = v !== null && typeof v === 'object' ? copyData(v) : v;
+  }
+  return out as T;
+}
+
+/** Deep-clone a game state.  */
 export function cloneState(state: GameState): GameState {
-  return JSON.parse(JSON.stringify(state)) as GameState;
+  // Definitions never change once made, so clones share them.
+  const { cardDefs, ...rest } = state;
+  return { ...copyData(rest), cardDefs: { ...cardDefs } };
 }
 
 /** Apply an action for `player`. Never mutates the input state. */
@@ -498,6 +655,8 @@ export function applyAction(state: GameState, player: PlayerId, action: Action):
   const events: GameEvent[] = [];
   try {
     applyActionInPlace(next, player, action, events);
+    // An effect waiting for a choice may already have triggered something.
+    collectTriggers(next, events);
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
@@ -534,24 +693,25 @@ export function getLegalActions(state: GameState, player: PlayerId): Action[] {
   if (state.priority !== player) return [concede];
   const out: Action[] = [];
   const ps = state.players[player];
-  for (const id of ps.hand) {
-    if (playLandBlockReason(state, player, id) === null) out.push({ type: 'playLand', card: id });
-    if (castBlockReason(state, player, id, true) === null) {
-      const def = defOf(state, id);
-      const combos = castTargetCombos(state, player, def);
-      for (const targets of combos) {
-        out.push({ type: 'castSpell', card: id, ...(targets.length ? { targets } : {}) });
+  for (const id of [...ps.hand, ...(ps.playable ?? []).map((x) => x.id)]) if (playLandBlockReason(state, player, id) === null) out.push({ type: 'playLand', card: id });
+  for (const id of castableCards(state, player)) {
+    if (castBlockReason(state, player, id, true) !== null) continue;
+    const def = defOf(state, id);
+    for (const { cost: _cost, ...how } of castVariants(state, player, id)) {
+      for (const targets of variantTargets(state, player, def, how)) {
+        out.push({ type: 'castSpell', card: id, ...how, ...(targets.length ? { targets } : {}) });
       }
     }
   }
-  for (const perm of ps.battlefield) {
-    const def = defOf(state, perm.id);
+  for (const id of abilitySources(state, player)) {
+    const def = defOf(state, id);
     if (!def.activated?.length) continue;
     for (let i = 0; i < def.activated.length; i++) {
-      if (activationBlockReason(state, player, perm.id, i, true) !== null) continue;
-      const combos = targetCombos(state, player, abilityTargetKinds(def.activated[i]!), perm.id);
-      for (const targets of combos) {
-        out.push({ type: 'activateAbility', permanent: perm.id, ability: i, ...(targets.length ? { targets } : {}) });
+      if (activationBlockReason(state, player, id, i, true) !== null) continue;
+      const ability = def.activated[i]!;
+      const combos = targetCombos(state, player, abilityTargetKinds(ability), id, undefined, def.colors);
+      for (const { x } of abilityCosts(state, player, id, ability)) for (const targets of combos) {
+        out.push({ type: 'activateAbility', permanent: id, ability: i, ...(x !== undefined ? { x } : {}), ...(targets.length ? { targets } : {}) });
       }
     }
   }

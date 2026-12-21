@@ -1,8 +1,10 @@
 // Legality checks shared by action validation, auto-pass logic, the views and the bot.
-import type { Action, ActivatedAbility, CardDef, GameState, PlayerId, TargetKind } from './types.js';
+import type {
+  Action, ActivatedAbility, AbilityCost, CardDef, Color, Effect, GameState, Permanent, PlayerId, TargetKind,
+} from './types.js';
 import {
-  canAttackNow, canBlockNow, canPayMana, defOf, findPermanent, hasKeyword, isCreatureCard, isInstantSpeed,
-  keywordsOf, opponentOf, targetCandidates,
+  addCosts, adjustCost, canAttackNow, canBlockNow, canPayMana, checkCond, costWithX, defOf, effectivePower, findPermanent, hasKeyword, hasSubtype, hasX, isCreatureCard,
+  isInstantSpeed, isQuery, keywordsOf, manaSources, opponentOf, parseQuery, permMatches, permsMatching, sumStatic, targetCandidates,
 } from './core.js';
 
 /** All target kinds a card's cast action must satisfy (spell targets plus ETB targets, in order). */
@@ -20,17 +22,20 @@ export function abilityTargetKinds(ability: ActivatedAbility): TargetKind[] {
  * as another slot (e.g. Agony Warp or Bounty of Might with multiple "target creature" sentences).
  */
 export function targetCombos(
-  state: GameState, player: PlayerId, kinds: TargetKind[], sourceId?: string, optional?: readonly boolean[],
+  state: GameState, player: PlayerId, kinds: TargetKind[], sourceId?: string, optional?: readonly boolean[], colors: readonly Color[] = [],
 ): string[][] {
   if (kinds.length === 0) return [[]];
   // An optional slot (an enters-the-battlefield trigger's target) with no legal choice is left empty ('').
   const lists = kinds.map((k, i) => {
-    const l = targetCandidates(state, player, k, sourceId);
+    const l = targetCandidates(state, player, k, sourceId, colors);
+    const q = isQuery(k) ? parseQuery(k) : null;
+    if (q?.opt) return [...l, ''];
     return l.length === 0 && optional?.[i] ? [''] : l;
   });
   if (lists.some((l) => l.length === 0)) return [];
   const out: string[][] = [];
   const chosen: string[] = [];
+  const differ = kinds.map((k) => isQuery(k) && !!parseQuery(k).diff);
   const rec = (i: number): void => {
     if (out.length >= 256) return;
     if (i === lists.length) {
@@ -38,6 +43,9 @@ export function targetCombos(
       return;
     }
     for (const id of lists[i]!) {
+      if (differ[i] && id !== '' && chosen.includes(id)) continue;
+      // Leaving out an earlier optional target instead of a later one is the same choice.
+      if (differ[i] && id !== '' && i > 0 && chosen[i - 1] === '') continue;
       chosen.push(id);
       rec(i + 1);
       chosen.pop();
@@ -53,20 +61,139 @@ export function targetCombos(
   });
 }
 
-/**
- * Target combinations for casting `def`. Spell targets are required; ETB trigger targets are
- * optional: a creature can be cast when its ETB trigger has no legal target (the trigger then does nothing).
- */
+/** Shift chosenN / controllerOfN references, for modes whose targets follow others. */
+export function rebaseTargets(effects: Effect[], by: number): Effect[] {
+  if (by === 0) return effects;
+  return JSON.parse(JSON.stringify(effects).replace(/"(chosen|controllerOf)(\d)"/g, (_m, w: string, d: string) => `"${w}${Number(d) + by}"`)) as Effect[];
+}
+
+/** The targets and effects of a spell cast with the given modes. */
+export function spellParts(def: CardDef, modes?: readonly number[]): { kinds: TargetKind[]; optional: boolean[]; effects: Effect[] } {
+  const specs = def.targets ?? [];
+  const kinds = specs.map((t) => t.kind);
+  const optional = specs.map((t) => t.for === 'etb');
+  const effects = [...(def.spellEffects ?? [])];
+  for (const i of modes ?? []) {
+    const mode = def.cast?.modes?.list[i];
+    if (!mode) continue;
+    effects.push(...rebaseTargets(mode.effects, kinds.length));
+    for (const k of mode.targets ?? []) { kinds.push(k); optional.push(false); }
+  }
+  return { kinds, optional, effects };
+}
+
+/** One way to cast a card: chosen X, modes, kicker and flashback, with the resulting mana cost. */
+export interface CastVariant { x?: number; modes?: number[]; kicked?: boolean; flashback?: boolean; cost: string }
+
+function modeSets(def: CardDef): (number[] | undefined)[] {
+  const m = def.cast?.modes;
+  if (!m) return [undefined];
+  const out: number[][] = [];
+  const rec = (from: number, cur: number[]): void => {
+    if (cur.length >= m.min) out.push(cur);
+    if (cur.length < m.max) for (let i = from; i < m.list.length; i++) rec(i + 1, [...cur, i]);
+  };
+  rec(0, []);
+  return out;
+}
+
+/** Values of X the player can pay for (at least 1). */
+function xValues(state: GameState, player: PlayerId, cost: string, exclude: readonly string[] = [], final: (c: string) => string = (c) => c, help?: 'convoke' | 'improvise'): number[] {
+  const most = manaSources(state, player, exclude).reduce((n, src) => n + src.units.length, 0) + (state.players[player].mana?.length ?? 0);
+  const out: number[] = [];
+  for (let x = 1; x <= Math.min(most + (help ? 10 : 5), 30); x++) {
+    if (!canPayMana(state, player, final(costWithX(cost, x)), exclude, help)) break;
+    out.push(x);
+  }
+  return out;
+}
+
+/** Every affordable way to cast the card from where it is (targets not considered). */
+export function castVariants(state: GameState, player: PlayerId, instanceId: string): CastVariant[] {
+  const def = defOf(state, instanceId);
+  const flashback = state.players[player].graveyard.includes(instanceId);
+  const final = (c: string): string => adjustCost(state, player, instanceId, c);
+  const help = def.cast?.help;
+  const base = flashback ? def.cast?.flashback : def.manaCost ?? '';
+  if (base === undefined) return [];
+  const out: CastVariant[] = [];
+  // Evoke, dash and the like replace the mana cost; the choice travels as "kicked".
+  const alt = !flashback && def.cast?.alt && checkCond(state, def.cast.alt.if, { controller: player, sourceId: instanceId }) ? def.cast.alt.cost : undefined;
+  for (const kicked of def.cast?.kicker || alt !== undefined ? [false, true] : [false]) {
+    const cost = kicked ? alt ?? addCosts(base, def.cast!.kicker) : base;
+    const paid: { x?: number; cost: string }[] = hasX(cost)
+      ? xValues(state, player, cost, [], final, help).map((x) => ({ x, cost: final(costWithX(cost, x)) }))
+      : canPayMana(state, player, final(cost), [], help) ? [{ cost: final(cost) }] : [];
+    for (const v of paid) for (const modes of modeSets(def)) {
+      out.push({ ...v, ...(modes ? { modes } : {}), ...(kicked ? { kicked: true } : {}), ...(flashback ? { flashback: true } : {}) });
+    }
+  }
+  return out;
+}
+
+export function variantTargets(state: GameState, player: PlayerId, def: CardDef, v: Pick<CastVariant, 'modes'>): string[][] {
+  const { kinds, optional } = spellParts(def, v.modes);
+  return targetCombos(state, player, kinds, undefined, optional, def.colors);
+}
+
+export function totalPower(state: GameState, ids: readonly string[]): number {
+  return ids.reduce((n, id) => n + Math.max(0, effectivePower(state, findPermanent(state, id)!.perm)), 0);
+}
+
+/** What may be sacrificed or discarded for a cost, and how many are needed; null when the cost has no such choice. */
+export function costChoices(state: GameState, player: PlayerId, cost: AbilityCost | undefined, card: string): { ids: string[]; count: number; power?: number; zone: 'battlefield' | 'hand'; prompt: string } | null {
+  if (cost?.crew !== undefined) {
+    const ids = state.players[player].battlefield.filter((x) => x.id !== card && !x.tapped && defOf(state, x.id).cardTypes.includes('creature')).map((x) => x.id);
+    return { ids, count: 1, power: cost.crew, zone: 'battlefield', prompt: `Crew ${cost.crew}: tap creatures with total power ${cost.crew} or more (choose none to cancel).` };
+  }
+  if (cost?.sac) {
+    const ids = permsMatching(state, cost.sac.q, player, card).filter((x) => x.controller === player).map((x) => x.id);
+    return { ids, count: cost.sac.count, zone: 'battlefield', prompt: `Sacrifice ${cost.sac.count === 1 ? 'a permanent' : `${cost.sac.count} permanents`} to pay the cost (choose none to cancel).` };
+  }
+  if (cost?.discard) {
+    const ids = state.players[player].hand.filter((id) => id !== card);
+    return { ids, count: cost.discard, zone: 'hand', prompt: `Discard ${cost.discard === 1 ? 'a card' : `${cost.discard} cards`} to pay the cost (choose none to cancel).` };
+  }
+  return null;
+}
+
+/** Abilities that just make mana resolve at once and never give a reason to stop and wait. */
+export function isManaAbility(a: ActivatedAbility): boolean {
+  return a.effects[0]?.kind === 'addMana' && !a.targets?.length;
+}
+
+function costBlockReason(state: GameState, player: PlayerId, cost: AbilityCost | undefined, card: string): string | null {
+  if (cost?.energy && (state.players[player].energy ?? 0) < cost.energy) return 'Not enough energy';
+  if (cost?.counter) {
+    const perm = findPermanent(state, card)?.perm;
+    const have = cost.counter.name === '+1' ? perm?.plus1Counters : perm?.counters?.[cost.counter.name];
+    if ((have ?? 0) < cost.counter.count) return 'Not enough counters';
+  }
+  if (cost?.life && state.players[player].life < cost.life) return 'Not enough life';
+  const need = costChoices(state, player, cost, card);
+  if (need?.power !== undefined && totalPower(state, need.ids) < need.power) return 'Not enough power to crew';
+  if (need && need.ids.length < need.count) return need.zone === 'hand' ? 'Not enough cards to discard' : 'Nothing to sacrifice';
+  return null;
+}
+
+/** Target combinations for casting a card without modes. */
 export function castTargetCombos(state: GameState, player: PlayerId, def: CardDef): string[][] {
   const specs = def.targets ?? [];
-  return targetCombos(state, player, specs.map((t) => t.kind), undefined, specs.map((t) => t.for === 'etb'));
+  return targetCombos(state, player, specs.map((t) => t.kind), undefined, specs.map((t) => t.for === 'etb'), def.colors);
 }
 
 /** Returns null if `player` may cast the card in hand right now, else a readable reason. */
+/** Cards in hand, and exiled cards an effect lets the player play. */
+export function inHandOrPlayable(state: GameState, player: PlayerId, id: string): boolean {
+  const ps = state.players[player];
+  return ps.hand.includes(id) || (ps.exile.includes(id) && !!ps.playable?.some((x) => x.id === id));
+}
+
 export function castBlockReason(state: GameState, player: PlayerId, instanceId: string, requirePriority = true): string | null {
   if (state.phase !== 'play') return 'The game is not in progress';
   const def = defOf(state, instanceId);
-  if (!state.players[player].hand.includes(instanceId)) return 'That card is not in your hand';
+  const inHand = inHandOrPlayable(state, player, instanceId);
+  if (!inHand && !(def.cast?.flashback && state.players[player].graveyard.includes(instanceId))) return 'That card is not in your hand';
   if (def.cardTypes.includes('land')) return 'Lands are played, not cast';
   if (requirePriority && state.priority !== player) return 'You do not have priority';
   if (isInstantSpeed(def)) {
@@ -76,8 +203,11 @@ export function castBlockReason(state: GameState, player: PlayerId, instanceId: 
     if (state.step !== 'main1' && state.step !== 'main2') return 'You can only cast this during your main phase';
     if (state.stack.length > 0) return 'You can only cast this when the stack is empty';
   }
-  if (!canPayMana(state, player, def.manaCost)) return `Not enough mana (needs ${def.manaCost ?? '0'})`;
-  if ((def.targets?.length ?? 0) > 0 && castTargetCombos(state, player, def).length === 0) return 'No legal targets';
+  const why = costBlockReason(state, player, def.cast?.additional, instanceId);
+  if (why) return why;
+  const variants = castVariants(state, player, instanceId);
+  if (variants.length === 0) return `Not enough mana (needs ${(inHand ? def.manaCost : def.cast?.flashback) ?? '0'})`;
+  if (((def.targets?.length ?? 0) > 0 || def.cast?.modes) && !variants.some((v) => variantTargets(state, player, def, v).length > 0)) return 'No legal targets';
   return null;
 }
 
@@ -88,23 +218,28 @@ export function playLandBlockReason(state: GameState, player: PlayerId, instance
   if (state.activePlayer !== player) return 'You can only play a land during your own turn';
   if (state.step !== 'main1' && state.step !== 'main2') return 'You can only play a land during your main phase';
   if (state.stack.length > 0) return 'You can only play a land when the stack is empty';
-  if (!state.players[player].hand.includes(instanceId)) return 'That card is not in your hand';
+  if (!inHandOrPlayable(state, player, instanceId)) return 'That card is not in your hand';
   const def = defOf(state, instanceId);
   if (!def.cardTypes.includes('land')) return 'That card is not a land';
-  if (state.players[player].landsPlayedThisTurn >= 1) return 'You have already played a land this turn';
+  if (state.players[player].landsPlayedThisTurn >= 1 + sumStatic(state, player, 'extraLand')) return 'You have already played a land this turn';
   return null;
 }
 
 /** Returns null if `player` may activate ability `idx` of `permId` right now, else a reason. */
 export function activationBlockReason(state: GameState, player: PlayerId, permId: string, idx: number, requirePriority = true): string | null {
   if (state.phase !== 'play') return 'The game is not in progress';
-  const found = findPermanent(state, permId);
-  if (!found) return 'That permanent is no longer on the battlefield';
-  const perm = found.perm;
-  if (perm.controller !== player) return 'You do not control that permanent';
-  const def = defOf(state, perm.id);
+  if (!state.cardOf[permId]) return 'No such permanent';
+  const def = defOf(state, permId);
   const ability = def.activated?.[idx];
   if (!ability) return 'No such ability';
+  const perm = findPermanent(state, permId)?.perm;
+  if (ability.zone) {
+    if (!state.players[player][ability.zone].includes(permId)) return `That card is not in your ${ability.zone}`;
+  } else {
+    if (!perm) return 'That permanent is no longer on the battlefield';
+    if (perm.controller !== player) return 'You do not control that permanent';
+    if (ability.once && perm.abilityUses?.[`a${idx}`]) return 'You can only activate this once each turn';
+  }
   if (requirePriority && state.priority !== player) return 'You do not have priority';
   if (ability.sorcery) {
     if (state.activePlayer !== player) return 'You can only activate this during your own main phase';
@@ -112,33 +247,57 @@ export function activationBlockReason(state: GameState, player: PlayerId, permId
     if (state.stack.length > 0) return 'You can only activate this when the stack is empty';
   }
   const cost = ability.cost;
-  if (cost.tap) {
+  if (cost.tap && perm) {
     if (perm.tapped) return 'This permanent is already tapped';
     if (isCreatureCard(def) && perm.summoningSick && !hasKeyword(state, perm, 'haste')) return 'This creature has summoning sickness';
   }
-  if (cost.life && state.players[player].life < cost.life) return 'Not enough life';
+  if (ability.if && !checkCond(state, ability.if, { controller: player, sourceId: permId })) return 'You cannot activate this right now';
+  const whyCost = costBlockReason(state, player, cost, permId);
+  if (whyCost) return whyCost;
   // A permanent tapped as part of the cost cannot also be tapped for mana to pay it.
-  if (cost.mana && !canPayMana(state, player, cost.mana, cost.tap ? [perm.id] : [])) return `Not enough mana (needs ${cost.mana})`;
+  if (cost.mana && abilityCosts(state, player, permId, ability).length === 0) return `Not enough mana (needs ${cost.mana})`;
   const kinds = abilityTargetKinds(ability);
-  if (kinds.length > 0 && targetCombos(state, player, kinds, permId).length === 0) return 'No legal targets';
+  if (kinds.length > 0 && targetCombos(state, player, kinds, permId, undefined, def.colors).length === 0) return 'No legal targets';
   return null;
+}
+
+/** Payable mana costs of an ability, one per value of X. */
+export function abilityCosts(state: GameState, player: PlayerId, permId: string, ability: ActivatedAbility): { x?: number; mana: string }[] {
+  const mana = ability.cost.mana ?? '';
+  const exclude = ability.cost.tap ? [permId] : [];
+  if (hasX(mana)) return xValues(state, player, mana, exclude).map((x) => ({ x, mana: costWithX(mana, x) }));
+  return canPayMana(state, player, mana, exclude) ? [{ mana }] : [];
+}
+
+/** Cards whose abilities or flashback may be usable by `player`, wherever they are. */
+export function abilitySources(state: GameState, player: PlayerId): string[] {
+  const ps = state.players[player];
+  return [
+    ...ps.battlefield.map((x) => x.id),
+    ...ps.hand.filter((id) => defOf(state, id).activated?.some((a) => a.zone === 'hand')),
+    ...ps.graveyard.filter((id) => defOf(state, id).activated?.some((a) => a.zone === 'graveyard')),
+  ];
+}
+
+export function castableCards(state: GameState, player: PlayerId): string[] {
+  const ps = state.players[player];
+  return [...ps.hand, ...(ps.playable ?? []).map((x) => x.id).filter((id) => ps.exile.includes(id)), ...ps.graveyard.filter((id) => defOf(state, id).cast?.flashback !== undefined)];
 }
 
 /** Does `player` (who currently has priority) have any instant-speed spell or ability to use? */
 export function hasInstantActions(state: GameState, player: PlayerId): boolean {
   if (state.phase !== 'play' || state.priority !== player) return false;
-  const ps = state.players[player];
-  for (const id of ps.hand) {
+  for (const id of castableCards(state, player)) {
     const def = defOf(state, id);
     if (!isInstantSpeed(def)) continue;
     if (castBlockReason(state, player, id, true) === null) return true;
   }
-  for (const perm of [...ps.battlefield]) {
-    const def = defOf(state, perm.id);
+  for (const id of abilitySources(state, player)) {
+    const def = defOf(state, id);
     if (!def.activated?.length) continue;
     for (let i = 0; i < def.activated.length; i++) {
-      if (def.activated[i]!.sorcery) continue;
-      if (activationBlockReason(state, player, perm.id, i, true) === null) return true;
+      if (def.activated[i]!.sorcery || isManaAbility(def.activated[i]!)) continue;
+      if (activationBlockReason(state, player, id, i, true) === null) return true;
     }
   }
   return false;
@@ -167,7 +326,38 @@ export function blockerBlockReason(state: GameState, blockerId: string, attacker
   const bKws = keywordsOf(state, blocker);
   if (aKws.has('unblockable')) return 'That attacker cannot be blocked';
   if (aKws.has('flying') && !bKws.has('flying') && !bKws.has('reach')) return 'Only flying or reach creatures can block a flying attacker';
+  return evasionReason(state, attacker, blocker);
+}
+
+const LANDWALK = { plainswalk: 'Plains', islandwalk: 'Island', swampwalk: 'Swamp', mountainwalk: 'Mountain', forestwalk: 'Forest' } as const;
+
+/** Evasion abilities other than flying and "can't be blocked". */
+export function evasionReason(state: GameState, attacker: Permanent, blocker: Permanent): string | null {
+  const a = keywordsOf(state, attacker);
+  const b = keywordsOf(state, blocker);
+  const aDef = defOf(state, attacker.id);
+  const bDef = defOf(state, blocker.id);
+  const artifact = bDef.cardTypes.includes('artifact');
+  if (b.has('blocksOnlyFlying') && !a.has('flying')) return 'That creature can only block creatures with flying';
+  if (a.has('shadow') !== b.has('shadow')) return 'Shadow creatures can only block and be blocked by shadow creatures';
+  if (a.has('horsemanship') && !b.has('horsemanship')) return 'Only creatures with horsemanship can block that attacker';
+  if (a.has('fear') && !artifact && !bDef.colors.includes('B')) return 'Only artifact or black creatures can block an attacker with fear';
+  if (a.has('intimidate') && !artifact && !bDef.colors.some((c) => aDef.colors.includes(c))) return 'Only artifact creatures or ones sharing a colour can block an attacker with intimidate';
+  if (a.has('skulk') && effectivePower(state, blocker) > effectivePower(state, attacker)) return 'A creature with greater power cannot block an attacker with skulk';
+  const limit = aDef.blockLimit?.q;
+  if (limit && permMatches(state, blocker, parseQuery(limit), attacker.controller, attacker.id)) return 'That creature cannot block this attacker';
+  if (bDef.colors.some((c) => a.has(`pro${c}`))) return 'That attacker has protection from the blocker\'s colour';
+  for (const [kw, land] of Object.entries(LANDWALK)) {
+    if (a.has(kw as keyof typeof LANDWALK) && state.players[blocker.controller].battlefield.some((x) => defOf(state, x.id).cardTypes.includes('land') && hasSubtype(defOf(state, x.id), land))) {
+      return `That attacker has ${kw}`;
+    }
+  }
   return null;
+}
+
+/** Creatures that attack each combat if able and could attack now. */
+export function requiredAttackers(state: GameState, player: PlayerId): string[] {
+  return possibleAttackers(state, player).filter((id) => hasKeyword(state, findPermanent(state, id)!.perm, 'mustAttack'));
 }
 
 /** True if the defending player has any legal block available. */
@@ -206,6 +396,7 @@ export function validateDeclareAttackers(state: GameState, player: PlayerId, att
       return 'That creature cannot attack';
     }
   }
+  if (requiredAttackers(state, player).some((id) => !seen.has(id))) return 'A creature that attacks each combat if able must attack';
   return null;
 }
 
@@ -229,6 +420,8 @@ export function validateDeclareBlockers(state: GameState, player: PlayerId, bloc
   for (const attackerId of combat.attackers) {
     const attacker = findPermanent(state, attackerId)?.perm;
     if (!attacker) continue;
+    const most = defOf(state, attackerId).blockLimit?.max;
+    if (most !== undefined && (counts[attackerId] ?? 0) > most) return `That attacker can't be blocked by more than ${most} creature${most === 1 ? '' : 's'}`;
     if (hasKeyword(state, attacker, 'menace')) {
       const n = counts[attackerId] ?? 0;
       if (n === 1) return 'A creature with menace can only be blocked by two or more creatures';

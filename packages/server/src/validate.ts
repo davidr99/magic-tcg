@@ -15,9 +15,30 @@ const isInt = (v: unknown, min = 0, max = 1000): v is number => typeof v === 'nu
 const isStrList = (v: unknown, max = MAX_LIST): v is string[] => Array.isArray(v) && v.length <= max && v.every((x) => isStr(x));
 const optStrList = (v: unknown, max?: number) => v === undefined || isStrList(v, max);
 
+// An optional target left unchosen is an empty string.
+const optTargets = (v: unknown) => v === undefined || (Array.isArray(v) && v.length <= 8 && v.every((x) => x === '' || isStr(x)));
+
 class Bad extends Error {}
 function need(cond: boolean, what: string): asserts cond {
   if (!cond) throw new Bad(what);
+}
+
+/** X, modes, kicker, flashback and chosen payments. */
+function howFields(a: Obj): { x?: number; modes?: number[]; kicked?: boolean; flashback?: boolean; pay?: string[] } {
+  need(a.x === undefined || isInt(a.x, 0, 100), 'x');
+  need(a.modes === undefined || (Array.isArray(a.modes) && a.modes.length <= 8 && a.modes.every((m) => isInt(m, 0, 20))), 'modes');
+  need(a.kicked === undefined || typeof a.kicked === 'boolean', 'kicked');
+  need(a.flashback === undefined || typeof a.flashback === 'boolean', 'flashback');
+  need(optStrList(a.pay, 20), 'pay');
+  return {
+    ...(a.x !== undefined ? { x: a.x as number } : {}), ...(a.modes ? { modes: a.modes as number[] } : {}),
+    ...(a.kicked ? { kicked: true } : {}), ...(a.flashback ? { flashback: true } : {}), ...(a.pay ? { pay: a.pay as string[] } : {}),
+  };
+}
+
+function abilityHow(a: Obj): { x?: number; pay?: string[] } {
+  const { x, pay } = howFields(a);
+  return { ...(x !== undefined ? { x } : {}), ...(pay ? { pay } : {}) };
 }
 
 function choiceFields(a: Obj): { choiceId: string; selected?: string[]; yes?: boolean; option?: number } {
@@ -49,13 +70,13 @@ export function validateAction(a: unknown): Action {
       return { type: 'playLand', card: a.card };
     case 'castSpell':
       need(isStr(a.card), 'castSpell.card');
-      need(optStrList(a.targets, 8), 'castSpell.targets');
-      return { type: 'castSpell', card: a.card, ...(a.targets ? { targets: a.targets as string[] } : {}) };
+      need(optTargets(a.targets), 'castSpell.targets');
+      return { type: 'castSpell', card: a.card, ...howFields(a), ...(a.targets ? { targets: a.targets as string[] } : {}) };
     case 'activateAbility':
       need(isStr(a.permanent), 'activateAbility.permanent');
       need(isInt(a.ability, 0, 50), 'activateAbility.ability');
-      need(optStrList(a.targets, 8), 'activateAbility.targets');
-      return { type: 'activateAbility', permanent: a.permanent, ability: a.ability as number, ...(a.targets ? { targets: a.targets as string[] } : {}) };
+      need(optTargets(a.targets), 'activateAbility.targets');
+      return { type: 'activateAbility', permanent: a.permanent, ability: a.ability as number, ...abilityHow(a), ...(a.targets ? { targets: a.targets as string[] } : {}) };
     case 'declareAttackers':
       need(isStrList(a.attackers, 40), 'declareAttackers.attackers');
       return { type: 'declareAttackers', attackers: a.attackers as string[] };

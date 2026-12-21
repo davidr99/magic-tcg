@@ -5,6 +5,7 @@ import type {
 import {
   canAttackNow, canBlockNow, defOf, effectivePower, effectiveToughness, keywordsOf, opponentOf,
 } from './core.js';
+import { blockerBlockReason } from './legal.js';
 
 export interface PermanentView {
   id: string;
@@ -16,6 +17,7 @@ export interface PermanentView {
   enteredTurn: number;
   damage: number;
   plus1Counters: number;
+  counters?: Record<string, number>;
   power: number;
   toughness: number;
   keywords: Keyword[];
@@ -36,6 +38,13 @@ export interface PlayerSideView {
   exile: CardRef[];
   battlefield: PermanentView[];
   landsPlayedThisTurn: number;
+  /** Unspent mana. */
+  mana?: string[];
+  poison?: number;
+  energy?: number;
+  monarch?: boolean;
+  /** Exiled cards this player may play right now. */
+  playable?: string[];
   mulligans: number;
 }
 
@@ -56,6 +65,8 @@ export interface CombatView {
   blocks: Record<string, string>;
   blocksDeclared: boolean;
   damageDone: boolean;
+  /** While blockers are being declared: what each creature may block. */
+  canBlock?: Record<string, string[]>;
 }
 
 export type ChoiceView = Omit<PendingChoice, 'resume'>;
@@ -88,6 +99,15 @@ function isHiddenZone(zone: string | undefined): boolean {
   return zone === 'hand' || zone === 'library';
 }
 
+function legalBlocks(state: GameState): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const b of state.players[opponentOf(state.activePlayer)].battlefield) {
+    const can = (state.combat?.attackers ?? []).filter((a) => blockerBlockReason(state, b.id, a) === null);
+    if (can.length) out[b.id] = can;
+  }
+  return out;
+}
+
 export function getPlayerView(state: GameState, viewer: PlayerId | null): PlayerView {
   const sideFor = (p: PlayerId): PlayerSideView => {
     const ps = state.players[p];
@@ -105,7 +125,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
         return {
           id: perm.id, cardId: def.id, owner: perm.owner, controller: perm.controller,
           tapped: perm.tapped, summoningSick: perm.summoningSick, enteredTurn: perm.enteredTurn,
-          damage: perm.damage, plus1Counters: perm.plus1Counters,
+          damage: perm.damage, plus1Counters: perm.plus1Counters, ...(perm.counters ? { counters: { ...perm.counters } } : {}),
           power: effectivePower(state, perm), toughness: effectiveToughness(state, perm),
           keywords: [...keywordsOf(state, perm)],
           ...(perm.attachedTo ? { attachedTo: perm.attachedTo } : {}),
@@ -114,6 +134,8 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
         };
       }),
       landsPlayedThisTurn: ps.landsPlayedThisTurn,
+      ...(ps.mana?.length ? { mana: [...ps.mana] } : {}), ...(ps.poison ? { poison: ps.poison } : {}), ...(ps.energy ? { energy: ps.energy } : {}),
+      ...(state.monarch === p ? { monarch: true } : {}), ...(ps.playable?.length ? { playable: ps.playable.map((x) => x.id).filter((id) => ps.exile.includes(id)) } : {}),
       mulligans: state.mulligan[p].count,
     };
     return side;
@@ -142,6 +164,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
   const combat: CombatView | null = state.combat ? {
     attackers: [...state.combat.attackers], blocks: { ...state.combat.blocks },
     blocksDeclared: !!state.combat.blocksDeclared, damageDone: !!state.combat.damageDone,
+    ...(state.step === 'declareBlockers' && !state.combat.blocksDeclared ? { canBlock: legalBlocks(state) } : {}),
   } : null;
 
   // Only include definitions for cards visible to this viewer, plus token definitions.
@@ -157,7 +180,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
   }
   const defs: Record<string, CardDef> = {};
   for (const [id, def] of Object.entries(state.cardDefs)) {
-    if (def.isToken && visibleCardIds.has(id)) defs[id] = def;
+    if ((def.isToken || def.art) && visibleCardIds.has(id)) defs[id] = def;
   }
   // Non-token playable definitions are also bundled in the client catalogue, but include
   // visible ones for tests and generic consumers.

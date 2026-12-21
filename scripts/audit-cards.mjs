@@ -1,36 +1,32 @@
+// Consistency audit of every playable card: each chosen target an effect refers to must exist, and
+// each declared target must be used. Usage: node scripts/audit-cards.mjs [max lines]
 import { ALL_CARDS } from '../packages/cards/dist/index.js';
+
 const issues = [];
-for (const c of ALL_CARDS) {
-  const specs = (c.targets ?? []).length;
-  const check = (effs, where) => {
-    if (!effs) return;
-    for (const e of effs) {
-      for (const k of ['target']) {
-        const v = e[k];
-        if (v === 'chosen0' && specs < 1) issues.push(`${c.name} (${where}): ${e.kind} uses chosen0 but has ${specs} target specs`);
-        if (v === 'chosen1' && specs < 2) issues.push(`${c.name} (${where}): ${e.kind} uses chosen1 but has ${specs} target specs`);
-      }
-      if (e.kind === 'fight') { if (specs < 2) issues.push(`${c.name} (${where}): fight needs 2 targets`); }
-      if (e.kind === 'counterSpell' || e.kind === 'counterUnlessPay') { if (specs < 1) issues.push(`${c.name}: counter needs target`); }
-      if (e.kind === 'discard' && (e.player === 'chosen0')) { /* target player */ }
-    }
-  };
-  check(c.spellEffects, 'spell');
-  check(c.etb, 'etb');
-  check(c.attackTrigger, 'attack');
-  check(c.dies, 'dies');
-  check(c.lifeGainTrigger, 'lifeGain');
-  (c.activated ?? []).forEach((a, i) => {
-    const aspecs = (a.targets ?? []).length;
-    for (const e of a.effects) if ((e.target === 'chosen0' && aspecs < 1) || (e.target === 'chosen1' && aspecs < 2)) issues.push(`${c.name} activated[${i}]: ${e.kind} uses target but has ${aspecs} specs`);
-  });
-  for (const e of c.spellEffects ?? []) {
-    if ((e.player === 'chosen0' || e.target === 'chosen0') && specs === 0) issues.push(`${c.name}: chosen0 player effect without target`);
-  }
-  // targets that are never used (spell) for auto cards
-  if (c.autoConverted && specs > 0 && !(c.spellEffects ?? []).some(e => e.target === 'chosen0' || e.player === 'chosen0' || e.a === 'chosen0')) {
-    issues.push(`${c.name}: targets ${c.targets.map(t=>t.kind).join(',')} but no chosen0 use (${JSON.stringify(c.spellEffects)})`);
-  }
-  if (c.cardTypes.includes('land') && !c.mana && !(c.activated?.length)) issues.push(`${c.name}: land without mana or activated`);
+/** One spell, mode, trigger or ability: its targets and the effects that use them. */
+function check(label, targets, effects, aura = false) {
+  const n = (targets ?? []).length;
+  const text = JSON.stringify(effects ?? []);
+  const used = new Set([...text.matchAll(/"(?:chosen|controllerOf|ownerOf)(\d)"/g)].map((m) => Number(m[1])));
+  // These effects always act on their targets by position.
+  if (/"kind":"fight"/.test(text) && !/"a":"self"/.test(text)) { used.add(0); used.add(1); }
+  if (/"kind":"counter(Spell|UnlessPay)"/.test(text)) used.add(0);
+  for (const i of used) if (i >= n) issues.push(`${label}: uses target ${i + 1} but declares ${n}`);
+  if (!aura) for (let i = 0; i < n; i++) if (!used.has(i)) issues.push(`${label}: target ${i + 1} is never used (${text.slice(0, 160)})`);
 }
-console.log('issues', issues.length); console.log(issues.slice(0, 60).join('\n'));
+
+for (const c of ALL_CARDS) {
+  const aura = c.subtypes.includes('Aura');
+  check(c.name, c.targets, [...(c.spellEffects ?? []), ...(c.etb ?? [])], aura);
+  for (const [where, effects] of Object.entries({ dies: c.dies, attack: c.attackTrigger, lifeGain: c.lifeGainTrigger, landfall: c.landfallTrigger })) check(`${c.name} (${where})`, [], effects);
+  (c.cast?.modes?.list ?? []).forEach((m, i) => check(`${c.name} mode ${i + 1}`, m.targets, m.effects));
+  (c.activated ?? []).forEach((a, i) => check(`${c.name} ability ${i + 1}`, a.targets, a.effects));
+  (c.triggers ?? []).forEach((t, i) => {
+    if (t.modes) (t.modes.list ?? t.modes).forEach((m, k) => check(`${c.name} trigger ${i + 1} mode ${k + 1}`, m.targets, m.effects));
+    else check(`${c.name} trigger ${i + 1}`, t.targets, t.effects);
+  });
+  if (c.cardTypes.includes('land') && !c.mana && !c.activated?.length) issues.push(`${c.name}: land without mana or abilities`);
+}
+console.log(`${ALL_CARDS.length} cards audited, ${issues.length} issues`);
+console.log(issues.slice(0, Number(process.argv[2] ?? 60)).join('\n'));
+if (issues.length) process.exitCode = 1;

@@ -3,8 +3,8 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import type { CardDef } from '@magic-tcg/engine';
 import {
-  CARD_BACK_URL, assetUrl, cardFallbackImageUrl, cardImageUrl, cardProxyAvailable, cardProxyImageUrl, colorClass,
-  getCatalogueEntry, getDef, manaSymbols, splitTypeLine, typeLineLabel,
+  CARD_BACK_URL, KEYWORD_LABELS, assetUrl, cardFallbackImageUrl, cardImageUrl, cardProxyAvailable, cardProxyImageUrl, colorClass,
+  getCatalogueEntry, getDef, manaSymbols, pictureId, splitTypeLine, typeLineLabel,
 } from '../cards';
 import { getState, update } from '../store';
 
@@ -14,6 +14,12 @@ const SYMBOL_TITLES: Record<string, string> = {
 
 export function ManaSymbol({ sym, size = 16 }: { sym: string; size?: number }) {
   const s = sym.toUpperCase();
+  if (s.includes('/')) {
+    const [a = '', b = ''] = s.split('/');
+    const cls = (x: string) => `var(--mana-${/^[WUBRG]$/.test(x) ? x.toLowerCase() : 'n'})`;
+    const text = b === 'P' ? `${SYMBOL_TITLES[a] ?? a} mana or 2 life` : `${SYMBOL_TITLES[a] ?? `${a} generic`} or ${SYMBOL_TITLES[b] ?? b} mana`;
+    return <span class="ms" style={{ width: size, height: size, fontSize: Math.max(7, size * 0.42), background: `linear-gradient(135deg, ${cls(a)} 50%, ${cls(b)} 50%)` }} title={text} aria-label={text}>{s}</span>;
+  }
   const cls = ['ms', `ms-${s === 'C' || /^\d+$/.test(s) || s === 'X' ? (s === 'C' ? 'c' : 'n') : s.toLowerCase()}`].join(' ');
   const title = /^\d+$/.test(s) ? `${s} generic mana` : s === 'X' ? 'X mana' : `${SYMBOL_TITLES[s] ?? s} mana`;
   return <span class={cls} style={{ width: size, height: size, fontSize: Math.max(9, size * 0.62) }} title={title} aria-label={title}>{s}</span>;
@@ -152,7 +158,7 @@ export function CardFaceFallback({ card, compact }: { card: CardDisplay; compact
       </div>
       <div class="cf-text">
         <div class="cf-rules">{stripReminder(card.oracleText) || (card.isToken ? '' : '')}</div>
-        {card.isToken && card.keywords?.length ? <div class="cf-keywords">{card.keywords.join(', ')}</div> : null}
+        {card.isToken && card.keywords?.length ? <div class="cf-keywords">{card.keywords.map((k) => KEYWORD_LABELS[k] ?? k).join(', ')}</div> : null}
       </div>
       {isCreature && <div class="cf-pt"><span>{card.power}</span>/<span>{card.toughness}</span></div>}
     </div>
@@ -168,14 +174,15 @@ function stripReminder(text: string): string {
 export function FullCard({ cardId, extraDefs }: { cardId: string; extraDefs?: Record<string, CardDef> }) {
   const card = displayFor(cardId, extraDefs);
   if (!card) return <div class="card full unknown">Unknown card</div>;
-  const src = cardImageUrl(cardId);
+  const picture = pictureId(cardId, extraDefs);
+  const src = cardImageUrl(picture);
   const label = `${card.name} — ${card.typeLine}`;
   return (
     <div class={`card full ${colorClass(card.colors, card.typeLine)}`} aria-label={label} title={card.name}>
       {src ? (
         <>
           <CardFaceFallback card={card} />
-          <img class="card-img-full" src={src} alt={`${card.name} card`} draggable={false} onError={cardImageErrorHandler(cardId)} />
+          <img class="card-img-full" src={src} alt={`${card.name} card`} draggable={false} onError={cardImageErrorHandler(picture)} />
         </>
       ) : (
         <CardFaceFallback card={card} />
@@ -200,12 +207,13 @@ export function MiniCard(props: {
   const card = displayFor(props.cardId, props.extraDefs);
   const inspect = useInspect(props.cardId);
   if (!card) return <div class="card mini">?</div>;
-  const src = cardImageUrl(props.cardId);
+  const picture = pictureId(props.cardId, props.extraDefs);
+  const src = cardImageUrl(picture);
   const cls = ['card', 'mini', colorClass(card.colors, card.typeLine), props.selected ? 'selected' : '', props.playable ? 'playable' : '', props.dim ? 'dim' : '', props.onClick ? 'clickable' : '', props.class ?? ''].filter(Boolean).join(' ');
   const body = (
     <>
       <CardFaceFallback card={card} compact />
-      {src && <img class="card-img" src={src} alt={card.name} loading="lazy" decoding="async" draggable={false} onError={cardImageErrorHandler(props.cardId)} />}
+      {src && <img class="card-img" src={src} alt={card.name} loading="lazy" decoding="async" draggable={false} onError={cardImageErrorHandler(picture)} />}
       {props.label && <div class="mini-label">{props.label}</div>}
       {props.children}
     </>

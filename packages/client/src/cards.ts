@@ -78,6 +78,11 @@ export function getDef(cardId: string | undefined, extra?: Record<string, CardDe
   return CARDS_BY_ID[cardId] ?? extra?.[cardId];
 }
 
+/** Card whose picture stands for this one (copies and temporarily changed cards show the original's). */
+export function pictureId(cardId: string, extra?: Record<string, CardDef>): string {
+  return extra?.[cardId]?.art ?? cardId;
+}
+
 export function getCatalogueEntry(cardId: string | undefined): CatalogueEntry | undefined {
   return cardId ? CATALOGUE_BY_ID[cardId] : undefined;
 }
@@ -147,9 +152,15 @@ export const KEYWORD_LABELS: Record<string, string> = {
   firstStrike: 'First strike', doubleStrike: 'Double strike', deathtouch: 'Deathtouch', lifelink: 'Lifelink',
   hexproof: 'Hexproof', shroud: 'Shroud', defender: 'Defender', menace: 'Menace', flash: 'Flash',
   indestructible: 'Indestructible', prowess: 'Prowess', unblockable: "Can't be blocked", cantBlock: "Can't block",
+  cantAttack: "Can't attack", mustAttack: 'Attacks each combat if able', doesntUntap: "Doesn't untap", blocksOnlyFlying: 'Can block only fliers',
+  uncounterable: "Can't be countered", fear: 'Fear', intimidate: 'Intimidate', shadow: 'Shadow', horsemanship: 'Horsemanship', skulk: 'Skulk',
+  changeling: 'Changeling', infect: 'Infect', wither: 'Wither', plainswalk: 'Plainswalk', islandwalk: 'Islandwalk', swampwalk: 'Swampwalk',
+  mountainwalk: 'Mountainwalk', forestwalk: 'Forestwalk', proW: 'Protection from white', proU: 'Protection from blue',
+  proB: 'Protection from black', proR: 'Protection from red', proG: 'Protection from green',
 };
 
 export const STEP_LABELS: Record<string, string> = {
+  upkeep: 'Upkeep',
   main1: 'First main phase',
   beginCombat: 'Beginning of combat',
   declareAttackers: 'Declare attackers',

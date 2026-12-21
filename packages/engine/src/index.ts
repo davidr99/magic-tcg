@@ -13,10 +13,11 @@ export {
   opponentOf, defOf, parseManaCost, manaValueOfCost, targetCandidates, isLegalTarget, targetLabel,
   effectivePower, effectiveToughness, keywordsOf, hasKeyword, canAttackNow, canBlockNow, findPermanent,
   canPayMana, findManaPayment, manaSources, isBasicLand, isInstantSpeed, ALL_COLORS, COLOR_NAMES,
+  costWithX, isQuery, parseQuery, permMatches, cardInZoneMatches, knownInfo,
 } from './core.js';
 export {
   castBlockReason, playLandBlockReason, activationBlockReason, hasInstantActions, targetCombos, castTargetCombos,
-  possibleAttackers, hasPossibleBlockers, blockerBlockReason, validateDeclareAttackers as checkDeclareAttackers,
+  possibleAttackers, requiredAttackers, evasionReason, hasPossibleBlockers, castVariants, spellParts, abilityCosts, costChoices, isManaAbility, castableCards, abilitySources, blockerBlockReason, validateDeclareAttackers as checkDeclareAttackers,
   validateDeclareBlockers as checkDeclareBlockers,
 } from './legal.js';
 export { nextRandom, seedToRng } from './rng.js';

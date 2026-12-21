@@ -217,6 +217,7 @@ select { padding: 8px 10px; }
   color: #fff; line-height: 1; flex: none; box-shadow: 0 1px 2px #000a, inset 0 1px 0 #ffffff55; text-shadow: 0 1px 1px #0008;
   border: 1px solid #0007;
 }
+:root { --mana-w: #e3c36f; --mana-u: #2e6fd6; --mana-b: #4a3455; --mana-r: #e0482e; --mana-g: #2e9a52; --mana-n: #a49c8c; }
 .ms-w { background: radial-gradient(circle at 35% 30%, #fff7d6, #e3c36f 70%, #a47a22); color: #3b2a00; text-shadow: none; }
 .ms-u { background: radial-gradient(circle at 35% 30%, #8cc4ff, #2e6fd6 65%, #163a86); }
 .ms-b { background: radial-gradient(circle at 35% 30%, #9d86a8, #4a3455 65%, #1f1228); }
@@ -376,6 +377,7 @@ select { padding: 8px 10px; }
 .hand { display: flex; gap: 7px; overflow-x: auto; padding: 8px 4px 10px; min-height: calc(var(--cw) * 1.68); align-items: flex-end; }
 .hand-label { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.12em; color: var(--gold); font-weight: 800; align-self: center; writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
 .hand .card.mini { width: calc(var(--cw) * 1.14); }
+.hand .from-pile { display: flex; flex: none; border-left: 2px dashed var(--gold); padding-left: 7px; }
 .action-pop { position: absolute; left: 50%; bottom: calc(var(--cw) * 1.78 + 50px); transform: translateX(-50%); z-index: 30; background: var(--panel); border: 1px solid var(--gold); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; width: min(420px, 94%); max-height: 62vh; overflow: auto; box-shadow: 0 10px 30px #000c; }
 .pop-title { font-family: var(--display); font-weight: 800; color: var(--gold2); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .pop-rules { font-size: 0.8rem; color: #d9cff0; background: #0a071ccc; border-radius: 7px; padding: 5px 8px; white-space: pre-wrap; max-height: 90px; overflow: auto; }

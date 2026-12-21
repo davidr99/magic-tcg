@@ -258,11 +258,15 @@ function testAbilities(def: CardDef): void {
   }
 }
 
-describe('every playable card can be played', () => {
+/** Cards using query targets, triggers or casting options are covered by the every-card slices instead. */
+const SIMPLE_CARDS = ALL_CARDS.filter((d) => !d.triggers && !d.cast && !d.entersCounters && !/q:\{|\{[WUBRG]\/|\{X\}/.test(JSON.stringify([d.manaCost, d.targets, d.spellEffects, d.static, d.activated]))
+  && (d.activated ?? []).every((a) => !a.zone && !a.if && Object.keys(a.cost).every((k) => ['mana', 'tap', 'sacrifice', 'life'].includes(k))));
+
+describe('every simple playable card can be played', () => {
   it('casts/plays all playable cards and activates every activated ability without error', () => {
     const failures: string[] = [];
     let tested = 0;
-    for (const def of ALL_CARDS) {
+    for (const def of SIMPLE_CARDS) {
       tested++;
       try {
         if (def.cardTypes.includes('land')) testLand(def);
@@ -273,8 +277,8 @@ describe('every playable card can be played', () => {
         failures.push(`${def.name} [${def.id}]: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
-    expect(tested).toBe(ALL_CARDS.length);
-    expect(failures.slice(0, 50)).toEqual([]);
+    expect(tested).toBeGreaterThan(1500);
+    expect(failures.length, failures.slice(0, 50).join("\n")).toBe(0);
   });
 });
 

@@ -53,6 +53,13 @@ const PURPOSE_TITLE: Record<string, string> = {
   scry: 'Scry',
   mulliganBottom: 'London mulligan — bottom cards',
   counterUnlessPay: 'Pay mana?',
+  may: 'You may…',
+  triggerTarget: 'Choose a target',
+  triggerMode: 'Choose one',
+  payCost: 'Pay the cost',
+  sacrifice: 'Sacrifice',
+  dig: 'Look at the top of your library',
+  handPick: "Your opponent's hand",
 };
 
 export function ChoicePrompt({ choice, view, me, busy, onHide }: { choice: ChoiceView; view: PlayerView; me: PlayerId; busy: boolean; onHide: () => void }) {
@@ -64,7 +71,7 @@ export function ChoicePrompt({ choice, view, me, busy, onHide }: { choice: Choic
   if (choice.kind === 'yesNo') {
     return (
       <Modal title={title} onClose={onHide}
-        footer={<><button type="button" class="ghost" onClick={onHide}>Look at the board</button><button type="button" disabled={busy} onClick={() => answer({ yes: false })}>No</button><button type="button" class="primary" disabled={busy} onClick={() => answer({ yes: true })}>Yes, pay</button></>}>
+        footer={<><button type="button" class="ghost" onClick={onHide}>Look at the board</button><button type="button" disabled={busy} onClick={() => answer({ yes: false })}>No</button><button type="button" class="primary" disabled={busy} onClick={() => answer({ yes: true })}>{choice.purpose === 'counterUnlessPay' ? 'Yes, pay' : 'Yes'}</button></>}>
         <p class="prompt">{choice.prompt}</p>
       </Modal>
     );
@@ -87,7 +94,7 @@ export function ChoicePrompt({ choice, view, me, busy, onHide }: { choice: Choic
   };
   const ok = sel.length >= min && sel.length <= max;
   const countText = min === max ? `Choose ${min}` : `Choose ${min} to ${max}`;
-  const zoneLabel = choice.zone === 'library' ? 'Library' : choice.zone === 'hand' ? 'Your hand' : undefined;
+  const zoneLabel = choice.zone === 'library' ? 'Library' : choice.purpose === 'handPick' ? "Opponent's hand" : choice.zone === 'hand' ? 'Your hand' : undefined;
   return (
     <Modal
       title={title} onClose={onHide} wide
@@ -96,7 +103,7 @@ export function ChoicePrompt({ choice, view, me, busy, onHide }: { choice: Choic
           <button type="button" onClick={onHide} class="ghost">Look at the board</button>
           <span class="muted">{countText} · {sel.length} selected</span>
           <button type="button" class="primary" disabled={!ok || busy} onClick={() => answer({ selected: sel })}>
-            {sel.length === 0 && min === 0 ? 'Choose none' : 'Confirm'}
+            {sel.length === 0 && min === 0 ? (choice.purpose === 'payCost' ? 'Cancel' : 'Choose none') : 'Confirm'}
           </button>
         </>
       }

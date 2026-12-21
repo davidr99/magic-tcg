@@ -77,7 +77,7 @@ Card instance ids (`c1`, `c2`, …, tokens `k1`, …) are assigned from the shuf
 
 ## 3. Game flow
 
-`state.phase`: `'setup'` → `'play'` → `'ended'`. `state.step`: `'main1' | 'beginCombat' | 'declareAttackers' | 'declareBlockers' | 'combatDamage' | 'endCombat' | 'main2' | 'end'`.
+`state.phase`: `'setup'` → `'play'` → `'ended'`. `state.step`: `'upkeep' | 'main1' | 'beginCombat' | 'declareAttackers' | 'declareBlockers' | 'combatDamage' | 'endCombat' | 'main2' | 'end'`.
 
 ### Setup and mulligans
 
@@ -112,8 +112,8 @@ This means a spell with no possible responses resolves immediately after being c
 |---|---|
 | `{ type: 'keepHand' }` / `{ type: 'mulligan' }` | Setup only, before that player has kept. |
 | `{ type: 'playLand', card }` | Active player, own main phase, empty stack, at most one land per turn. The card enters the battlefield (tapped if `entersTapped`), landfall triggers fire; priority stays with the active player. |
-| `{ type: 'castSpell', card, targets? }` | Instants and cards with flash may be cast whenever the player has priority. All other spells require the active player, own main phase `main1`/`main2`, and an empty stack. `targets` must match one of `castTargetCombos` for the card's target specs (spell + ETB targets, in order). ETB targets are optional: when an ETB slot has no legal target (Gravedigger with no creature card in the graveyard, Man-o'-War on an empty board) the creature is cast without that target and its trigger does nothing. Mana is paid automatically; the spell goes on the stack; spell-cast triggers (Prowess, etc.) fire; priority passes to the opponent. |
-| `{ type: 'activateAbility', permanent, ability, targets? }` | Activated ability `def.activated[ability]`. Pays mana automatically (never tapping the ability's own source for mana when `{T}` is part of the cost), plus `tap`, `sacrifice` and `life` costs. A creature sacrificed as a cost runs its `dies` trigger. Sorcery-speed abilities (`sorcery: true`) require own main phase with an empty stack. Tapping a summoning-sick creature is illegal unless it has haste. The ability goes on the stack; priority passes. Mana abilities (`def.mana`) are never activated manually — they are used by the auto-payment solver. |
+| `{ type: 'castSpell', card, targets?, x?, modes?, kicked?, flashback?, pay? }` | Instants and cards with flash may be cast whenever the player has priority. All other spells require the active player, own main phase `main1`/`main2`, and an empty stack. `targets` must match one of `castTargetCombos` for the card's target specs (spell + ETB targets, in order). ETB targets are optional: when an ETB slot has no legal target (Gravedigger with no creature card in the graveyard, Man-o'-War on an empty board) the creature is cast without that target and its trigger does nothing. Mana is paid automatically; the spell goes on the stack; spell-cast triggers (Prowess, etc.) fire; priority passes to the opponent. |
+| `{ type: 'activateAbility', permanent, ability, targets?, x?, pay? }` | Activated ability `def.activated[ability]`. Pays mana automatically (never tapping the ability's own source for mana when `{T}` is part of the cost), plus `tap`, `sacrifice` and `life` costs. A creature sacrificed as a cost runs its `dies` trigger. Sorcery-speed abilities (`sorcery: true`) require own main phase with an empty stack. Tapping a summoning-sick creature is illegal unless it has haste. The ability goes on the stack; priority passes. `permanent` may also be a card in hand or graveyard when the ability has a `zone` (cycling, unearth). `def.mana` is never activated manually — it is used by the auto-payment solver. Activated abilities whose first effect is `addMana` resolve at once and fill the mana pool. Costs that need a choice (sacrifice, discard, crew) are settled by a `payCost` choice, or up front with `pay`. |
 | `{ type: 'declareAttackers', attackers }` | Active player, priority, `declareAttackers` step, attackers not yet declared. Each attacker must be an untapped creature without summoning sickness (or with haste), without defender or a Pacifism-style restriction. Attackers are tapped unless they have vigilance; attack triggers fire; priority passes to the defender. |
 | `{ type: 'declareBlockers', blocks }` | Defending player, priority, `declareBlockers` step, blocks not yet declared. `blocks` maps blocker permanent id → attacker permanent id. Each blocker blocks at most one attacker; several blockers may block the same attacker. Flying/reach, unblockable and menace (two or more or none) are enforced. Priority passes to the active player. |
 | `{ type: 'pass' }` | Requires priority. See passing rules above. |
@@ -131,6 +131,7 @@ This means a spell with no possible responses resolves immediately after being c
 ### Turns and cleanup
 
 - Turn start: the active player is toggled, their permanents untap and lose summoning sickness, `landsPlayedThisTurn` resets, the turn counter increments, `turnStarted` fires, and they draw a card (unless they are the first player on turn 1). If the library is empty, `deckOut` is set and state-based actions end the game.
+- `upkeep` is entered only when something triggers there; those triggers resolve before the draw.
 - `main1` → `beginCombat` → `declareAttackers` (if no attackers were declared, combat is skipped to `endCombat`) → `declareBlockers` → `combatDamage` (resolves automatically) → `endCombat` → `main2` → `end` → cleanup.
 - Cleanup: discard down to 7 cards via a pending `cleanupDiscard` choice; then all marked damage, deathtouch marks and end-of-turn modifiers are cleared and the next turn begins.
 - Turn limit (default 200): at the next turn start, the player with higher life wins; ties go to the larger library; a remaining tie goes to the player who just finished their turn. `endReason: 'turnLimit'`.
@@ -152,6 +153,7 @@ A creature is destroyed by state-based actions when its marked damage is at leas
 - permanents: `creature`, `creatureYouControl`, `opponentCreature`, `otherCreature`, `nonblackCreature`, `nonartifactCreature`, `nonartifactNonblackCreature`, `artifact`, `enchantment`, `artifactOrEnchantment`, `permanent`, `nonlandPermanent`, `nonlandPermanentYouControl`, `permanentYouControl`, `land`;
 - players: `anyTarget` (creature or player), `player`, `opponent`, `anyPlayer`;
 - stack: `spell`, `creatureSpell`, `noncreatureSpell`;
+- queries: `q:{…}`, a JSON filter over permanents, players' graveyards or spells (type, subtype, colour, keyword, power, controller, …; see `Query` in `types.ts`). `opt` makes the target optional (`''` leaves it empty) and `diff` requires a different target from the earlier ones;
 - graveyards: `creatureInYourGraveyard`, `instantOrSorceryInYourGraveyard`, `creatureInAnyGraveyard`.
 
 `targetCandidates(state, player, kind, sourceId?)` applies hexproof (opponents cannot target), shroud (nobody can target), controller and card-type filters, and returns deterministic candidates. `targetCombos` builds ordered combinations for a list of target specs; each separate target slot may choose any legal target, including the same one as another slot (as with Agony Warp's two "target creature" sentences or Bounty of Might's three). For `declareAttackers`/`declareBlockers` subsets the client picks them directly and `applyAction` validates. Target identifiers are permanent instance ids, player ids (`p1`/`p2`), or stack item ids (`s1`, …). Targets are re-checked as a spell or ability resolves: a target that has left, gained hexproof/shroud or no longer matches its restriction is skipped, and a spell or ability whose targets are all illegal fizzles (`spellFizzled`) without any of its effects (an Aura goes to the graveyard; a creature still enters but its ETB trigger does nothing).
@@ -167,7 +169,9 @@ Effects (`Effect`): `damage`, `destroy`, `exile` (optionally `controllerGainsLif
 
 Static abilities: `anthem` (scope `you`/`otherCreaturesYouControl`, optional subtype filter), `attachedPump` (Auras) and `attachedCantAttackOrBlock` (Pacifism). Activated abilities support `mana`, `tap`, `sacrifice` and `life` costs, `targets`, `effects` and `sorcery` timing.
 
-Keywords: `flying`, `reach`, `vigilance`, `haste`, `trample`, `firstStrike`, `doubleStrike`, `deathtouch`, `lifelink`, `hexproof`, `shroud`, `defender`, `menace`, `flash`, `indestructible`, `prowess`, `unblockable`, `cantBlock`.
+Parsed cards mostly use the general forms: `triggers` (`TriggerDef[]`: an event `on`, `who`/`player` filters, an `if` condition, targets or modes, effects; see `triggers.ts`), `cast` (`CastOptions`: modes, kicker, buyback, alternative cost, flashback, cost reductions, convoke/improvise, additional cost), `entersCounters`, `entersTappedUnless`, `ward`, `blockLimit` and `toxic`. Amounts may count things (`per`), and `cond`, `may` and `delay` wrap other effects. Copies and temporarily changed permanents point at a derived definition whose `art` names the card to picture.
+
+Keywords (the full list is the `Keyword` union): `flying`, `reach`, `vigilance`, `haste`, `trample`, `firstStrike`, `doubleStrike`, `deathtouch`, `lifelink`, `hexproof`, `shroud`, `defender`, `menace`, `flash`, `indestructible`, `prowess`, `unblockable`, `cantBlock`.
 
 `validateCardDef` checks structural integrity (ids, names, supported mana symbols, types, keywords, target kinds, effect kinds, numeric power/toughness for creatures, activated costs). `validatePlayableCards()` in `@magic-tcg/cards` runs it over every curated and auto-converted card and returns no errors.
 
@@ -177,9 +181,9 @@ When an effect needs a decision, the interpreter stops and stores a `PendingChoi
 
 | Kind | Purpose | Fields |
 |---|---|---|
-| `cards` | `discard`, `cleanupDiscard`, `search`, `scry`, `mulliganBottom` | `zone`, `candidates`, `min`, `max` |
-| `yesNo` | `counterUnlessPay` | `prompt` |
-| `option` | (reserved) | `options` |
+| `cards` | `discard`, `cleanupDiscard`, `search`, `scry`, `mulliganBottom`, `payCost` (choosing none cancels), `sacrifice`, `dig`, `handPick` | `zone`, `candidates`, `min`, `max` |
+| `yesNo` | `counterUnlessPay`, `may` | `prompt` |
+| `option` | `triggerTarget`, `triggerMode` | `options` |
 
 Auto-resolution: a discard with no cards in hand, a scry with an empty library, and a basic-land search with no basics in the library do nothing (a search with no basics still shuffles). Deck searches always ask the player. When a choice is resolved, the effect interpreter continues with the remaining effects of the interrupted list (for example Opt's scry is followed by drawing a card).
 
@@ -187,9 +191,9 @@ Auto-resolution: a discard with no cards in hand, a scry with an empty library, 
 
 `getPlayerView(state, viewer)` returns `{ viewer, phase, turn, turnLimit, activePlayer, firstPlayer, priority, step, stack, combat, players, pending, winner, endReason, defs, lifeTotals }`.
 
-- Each `PlayerSideView`: `life`, `hand?` (only the viewer's own hand), `handCount`, `libraryCount`, `graveyard`, `exile`, `battlefield` (with effective `power`/`toughness`, `keywords`, `canAttack`, `canBlock`, tapped/damage/counters/attachment state), `landsPlayedThisTurn`, `mulligans`.
+- Each `PlayerSideView`: `life`, `hand?` (only the viewer's own hand), `handCount`, `libraryCount`, `graveyard`, `exile`, `battlefield` (with effective `power`/`toughness`, `keywords`, `canAttack`, `canBlock`, tapped/damage/counters/attachment state), `landsPlayedThisTurn`, `mulligans`, and when present `mana`, `poison`, `energy`, `monarch` and `playable` (exiled cards that may be played).
 - `stack`: visible spells/abilities with controller, card id, name and targets.
-- `combat`: `attackers`, `blocks`, `blocksDeclared`, `damageDone`.
+- `combat`: `attackers`, `blocks`, `blocksDeclared`, `damageDone`, and while blockers are being declared `canBlock` (blocker id → attackers it may block).
 - `pending`: the `ChoiceView` without `resume`. If the pending choice is for the opponent and its zone is hidden (`hand` or `library`), `candidates` are omitted.
 - `defs`: definitions for cards visible to this viewer (battlefields, graveyards, exile, stack, own hand, visible choice candidates and tokens). Opponent library/hand contents are never leaked.
 
@@ -201,7 +205,7 @@ Auto-resolution: a discard with no cards in hand, a scry with an empty library, 
 
 ## 9. Events
 
-Every change emits typed events in order: `gameCreated`, `mulliganTaken`, `keptHand`, `turnStarted`, `turnEnded`, `stepChanged`, `cardsDrawn`, `cardDiscarded`, `cardsMoved`, `libraryShuffled`, `scryed`, `searched`, `landPlayed`, `manaPaid`, `spellCast`, `abilityActivated`, `spellCountered`, `spellFizzled`, `spellResolved`, `permanentEntered`, `permanentLeft`, `permanentAttached`, `lifeGained`, `lifeLost`, `damageDealt`, `creatureDestroyed`, `attacked`, `blocked`, `combatDamageDone`, `tokenCreated`, `choiceRequested`, `choiceResolved`, `turnLimitReached`, `gameEnded`.
+Every change emits typed events in order: `gameCreated`, `mulliganTaken`, `keptHand`, `turnStarted`, `turnEnded`, `stepChanged`, `cardsDrawn`, `cardDiscarded`, `cardsMoved`, `libraryShuffled`, `scryed`, `searched`, `landPlayed`, `manaPaid`, `spellCast`, `abilityActivated`, `spellCountered`, `spellFizzled`, `spellResolved`, `permanentEntered`, `permanentLeft`, `permanentAttached`, `lifeGained`, `lifeLost`, `damageDealt`, `creatureDestroyed`, `attacked`, `blocked`, `combatDamageDone`, `tokenCreated`, `abilityTriggered`, `controlChanged`, `regenerated`, `choiceRequested`, `choiceResolved`, `turnLimitReached`, `gameEnded`.
 
 Card references in client-facing events (`cardsDrawn`, `cardDiscarded`, `cardsMoved`, `searched`, `spellCast`, etc.) are card definition ids, so a client can display their names; hidden-zone references are stripped by `redactEvents`. Permanent references are instance ids.
 
@@ -218,11 +222,12 @@ Card references in client-facing events (`cardsDrawn`, `cardDiscarded`, `cardsMo
 
 ## 11. Tests
 
-`npm test` runs 74 tests in 8 files. Engine tests build controlled scenarios from real card definitions via `packages/engine/test/scenario.ts`; `packages/engine/test/all-cards.test.ts` is a full-pool integration harness that casts or plays every one of the 1,488 playable cards with real mana payment and legal targets, answers all pending choices, resolves the stack and activates every activated ability. Card tests validate all playable definitions and simulate full Computer-vs-Computer games with all starter decks and all difficulties; server tests use real `ws` clients against an ephemeral HTTP server.
+`npm test` runs 145 tests in 29 files. Engine tests build controlled scenarios from real card definitions via `packages/engine/test/scenario.ts`; `packages/engine/test/every-card.ts` exercises every playable card in every way it can be used, split over 16 test files so they run in parallel, and `all-cards.test.ts` checks the simpler cards' results more strictly. Card tests validate all playable definitions and simulate full Computer-vs-Computer games with all starter decks and all difficulties; server tests use real `ws` clients against an ephemeral HTTP server.
 
 ```sh
 npx vitest run packages/engine/test/engine.test.ts     # rules engine
-npx vitest run packages/engine/test/all-cards.test.ts  # every playable card, cast and activated
+npx vitest run packages/engine/test/all-cards.test.ts  # simple cards, strict results
+npx vitest run packages/engine/test/every-card         # every playable card, 16 parallel slices
 npx vitest run packages/cards/test                     # cards, progression, bot self-play
 npx vitest run packages/server/test                    # WebSocket rooms and server
 npm test                                               # everything

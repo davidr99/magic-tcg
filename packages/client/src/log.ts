@@ -17,8 +17,9 @@ export interface LogLine {
 export function refreshLogNames(view: PlayerView, ctx: LogCtx): void {
   for (const p of ['p1', 'p2'] as const) {
     for (const b of view.players[p].battlefield) ctx.permNames.set(b.id, cardName(b.cardId, view.defs));
+    for (const c of [...view.players[p].graveyard, ...view.players[p].exile]) ctx.permNames.set(c.instanceId, cardName(c.cardId, view.defs));
   }
-  for (const s of view.stack) ctx.permNames.set(s.instanceId, s.name);
+  for (const s of view.stack) ctx.permNames.set(s.instanceId, cardName(s.cardId, view.defs));
 }
 
 function who(ctx: LogCtx, p: PlayerId): string {
@@ -85,13 +86,19 @@ export function describeEvent(e: GameEvent, ctx: LogCtx): { text: string; kind: 
       return null;
     }
     case 'searched':
-      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'search')} their library${e.card ? ` for ${cardName(e.card)}` : ''}${e.to === 'battlefield' ? ' and puts it onto the battlefield tapped' : ' and puts it into their hand'}.`, kind: 'play' };
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'search')} their library${e.card ? ` for ${cardName(e.card)}` : ''}${e.to === 'battlefield' ? ' and puts it onto the battlefield' : ' and puts it into their hand'}.`, kind: 'play' };
     case 'landPlayed':
       return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'play')} ${cardName(e.card)}.`, kind: 'play' };
     case 'spellCast':
       return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'cast')} ${cardName(e.card)}${e.targets.length ? ` targeting ${e.targets.map((t) => permName(ctx, t)).join(' and ')}` : ''}.`, kind: 'play' };
     case 'abilityActivated':
-      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'activate')} ${e.name}${e.targets.length ? ` targeting ${e.targets.map((t) => permName(ctx, t)).join(' and ')}` : ''}.`, kind: 'play' };
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'use')} ${permName(ctx, e.permanent)}${e.name.includes(permName(ctx, e.permanent)) ? '' : ` — ${e.name}`}${e.targets.length ? ` targeting ${e.targets.map((t) => permName(ctx, t)).join(' and ')}` : ''}.`, kind: 'play' };
+    case 'abilityTriggered':
+      return { text: `${e.name}${e.targets.length ? ` (${e.targets.map((t) => permName(ctx, t)).join(' and ')})` : ''}.`, kind: 'play' };
+    case 'controlChanged':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'gain')} control of ${permName(ctx, e.permanentId)}.`, kind: 'play' };
+    case 'regenerated':
+      return { text: `${permName(ctx, e.permanentId)} regenerates.`, kind: 'play' };
     case 'spellCountered':
       return { text: `${cardName(e.card)} is countered.`, kind: 'destroy' };
     case 'spellFizzled':

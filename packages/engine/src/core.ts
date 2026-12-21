@@ -1,6 +1,6 @@
 // Core rules helpers shared by the action handlers, effect interpreter and views.
 import type {
-  CardDef, CardType, Color, GameState, Keyword, ManaColor, ManaProduction, Permanent, PlayerId, TargetKind,
+  Amt, CardDef, CardType, Color, Color2, Cond, EffectCtx, GameState, Keyword, KnownInfo, ManaColor, ManaProduction, Permanent, PlayerId, Query, TargetKind,
 } from './types.js';
 
 export const ENGINE_VERSION = '1.0.0';
@@ -75,16 +75,19 @@ export function findStackItem(state: GameState, id: string) {
 // Mana costs
 // ---------------------------------------------------------------------------
 
+/** A coloured pip, {C}, or a two-colour hybrid such as "W/U". */
+export type Pip = Color2 | `${Color}/${Color}`;
+
 export interface ParsedCost {
   /** Coloured pips in order of restrictiveness-independent listing; includes C for colorless. */
-  pips: ('W' | 'U' | 'B' | 'R' | 'G' | 'C')[];
+  pips: Pip[];
   generic: number;
   valid: boolean;
 }
 
 export function parseManaCost(cost: string | null | undefined): ParsedCost {
   if (!cost) return { pips: [], generic: 0, valid: true };
-  const pips: ('W' | 'U' | 'B' | 'R' | 'G' | 'C')[] = [];
+  const pips: Pip[] = [];
   let generic = 0;
   const re = /\{([^}]+)\}/g;
   let m: RegExpExecArray | null;
@@ -94,6 +97,8 @@ export function parseManaCost(cost: string | null | undefined): ParsedCost {
     const sym = m[1]!.toUpperCase();
     if (sym === 'W' || sym === 'U' || sym === 'B' || sym === 'R' || sym === 'G' || sym === 'C') {
       pips.push(sym);
+    } else if (/^[WUBRG]\/[WUBRG]$/.test(sym)) {
+      pips.push(sym as Pip);
     } else if (/^\d+$/.test(sym)) {
       generic += Number(sym);
     } else if (sym === 'X') {
@@ -131,11 +136,181 @@ export interface StaticBonus {
   cantAttackOrBlock: boolean;
 }
 
+// ---------------------------------------------------------------------------
+// Queries, counts and conditions
+// ---------------------------------------------------------------------------
+
+const queryCache = new Map<string, Query>();
+export function parseQuery(kind: string): Query {
+  let q = queryCache.get(kind);
+  if (!q) {
+    q = JSON.parse(kind.slice(2)) as Query;
+    queryCache.set(kind, q);
+  }
+  return q;
+}
+export const isQuery = (kind: string): boolean => kind.startsWith('q:');
+
+export function hasSubtype(def: CardDef, subtype: string): boolean {
+  const want = subtype.toLowerCase();
+  if (def.subtypes.some((x) => x.toLowerCase() === want)) return true;
+  return def.keywords.includes('changeling') && !NON_CREATURE_SUBTYPES.has(want);
+}
+const NON_CREATURE_SUBTYPES = new Set([
+  'plains', 'island', 'swamp', 'mountain', 'forest', 'desert', 'gate', 'cave', 'locus', 'aura', 'equipment', 'vehicle',
+  'food', 'treasure', 'clue', 'blood', 'saga', 'shrine', 'arcane', 'curse', 'lesson', 'trap', 'cartouche',
+]);
+
+/** The parts of a query that only depend on the printed card. */
+export function cardMatches(def: CardDef, q: Query): boolean {
+  const types = def.cardTypes as string[];
+  if (q.t && !q.t.some((t) => types.includes(t))) return false;
+  if (q.all && !q.all.every((t) => types.includes(t))) return false;
+  if (q.nt && q.nt.some((t) => types.includes(t))) return false;
+  if (q.st && !q.st.some((t) => hasSubtype(def, t))) return false;
+  if (q.nst && q.nst.some((t) => hasSubtype(def, t))) return false;
+  if (q.sup && !q.sup.some((t) => def.supertypes.includes(t))) return false;
+  if (q.nsup && q.nsup.some((t) => def.supertypes.includes(t))) return false;
+  if (q.c && !q.c.some((c) => def.colors.includes(c))) return false;
+  if (q.nc && q.nc.some((c) => def.colors.includes(c))) return false;
+  if (q.cl && def.colors.length > 0) return false;
+  if (q.mc && def.colors.length < 2) return false;
+  if (q.mvmin !== undefined && def.manaValue < q.mvmin) return false;
+  if (q.mvmax !== undefined && def.manaValue > q.mvmax) return false;
+  return true;
+}
+
+/** Does a card outside the battlefield match (uses printed characteristics)? */
+export function cardInZoneMatches(def: CardDef, q: Query): boolean {
+  if (!cardMatches(def, q)) return false;
+  if (q.k && !def.keywords.includes(q.k)) return false;
+  if (q.nk && def.keywords.includes(q.nk)) return false;
+  const pw = def.power ?? 0, tg = def.toughness ?? 0;
+  if (q.pmin !== undefined && pw < q.pmin) return false;
+  if (q.pmax !== undefined && pw > q.pmax) return false;
+  if (q.tmin !== undefined && tg < q.tmin) return false;
+  if (q.tmax !== undefined && tg > q.tmax) return false;
+  return true;
+}
+
+/**
+ * Does a permanent match, from `player`'s point of view? With `printed`, keywords, power and
+ * toughness are the printed ones (used by static abilities, which must not depend on themselves).
+ */
+export function permMatches(state: GameState, perm: Permanent, q: Query, player: PlayerId, sourceId?: string, printed = false): boolean {
+  const def = defOf(state, perm.id);
+  if (q.oth && perm.id === sourceId) return false;
+  if (q.ctl === 'you' && perm.controller !== player) return false;
+  if (q.ctl === 'opp' && perm.controller === player) return false;
+  if (q.tap !== undefined && perm.tapped !== q.tap) return false;
+  if (q.tok !== undefined && !!perm.isToken !== q.tok) return false;
+  if (q.ctr && perm.plus1Counters <= 0) return false;
+  const atk = !!state.combat?.attackers.includes(perm.id);
+  const blk = !!state.combat && Object.prototype.hasOwnProperty.call(state.combat.blocks, perm.id);
+  if (q.atk && q.blk) { if (!atk && !blk) return false; } else if (q.atk && !atk) return false; else if (q.blk && !blk) return false;
+  if (printed) return cardInZoneMatches(def, q);
+  if (!cardMatches(def, q)) return false;
+  if (q.k && !hasKeyword(state, perm, q.k)) return false;
+  if (q.nk && hasKeyword(state, perm, q.nk)) return false;
+  if (q.pmin !== undefined && effectivePower(state, perm) < q.pmin) return false;
+  if (q.pmax !== undefined && effectivePower(state, perm) > q.pmax) return false;
+  if (q.tmin !== undefined && effectiveToughness(state, perm) < q.tmin) return false;
+  if (q.tmax !== undefined && effectiveToughness(state, perm) > q.tmax) return false;
+  return true;
+}
+
+export function permsMatching(state: GameState, kind: string, player: PlayerId, sourceId?: string, printed = false): Permanent[] {
+  const q = parseQuery(kind);
+  return [...state.players.p1.battlefield, ...state.players.p2.battlefield].filter((x) => permMatches(state, x, q, player, sourceId, printed));
+}
+
+/** Permanents or graveyard cards matching the query. */
+export function countMatching(state: GameState, kind: string, player: PlayerId, sourceId?: string, printed = false, skip?: string): number {
+  const q = parseQuery(kind);
+  if (q.z === 'gy') {
+    const owners: PlayerId[] = q.ctl === 'you' ? [player] : q.ctl === 'opp' ? [opponentOf(player)] : ['p1', 'p2'];
+    return owners.reduce((n, o) => n + state.players[o].graveyard.filter((id) => id !== skip && cardInZoneMatches(defOf(state, id), q)).length, 0);
+  }
+  return permsMatching(state, kind, player, sourceId, printed).length;
+}
+
+export function knownInfo(state: GameState, perm: Permanent): KnownInfo {
+  return {
+    controller: perm.controller, power: effectivePower(state, perm), toughness: effectiveToughness(state, perm),
+    mv: defOf(state, perm.id).manaValue, counters: perm.plus1Counters,
+  };
+}
+
+/** Current information about a permanent, or how it last existed. */
+export function infoAbout(state: GameState, ctx: Partial<EffectCtx>, id: string | undefined): KnownInfo | undefined {
+  if (!id) return undefined;
+  const perm = findPermanent(state, id)?.perm;
+  return perm ? knownInfo(state, perm) : ctx.known?.[id] ?? state.left?.[id];
+}
+
+/** The source permanent, as it is or last was. */
+function sourcePerm(state: GameState, ctx: Partial<EffectCtx>): Permanent | undefined {
+  return ctx.sourceId ? findPermanent(state, ctx.sourceId)?.perm ?? state.left?.[ctx.sourceId]?.perm : undefined;
+}
+
+export function evalAmt(state: GameState, a: Amt | undefined, ctx: Partial<EffectCtx> & { controller: PlayerId }, printed = false): number {
+  if (!a) return 1;
+  switch (a.n) {
+    case 'count': return countMatching(state, a.q, ctx.controller, ctx.sourceId, printed, ctx.card);
+    case 'named': return sourcePerm(state, ctx)?.counters?.[a.name] ?? 0;
+    case 'x': return ctx.x ?? sourcePerm(state, ctx)?.x ?? 0;
+    case 'event': return ctx.amount ?? 0;
+    case 'hand': return state.players[a.who === 'you' ? ctx.controller : opponentOf(ctx.controller)].hand.length;
+    default: {
+      const id = a.of === 'self' ? ctx.sourceId : a.of === 'subject' ? ctx.subject : ctx.targets?.[a.of === 'chosen0' ? 0 : 1];
+      const info = infoAbout(state, ctx, id);
+      return info ? Math.max(0, info[a.n]) : 0;
+    }
+  }
+}
+
+export function checkCond(state: GameState, c: Cond | undefined, ctx: Partial<EffectCtx> & { controller: PlayerId }, printed = false): boolean {
+  if (!c) return true;
+  const me = state.players[ctx.controller];
+  switch (c.k) {
+    case 'kicked': return !!(ctx.kicked ?? sourcePerm(state, ctx)?.kicked);
+    case 'yourTurn': return state.activePlayer === ctx.controller;
+    case 'died': return !!state.turnFacts?.died;
+    case 'attacked': return state.turnFacts?.attacked === ctx.controller;
+    case 'count': {
+      const n = countMatching(state, c.q, ctx.controller, ctx.sourceId, printed, ctx.card);
+      return n >= (c.min ?? 0) && n <= (c.max ?? Infinity);
+    }
+    case 'life': return me.life >= (c.min ?? -Infinity) && me.life <= (c.max ?? Infinity);
+    case 'hand': return me.hand.length <= c.max;
+    case 'noPlus': return (infoAbout(state, ctx, ctx.sourceId)?.counters ?? 0) <= 0;
+    case 'noMinus': return (infoAbout(state, ctx, ctx.sourceId)?.counters ?? 0) >= 0;
+    case 'recent': return state.turn - (sourcePerm(state, ctx)?.enteredTurn ?? 0) <= 2;
+    case 'evolve': {
+      const mine = infoAbout(state, ctx, ctx.sourceId);
+      const other = infoAbout(state, ctx, ctx.subject);
+      return !!mine && !!other && (other.power > mine.power || other.toughness > mine.toughness);
+    }
+    case 'attacking': return !!ctx.sourceId && !!state.combat?.attackers.includes(ctx.sourceId);
+    case 'oppLife': return state.players[opponentOf(ctx.controller)].life <= c.max;
+    case 'oppDamaged': return !!state.turnFacts?.damaged?.includes(opponentOf(ctx.controller));
+    case 'monarch': return state.monarch === ctx.controller;
+    case 'counters': {
+      const n = sourcePerm(state, ctx)?.counters?.[c.name] ?? 0;
+      return n >= (c.min ?? 0) && n <= (c.max ?? Infinity);
+    }
+    case 'energy': return (me.energy ?? 0) >= c.min;
+    case 'and': return c.all.every((x) => checkCond(state, x, ctx, printed));
+    case 'or': return c.any.some((x) => checkCond(state, x, ctx, printed));
+    case 'not': return !checkCond(state, c.c, ctx, printed);
+  }
+}
+
+
 /** Bonuses granted to `perm` by auras and anthem-style static abilities on the battlefield. */
 export function staticBonuses(state: GameState, perm: Permanent): StaticBonus {
   const out: StaticBonus = { power: 0, toughness: 0, keywords: [], cantAttackOrBlock: false };
   const def = defOf(state, perm.id);
-  if (!def.cardTypes.includes('creature')) return out;
   for (const p of ['p1', 'p2'] as const) {
     for (const source of state.players[p].battlefield) {
       const sdef = defOf(state, source.id);
@@ -151,11 +326,22 @@ export function staticBonuses(state: GameState, perm: Permanent): StaticBonus {
             out.cantAttackOrBlock = true;
           }
         } else if (st.kind === 'anthem') {
+          if (!def.cardTypes.includes('creature')) continue;
           if (source.controller !== perm.controller) continue;
           if (st.scope === 'otherCreaturesYouControl' && source.id === perm.id) continue;
           if (st.subtype && !def.subtypes.some((x) => x.toLowerCase() === st.subtype!.toLowerCase())) continue;
           out.power += st.power;
           out.toughness += st.toughness;
+          if (st.keywords) out.keywords.push(...st.keywords);
+        } else if (st.kind === 'bonus') {
+          if (st.to === 'attached' ? source.attachedTo !== perm.id
+            : st.to === 'self' ? source.id !== perm.id
+              : !permMatches(state, perm, parseQuery(st.to), source.controller, source.id, true)) continue;
+          const ctx = { controller: source.controller, sourceId: source.id };
+          if (!checkCond(state, st.if, ctx, true)) continue;
+          const per = evalAmt(state, st.per, ctx, true);
+          out.power += st.power * per;
+          out.toughness += st.toughness * per;
           if (st.keywords) out.keywords.push(...st.keywords);
         }
       }
@@ -203,7 +389,7 @@ export function canAttackNow(state: GameState, perm: Permanent): boolean {
   if (!isCreaturePerm(state, perm)) return false;
   if (perm.tapped) return false;
   const kws = keywordsOf(state, perm);
-  if (kws.has('defender')) return false;
+  if (kws.has('defender') || kws.has('cantAttack')) return false;
   const bonus = staticBonuses(state, perm);
   if (bonus.cantAttackOrBlock) return false;
   if (perm.summoningSick && !kws.has('haste')) return false;
@@ -226,7 +412,9 @@ export function canBlockNow(state: GameState, perm: Permanent): boolean {
 interface ManaSourceInfo {
   perm: Permanent;
   colors: ManaColor[];
-  isCreature: boolean;
+  /** What tapping it gives: one entry per mana. A single-mana source may offer several colours. */
+  units: ManaColor[][];
+  rank: number;
 }
 
 export function manaSources(state: GameState, player: PlayerId, exclude: readonly string[] = []): ManaSourceInfo[] {
@@ -234,84 +422,151 @@ export function manaSources(state: GameState, player: PlayerId, exclude: readonl
   for (const perm of state.players[player].battlefield) {
     if (perm.tapped) continue;
     if (exclude.includes(perm.id)) continue;
-    if (perm.attachedTo) continue;
     const def = defOf(state, perm.id);
     if (!def.mana) continue;
-    if (def.cardTypes.includes('creature')) {
-      if (perm.summoningSick && !hasKeyword(state, perm, 'haste')) continue;
-      // Creatures with summoning sickness cannot use {T} mana abilities (already checked above).
-    }
-    out.push({ perm, colors: def.mana.colors, isCreature: def.cardTypes.includes('creature') });
+    const creature = def.cardTypes.includes('creature');
+    // Creatures with summoning sickness cannot use {T} mana abilities.
+    if (creature && perm.summoningSick && !hasKeyword(state, perm, 'haste')) continue;
+    out.push({
+      perm, colors: def.mana.colors, units: def.mana.units ? def.mana.units.map((u) => [u]) : [def.mana.colors],
+      rank: def.mana.sacrifice ? 3 : creature ? 2 : def.cardTypes.includes('land') ? 0 : 1,
+    });
   }
-  // Prefer lands first (tap creatures only when necessary).
-  out.sort((a, b) => Number(a.isCreature) - Number(b.isCreature));
+  // Prefer lands, then artifacts, then creatures; sources that are used up come last.
+  out.sort((a, b) => a.rank - b.rank);
   return out;
 }
 
-function sourceCanPay(src: ManaSourceInfo, pip: 'W' | 'U' | 'B' | 'R' | 'G' | 'C' | 'generic'): boolean {
-  if (pip === 'generic') return true;
-  if (pip === 'C') return src.colors.includes('C') || src.colors.includes('any');
-  return src.colors.includes(pip) || src.colors.includes('any');
+function unitCanPay(colors: readonly ManaColor[], pip: Pip): boolean {
+  if (colors.includes('any')) return true;
+  if (pip.length === 3) return colors.includes(pip[0] as Color) || colors.includes(pip[2] as Color);
+  return colors.includes(pip as Color2);
+}
+
+export interface ManaPlan {
+  /** Permanents to tap. */
+  sources: string[];
+  /** Unspent mana remaining afterwards. */
+  pool: Color2[];
 }
 
 /**
- * Find a deterministic set of untapped mana sources that pays `cost`, or null. `exclude` lists
- * permanents that may not be tapped for mana (e.g. the source of an ability with a {T} cost).
+ * Find a deterministic way to pay `cost` from unspent mana and untapped sources, or null. `exclude`
+ * lists permanents that may not be tapped (e.g. the source of an ability with a {T} cost).
  */
-export function findManaPayment(state: GameState, player: PlayerId, cost: string | null | undefined, exclude: readonly string[] = []): string[] | null {
+export function planMana(state: GameState, player: PlayerId, cost: string | null | undefined, exclude: readonly string[] = [], help?: 'convoke' | 'improvise'): ManaPlan | null {
   const parsed = parseManaCost(cost);
   if (!parsed.valid) return null;
-  const totalPips = parsed.pips.length + parsed.generic;
-  if (totalPips === 0) return [];
+  const pool = state.players[player].mana ?? [];
+  const total = parsed.pips.length + parsed.generic;
+  if (total === 0) return { sources: [], pool: [...pool] };
   const sources = manaSources(state, player, exclude);
-  if (sources.length < totalPips) return null;
+  if (help) {
+    // Creatures or artifacts tapped to help pay come after real mana.
+    for (const perm of state.players[player].battlefield) {
+      const def = defOf(state, perm.id);
+      if (perm.tapped || exclude.includes(perm.id) || sources.some((x) => x.perm === perm)) continue;
+      if (!def.cardTypes.includes(help === 'convoke' ? 'creature' : 'artifact')) continue;
+      const colors: ManaColor[] = help === 'convoke' ? [...def.colors] : [];
+      sources.push({ perm, colors, units: [colors], rank: 9 });
+    }
+  }
+  // Every available mana: the pool first (source -1), then each source's output.
+  const units: { colors: ManaColor[]; src: number }[] = pool.map((c) => ({ colors: [c], src: -1 }));
+  sources.forEach((src, i) => { for (const colors of src.units) units.push({ colors, src: i }); });
+  if (units.length < total) return null;
 
   // Most restricted coloured pips first.
-  const pips = [...parsed.pips].sort((a, b) => {
-    const ca = sources.filter((s) => sourceCanPay(s, a)).length;
-    const cb = sources.filter((s) => sourceCanPay(s, b)).length;
-    return ca - cb;
-  });
-  const used = new Array<boolean>(sources.length).fill(false);
-  const chosen: number[] = [];
+  const options = (pip: Pip): number => units.filter((u) => unitCanPay(u.colors, pip)).length;
+  const pips = parsed.pips.map((pip) => ({ pip, n: options(pip) })).sort((a, b) => a.n - b.n).map((x) => x.pip);
+  const used = new Array<boolean>(units.length).fill(false);
   const failed = new Set<string>();
-
-  const assignColored = (i: number): boolean => {
+  const assign = (i: number): boolean => {
     if (i >= pips.length) return true;
     const key = `${i}:${used.map((u) => (u ? '1' : '0')).join('')}`;
     if (failed.has(key)) return false;
-    const pip = pips[i]!;
-    for (let s = 0; s < sources.length; s++) {
-      if (used[s] || !sourceCanPay(sources[s]!, pip)) continue;
-      used[s] = true;
-      chosen.push(s);
-      if (assignColored(i + 1)) return true;
-      chosen.pop();
-      used[s] = false;
+    const tried = new Set<string>();
+    for (let u = 0; u < units.length; u++) {
+      if (used[u] || !unitCanPay(units[u]!.colors, pips[i]!)) continue;
+      // Interchangeable sources need only be tried once.
+      const sig = `${units[u]!.colors.join('')}|${units[u]!.src < 0 ? 'pool' : sources[units[u]!.src]!.units.length > 1 ? units[u]!.src : sources[units[u]!.src]!.rank}`;
+      if (tried.has(sig)) continue;
+      tried.add(sig);
+      used[u] = true;
+      if (assign(i + 1)) return true;
+      used[u] = false;
     }
     failed.add(key);
     return false;
   };
-
-  if (!assignColored(0)) return null;
-  // Generic pips may use any remaining source.
+  if (!assign(0)) return null;
+  const tapped = new Set<number>();
+  units.forEach((u, i) => { if (used[i] && u.src >= 0) tapped.add(u.src); });
   for (let g = 0; g < parsed.generic; g++) {
-    let found = -1;
-    for (let s = 0; s < sources.length; s++) {
-      if (!used[s]) {
-        found = s;
-        break;
-      }
-    }
-    if (found < 0) return null;
-    used[found] = true;
-    chosen.push(found);
+    // Unspent mana and leftovers of sources already being tapped first, then the next source.
+    let pick = units.findIndex((u, i) => !used[i] && (u.src < 0 || tapped.has(u.src)));
+    if (pick < 0) pick = units.findIndex((_, i) => !used[i]);
+    if (pick < 0) return null;
+    used[pick] = true;
+    if (units[pick]!.src >= 0) tapped.add(units[pick]!.src);
   }
-  return chosen.map((i) => sources[i]!.perm.id);
+  const left: Color2[] = [];
+  units.forEach((u, i) => {
+    if (used[i] || (u.src >= 0 && !tapped.has(u.src))) return;
+    const c = u.colors[0]!;
+    left.push(c === 'any' ? 'C' : c);
+  });
+  return { sources: [...tapped].sort((a, b) => a - b).map((i) => sources[i]!.perm.id), pool: left };
 }
 
-export function canPayMana(state: GameState, player: PlayerId, cost: string | null | undefined, exclude: readonly string[] = []): boolean {
-  return findManaPayment(state, player, cost, exclude) !== null;
+export function findManaPayment(state: GameState, player: PlayerId, cost: string | null | undefined, exclude: readonly string[] = []): string[] | null {
+  return planMana(state, player, cost, exclude)?.sources ?? null;
+}
+
+/** Change the generic part of a cost; it never goes below zero. */
+export function reduceGeneric(cost: string, n: number): string {
+  if (n === 0) return cost;
+  let generic = -n;
+  const rest = cost.replace(/\{(\d+)\}/g, (_m, d: string) => { generic += Number(d); return ''; });
+  return `${generic > 0 ? `{${generic}}` : ''}${rest}`;
+}
+
+/** What a spell costs after effects that make it cost more or less. */
+export function adjustCost(state: GameState, player: PlayerId, instanceId: string, cost: string): string {
+  const def = defOf(state, instanceId);
+  let n = 0;
+  for (const l of def.cast?.less ?? []) {
+    const ctx = { controller: player, sourceId: instanceId };
+    if (checkCond(state, l.if, ctx)) n += l.n * evalAmt(state, l.per, ctx);
+  }
+  for (const p of ['p1', 'p2'] as const) for (const perm of state.players[p].battlefield) {
+    for (const st of defOf(state, perm.id).static ?? []) {
+      if (st.kind !== 'costLess' || (st.who !== 'any' && (st.who === 'you') !== (p === player))) continue;
+      if (cardInZoneMatches(def, parseQuery(st.q)) && checkCond(state, st.if, { controller: p, sourceId: perm.id })) n += st.n;
+    }
+  }
+  return reduceGeneric(cost, n);
+}
+
+/** How many times a static ability of this kind applies to the player. */
+export function sumStatic(state: GameState, player: PlayerId, kind: 'extraLand' | 'noMaxHand'): number {
+  let n = 0;
+  for (const perm of state.players[player].battlefield) for (const st of defOf(state, perm.id).static ?? []) if (st.kind === kind) n += st.kind === 'extraLand' ? st.n : 1;
+  return n;
+}
+
+/** Replace each {X} in a cost by a number. */
+export function costWithX(cost: string | null | undefined, x: number): string {
+  return (cost ?? '').replace(/\{X\}/g, x > 0 ? `{${x}}` : '');
+}
+export const hasX = (cost: string | null | undefined): boolean => !!cost && cost.includes('{X}');
+
+export function addCosts(...costs: (string | null | undefined)[]): string {
+  return costs.filter(Boolean).join('');
+}
+
+export function canPayMana(state: GameState, player: PlayerId, cost: string | null | undefined, exclude: readonly string[] = [], help?: 'convoke' | 'improvise'): boolean {
+  return planMana(state, player, cost, exclude, help) !== null;
 }
 
 // ---------------------------------------------------------------------------
@@ -344,18 +599,19 @@ function permMatchesKind(state: GameState, perm: Permanent, kind: TargetKind, pl
     case 'nonlandPermanentYouControl': return !isLand && perm.controller === player;
     case 'permanentYouControl': return perm.controller === player;
     case 'land': return isLand;
-    default: return false;
+    default: return isQuery(kind) && !parseQuery(kind).z && permMatches(state, perm, parseQuery(kind), player, sourceId);
   }
 }
 
 /** Legal targets for `kind` from `player`'s point of view, in deterministic order. */
-export function targetCandidates(state: GameState, player: PlayerId, kind: TargetKind, sourceId?: string): string[] {
+export function targetCandidates(state: GameState, player: PlayerId, kind: TargetKind, sourceId?: string, colors: readonly Color[] = []): string[] {
   const opp = opponentOf(player);
   const out: string[] = [];
   const canTargetPerm = (perm: Permanent): boolean => {
     const kws = keywordsOf(state, perm);
     if (kws.has('shroud')) return false;
     if (perm.controller !== player && kws.has('hexproof')) return false;
+    if (colors.some((c) => kws.has(`pro${c}`))) return false;
     return true;
   };
   const permKinds: TargetKind[] = [
@@ -364,14 +620,29 @@ export function targetCandidates(state: GameState, player: PlayerId, kind: Targe
     'artifact', 'enchantment', 'artifactOrEnchantment', 'permanent', 'nonlandPermanent', 'nonlandPermanentYouControl',
     'permanentYouControl', 'land',
   ];
-  if (permKinds.includes(kind)) {
+  const q = isQuery(kind) ? parseQuery(kind) : null;
+  if (permKinds.includes(kind) || (q && !q.z)) {
     for (const p of [player, opp]) {
       for (const perm of state.players[p].battlefield) {
         if (permMatchesKind(state, perm, kind, player, sourceId) && canTargetPerm(perm)) out.push(perm.id);
       }
     }
   }
-  if (kind === 'anyTarget' || kind === 'player' || kind === 'anyPlayer') {
+  if (q) {
+    if (q.pl === 'any') out.push(player, opp);
+    else if (q.pl === 'opp') out.push(opp);
+    if (q.z === 'stack') {
+      for (const item of state.stack) {
+        if (item.kind !== 'spell' || (q.ctl === 'you' && item.controller !== player) || (q.ctl === 'opp' && item.controller === player)) continue;
+        if (cardInZoneMatches(defOf(state, item.card), q)) out.push(item.id);
+      }
+    } else if (q.z === 'gy') {
+      for (const p of [player, opp]) {
+        if ((q.ctl === 'you' && p !== player) || (q.ctl === 'opp' && p === player)) continue;
+        for (const id of state.players[p].graveyard) if (!(q.oth && id === sourceId) && cardInZoneMatches(defOf(state, id), q)) out.push(id);
+      }
+    }
+  } else if (kind === 'anyTarget' || kind === 'player' || kind === 'anyPlayer') {
     out.push(player, opp);
   } else if (kind === 'opponent') {
     out.push(opp);
@@ -396,8 +667,8 @@ export function targetCandidates(state: GameState, player: PlayerId, kind: Targe
   return out;
 }
 
-export function isLegalTarget(state: GameState, player: PlayerId, kind: TargetKind, targetId: string, sourceId?: string): boolean {
-  return targetCandidates(state, player, kind, sourceId).includes(targetId);
+export function isLegalTarget(state: GameState, player: PlayerId, kind: TargetKind, targetId: string, sourceId?: string, colors: readonly Color[] = []): boolean {
+  return targetCandidates(state, player, kind, sourceId, colors).includes(targetId);
 }
 
 /** Human-readable label for a target reference (permanent, player or stack item). */

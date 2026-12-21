@@ -8,7 +8,8 @@ import {
   checkStateBasedActions, cleanupDiscard, clearEndOfTurnEffects, damagePermanent, damagePlayer, drawCards, endGame,
   movePermToZone, putCardOntoBattlefield, runEffects,
 } from './effects.js';
-import { blockerBlockReason, hasInstantActions, hasPossibleBlockers, possibleAttackers } from './legal.js';
+import { blockerBlockReason, hasInstantActions, hasPossibleBlockers, possibleAttackers, spellParts } from './legal.js';
+import { collectTriggers, flushTriggers, hasUpkeepTriggers } from './triggers.js';
 
 function emit(events: GameEvent[], e: GameEvent): void {
   events.push(e);
@@ -60,7 +61,9 @@ export function settle(state: GameState, events: GameEvent[]): void {
   while (guard++ < 500) {
     if (state.phase !== 'play' || state.pending) return;
     checkStateBasedActions(state, events);
+    collectTriggers(state, events);
     if (state.phase !== 'play' || state.pending) return;
+    if (state.priority && flushTriggers(state, events)) continue;
     if (state.step === 'combatDamage') {
       resolveCombatDamage(state, events);
       if (state.phase !== 'play' || state.pending) return;
@@ -84,7 +87,13 @@ export function advanceStep(state: GameState, events: GameEvent[]): void {
   if (state.phase !== 'play') return;
   const prev = state.step;
   const active = state.activePlayer;
+  // Unspent mana empties as each step ends.
+  delete state.players.p1.mana;
+  delete state.players.p2.mana;
   switch (prev) {
+    case 'upkeep':
+      drawAndBeginMain(state, events);
+      return;
     case 'main1':
       state.step = 'beginCombat';
       break;
@@ -173,20 +182,37 @@ export function beginNextTurn(state: GameState, events: GameEvent[]): void {
     endGame(state, winner, 'turnLimit', events);
     return;
   }
-  state.activePlayer = opponentOf(state.activePlayer);
+  const extra = state.extraTurns?.shift();
+  state.activePlayer = extra ?? opponentOf(state.activePlayer);
   const p = state.activePlayer;
   const ps = state.players[p];
   for (const perm of ps.battlefield) {
-    perm.tapped = false;
+    if (perm.stunned) delete perm.stunned;
+    else if (!hasKeyword(state, perm, 'doesntUntap')) perm.tapped = false;
     perm.summoningSick = false;
     delete perm.abilityUses;
   }
+  for (const perm of state.players[opponentOf(p)].battlefield) delete perm.abilityUses;
   ps.landsPlayedThisTurn = 0;
   state.step = 'main1';
   state.combat = null;
   state.consecutivePasses = 0;
   state.priority = p;
   emit(events, { type: 'turnStarted', player: p, turn: state.turn });
+  // The upkeep step only stops the game when something triggers in it.
+  if (hasUpkeepTriggers(state, p)) {
+    state.step = 'upkeep';
+    emit(events, { type: 'stepChanged', player: p, step: 'upkeep', turn: state.turn });
+    return;
+  }
+  drawAndBeginMain(state, events);
+}
+
+function drawAndBeginMain(state: GameState, events: GameEvent[]): void {
+  const p = state.activePlayer;
+  state.step = 'main1';
+  state.consecutivePasses = 0;
+  state.priority = p;
   // The first player skips their draw on turn 1.
   if (!(state.turn === 1 && p === state.firstPlayer)) {
     drawCards(state, p, 1, events);
@@ -207,13 +233,14 @@ function recheckTargets(
   state: GameState, item: StackItem, kinds: readonly TargetKind[],
 ): { targets: string[]; fizzled: boolean } {
   const sourceId = item.kind === 'ability' ? item.card : undefined;
+  const { colors } = defOf(state, item.card);
   let had = 0;
   let legal = 0;
   const targets = item.targets.map((id, i) => {
     if (!id) return '';
     had++;
     const kind = kinds[i];
-    if (!kind || isLegalTarget(state, item.controller, kind, id, sourceId)) {
+    if (!kind || isLegalTarget(state, item.controller, kind, id, sourceId, colors)) {
       legal++;
       return id;
     }
@@ -229,8 +256,9 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
   if (!item) return;
   const def = defOf(state, item.card);
   if (item.kind === 'spell') {
-    const specs = def.targets ?? [];
-    const { targets, fizzled } = recheckTargets(state, item, specs.map((t) => t.kind));
+    const { kinds, effects } = spellParts(def, item.modes);
+    const { targets, fizzled } = recheckTargets(state, item, kinds);
+    const how = { ...(item.x !== undefined ? { x: item.x } : {}), ...(item.kicked ? { kicked: true } : {}) };
     const isPermanent = def.cardTypes.includes('creature') || def.cardTypes.includes('artifact') || def.cardTypes.includes('enchantment');
     if (isPermanent) {
       const isAura = def.subtypes.some((s) => s.toLowerCase() === 'aura') || !!def.static?.some((s) => s.kind === 'attachedPump' || s.kind === 'attachedCantAttackOrBlock');
@@ -248,24 +276,39 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
       }
       // A permanent spell only targets through its ETB trigger: the permanent always enters, and the
       // trigger simply skips any target that has become illegal.
-      putCardOntoBattlefield(state, item.card, item.controller, { events, runEtb: false });
+      putCardOntoBattlefield(state, item.card, item.controller, { events, runEtb: false, ...how });
       emit(events, { type: 'spellResolved', player: item.controller, card: def.id });
       if (def.etb?.length && !fizzled) {
-        runEffects(state, { controller: item.controller, sourceId: item.card, stackItemId: item.id, targets }, def.etb, 'finishResolution', events, 'spell');
+        runEffects(state, { controller: item.controller, sourceId: item.card, stackItemId: item.id, targets, ...how }, def.etb, 'finishResolution', events, 'spell');
       }
       return;
     }
     // Instant / sorcery: the card goes to the graveyard as the spell finishes resolving. A spell
     // whose targets are all illegal does not resolve at all.
-    state.players[item.controller].graveyard.push(item.card);
+    if (item.flashback) state.players[item.controller].exile.push(item.card);
+    else if (item.kicked && def.cast?.buyback && !fizzled) state.players[item.controller].hand.push(item.card);
+    else state.players[item.controller].graveyard.push(item.card);
     if (fizzled) {
       emit(events, { type: 'spellFizzled', player: item.controller, card: def.id });
       return;
     }
     emit(events, { type: 'spellResolved', player: item.controller, card: def.id });
-    if (def.spellEffects?.length) {
-      runEffects(state, { controller: item.controller, stackItemId: item.id, targets }, def.spellEffects, 'finishResolution', events, 'spell');
+    if (effects.length) {
+      runEffects(state, { controller: item.controller, stackItemId: item.id, targets, card: item.card, ...how }, effects, 'finishResolution', events, 'spell');
     }
+    return;
+  }
+  // Triggered ability.
+  if (item.effects) {
+    const { targets, fizzled } = recheckTargets(state, item, item.targetKinds ?? []);
+    if (fizzled) {
+      emit(events, { type: 'spellFizzled', player: item.controller, card: def.id });
+      return;
+    }
+    runEffects(state, {
+      controller: item.controller, sourceId: item.card, stackItemId: item.id, targets, ...(item.subject ? { subject: item.subject } : {}),
+      ...(item.subjectPlayer ? { subjectPlayer: item.subjectPlayer } : {}), ...(item.amount !== undefined ? { amount: item.amount } : {}),
+    }, item.effects, 'finishResolution', events, 'ability');
     return;
   }
   // Activated ability.
@@ -276,7 +319,7 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
       emit(events, { type: 'spellFizzled', player: item.controller, card: def.id });
       return;
     }
-    runEffects(state, { controller: item.controller, sourceId: item.card, stackItemId: item.id, targets }, ability.effects, 'finishResolution', events, 'ability');
+    runEffects(state, { controller: item.controller, sourceId: item.card, stackItemId: item.id, targets, ...(item.x !== undefined ? { x: item.x } : {}) }, ability.effects, 'finishResolution', events, 'ability');
   }
 }
 
@@ -292,6 +335,7 @@ export function performDeclareAttackers(state: GameState, player: PlayerId, atta
     if (!perm) continue;
     if (!hasKeyword(state, perm, 'vigilance')) perm.tapped = true;
   }
+  if (attackers.length) (state.turnFacts ??= {}).attacked = player;
   emit(events, { type: 'attacked', player, attackers: [...attackers] });
   // Attack triggers are non-targeted and resolve immediately.
   for (const id of attackers) {

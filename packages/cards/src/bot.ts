@@ -2,9 +2,11 @@
 // answers pending choices, so it always plays by the same rules as a human.
 import {
   applyAction, canAttackNow, canBlockNow, defOf, effectivePower, effectiveToughness, findPermanent, getLegalActions, hasKeyword,
-  keywordsOf, manaSources, opponentOf, blockerBlockReason,
+  keywordsOf, manaSources, opponentOf, blockerBlockReason, checkDeclareAttackers, checkDeclareBlockers, evasionReason, isManaAbility, requiredAttackers,
   type Action, type CardDef, type GameState, type Permanent, type PlayerId, type PendingChoice,
 } from '@magic-tcg/engine';
+
+import { bestOf, evaluate, needsSim, playOut, setBudget, thin, tryAction } from './bot-sim.js';
 
 export const COMPUTER_NAME = 'Arcane AI';
 export type BotDifficulty = 'easy' | 'normal' | 'hard';
@@ -29,8 +31,47 @@ function cardValue(state: GameState, instanceId: string): number {
   return 1.5 + d.manaValue * 0.4;
 }
 
-function answerChoice(state: GameState, player: PlayerId, pending: PendingChoice, difficulty: BotDifficulty): Action {
+/** How much the bot wants to keep something: a permanent on the battlefield, or a card. */
+function keepValue(state: GameState, id: string): number {
+  const perm = findPermanent(state, id)?.perm;
+  if (!perm) return cardValue(state, id);
+  const d = defOf(state, id);
+  if (perm.isToken && !d.cardTypes.includes('creature')) return 0.5;
+  if (d.cardTypes.includes('creature')) return 1 + effectivePower(state, perm) + effectiveToughness(state, perm) + d.manaValue * 0.3;
+  return d.cardTypes.includes('land') ? 3 : 2 + d.manaValue;
+}
+
+function answerChoice(state: GameState, player: PlayerId, pending: PendingChoice, difficulty: BotDifficulty, depth = 0): Action {
   const eff = pending.resume.effect;
+  const respond = (extra: { yes?: boolean; option?: number; selected?: string[] }): Action => ({ type: 'resolveChoice', choiceId: pending.id, ...extra });
+  const answer = (s: GameState, p: PlayerId, c: PendingChoice, d: number): Action => answerChoice(s, p, c, difficulty, d);
+  if (eff.kind === 'may') {
+    if (depth >= 2) return respond({ yes: true });
+    return bestOf(state, player, [respond({ yes: true }), respond({ yes: false })], answer, depth + 1, !!state.combat)?.action ?? respond({ yes: false });
+  }
+  if (eff.kind === 'triggerTarget' || eff.kind === 'triggerMode') {
+    const all = (pending.options ?? []).map((_, option) => respond({ option }));
+    if (depth >= 2) return all[0]!;
+    return bestOf(state, player, thin(all, depth === 0 ? 20 : 6), answer, depth + 1, !!state.combat)?.action ?? all[0]!;
+  }
+  if (eff.kind === 'payCost' || eff.kind === 'edict' || eff.kind === 'search' || eff.kind === 'dig' || eff.kind === 'handPick') {
+    const ids = (pending.candidates ?? []).map((c) => c.instanceId).sort((a, b) => keepValue(state, a) - keepValue(state, b));
+    if (eff.kind === 'edict') return respond({ selected: ids.slice(0, pending.min ?? 1) });
+    if (eff.kind === 'payCost') {
+      if (eff.count > 0) return respond({ selected: ids.slice(0, eff.count) });
+      // Crew: the smallest creatures that are strong enough together.
+      const need = (eff.action.type === 'activateAbility' ? defOf(state, eff.action.permanent).activated?.[eff.action.ability]?.cost.crew : 0) ?? 0;
+      const picked: string[] = [];
+      let total = 0;
+      for (const id of ids) {
+        if (total >= need) break;
+        picked.push(id);
+        total += Math.max(0, effectivePower(state, findPermanent(state, id)!.perm));
+      }
+      return respond({ selected: picked });
+    }
+    return respond({ selected: ids.reverse().slice(0, pending.max ?? 1) });
+  }
   if (pending.kind === 'cards') {
     const cands = pending.candidates ?? [];
     const min = pending.min ?? 0;
@@ -119,6 +160,26 @@ function wantsKeep(state: GameState, player: PlayerId, difficulty: BotDifficulty
   return true;
 }
 
+/** Casts and activations of cards only the look-ahead understands. */
+function simActions(state: GameState, legal: Action[]): Action[] {
+  return legal.filter((a) => {
+    if (a.type === 'castSpell') return needsSim(defOf(state, a.card));
+    if (a.type !== 'activateAbility') return false;
+    const def = defOf(state, a.permanent);
+    return needsSim(def) && !isManaAbility(def.activated![a.ability]!);
+  });
+}
+
+/** At most `per` ways to use each card or ability, so one flexible card cannot crowd out the rest. */
+function fewPerCard(actions: Action[], per: number, max: number): Action[] {
+  const groups = new Map<string, Action[]>();
+  for (const a of actions) {
+    const key = a.type === 'castSpell' ? a.card : a.type === 'activateAbility' ? `${a.permanent}:${a.ability}` : a.type;
+    groups.set(key, [...(groups.get(key) ?? []), a]);
+  }
+  return thin([...groups.values()].flatMap((g) => thin(g, per)), max);
+}
+
 function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: BotDifficulty): Action | null {
   const opp = opponentOf(player);
   if (state.priority !== player) return null;
@@ -138,7 +199,12 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
       if (!canAttackNow(state, p)) return false;
       return effectivePower(state, p) > 0 || hasKeyword(state, p, 'unblockable');
     }).map((p) => p.id);
-    if (candidates.length === 0) return pass;
+    const forced = requiredAttackers(state, player);
+    const attack = (ids: string[]): Action => {
+      const attackers = [...new Set([...ids, ...forced])];
+      return attackers.length > 0 && checkDeclareAttackers(state, player, attackers) === null ? { type: 'declareAttackers', attackers } : pass;
+    };
+    if (candidates.length === 0) return attack([]);
     let chosen = candidates;
     if (difficulty === 'easy') {
       chosen = candidates.filter((_, i) => hash(state, i + 3) > 0.25);
@@ -155,9 +221,8 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
         if (lethalAlpha) return true;
         return !isBadAttack(state, p, opp);
       });
-      if (chosen.length === 0) return pass;
     }
-    return { type: 'declareAttackers', attackers: chosen };
+    return attack(chosen);
   }
 
   // Declare blockers step.
@@ -210,7 +275,7 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
         used.add(pick.b.id);
       }
     }
-    if (Object.keys(blocks).length === 0) return pass;
+    if (Object.keys(blocks).length === 0 || checkDeclareBlockers(state, player, blocks) !== null) return pass;
     return { type: 'declareBlockers', blocks };
   }
 
@@ -237,8 +302,8 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
       return landActs[0]!;
     }
 
-    const castActs = legal.filter((a): a is Extract<Action, { type: 'castSpell' }> => a.type === 'castSpell');
-    const actActs = legal.filter((a): a is Extract<Action, { type: 'activateAbility' }> => a.type === 'activateAbility');
+    const castActs = legal.filter((a): a is Extract<Action, { type: 'castSpell' }> => a.type === 'castSpell' && !needsSim(defOf(state, a.card)));
+    const actActs = legal.filter((a): a is Extract<Action, { type: 'activateAbility' }> => a.type === 'activateAbility' && !needsSim(defOf(state, a.permanent)));
 
     // Easy sometimes just passes instead of casting.
     if (difficulty === 'easy' && hash(state, 7) < 0.12 && castActs.length > 0) return pass;
@@ -373,6 +438,16 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
         }
       } else if (effs.some((e) => e.kind === 'searchLand')) {
         choices.push({ action: a, score: 11 });
+      }
+    }
+
+    const sims = fewPerCard(simActions(state, legal), 12, difficulty === 'easy' ? 12 : 40);
+    if (sims.length > 0) {
+      const now = evaluate(state, player, true);
+      for (const action of sims) {
+        const value = tryAction(state, player, action, (s, p, c, d) => answerChoice(s, p, c, difficulty, d), 1);
+        // Worth it only when the board ends up clearly better, so nothing is repeated for no gain.
+        if (value !== null && value - now > 0.4) choices.push({ action, score: 6 + (value - now) * 1.6 });
       }
     }
 
@@ -511,7 +586,7 @@ function couldBlock(state: GameState, blocker: Permanent, attacker: Permanent): 
   const b = keywordsOf(state, blocker);
   if (a.has('unblockable')) return false;
   if (a.has('flying') && !b.has('flying') && !b.has('reach')) return false;
-  return true;
+  return evasionReason(state, attacker, blocker) === null;
 }
 
 /**
@@ -536,10 +611,21 @@ function isBadAttack(state: GameState, attacker: Permanent, defender: PlayerId):
 function chooseInstantAction(state: GameState, player: PlayerId, legal: Action[], pass: Action, difficulty: BotDifficulty, opp: PlayerId): Action {
   // Never respond to our own spell on the stack (let it resolve).
   const top = state.stack[state.stack.length - 1];
-  const casts = legal.filter((a): a is Extract<Action, { type: 'castSpell' }> => a.type === 'castSpell');
-  const acts = legal.filter((a): a is Extract<Action, { type: 'activateAbility' }> => a.type === 'activateAbility');
+  const casts = legal.filter((a): a is Extract<Action, { type: 'castSpell' }> => a.type === 'castSpell' && !needsSim(defOf(state, a.card)));
+  const acts = legal.filter((a): a is Extract<Action, { type: 'activateAbility' }> => a.type === 'activateAbility' && !needsSim(defOf(state, a.permanent)));
 
   if (top && top.controller === player) return pass;
+
+  const blocksIn = !!state.combat?.blocksDeclared && !state.combat.damageDone;
+  if (difficulty !== 'easy' && (top || blocksIn || (state.activePlayer === opp && state.step === 'end'))) {
+    const answer = (s: GameState, p: PlayerId, c: PendingChoice, d: number): Action => answerChoice(s, p, c, difficulty, d);
+    const options = fewPerCard(simActions(state, legal), 8, 24);
+    if (options.length > 0) {
+      const wait = evaluate(playOut(state, blocksIn, answer, 1), player, !blocksIn);
+      const best = bestOf(state, player, options, answer, 1, blocksIn);
+      if (best && best.value - wait > 0.8) return best.action;
+    }
+  }
 
   if (top && top.controller === opp) {
     // Countermagic first.
@@ -618,6 +704,7 @@ function chooseInstantAction(state: GameState, player: PlayerId, legal: Action[]
  */
 export function chooseBotAction(state: GameState, player: PlayerId, difficulty: BotDifficulty = 'normal', _rng?: BotRng): Action | null {
   if (state.phase === 'ended') return null;
+  setBudget(700);
   if (state.pending) {
     if (state.pending.player !== player) return null;
     return answerChoice(state, player, state.pending, difficulty);
