@@ -195,6 +195,7 @@ export function makeParser(subtypes) {
     if (/^(?:~|this)$/.test(s)) { if (!env.permanent) return null; env.it = 'self'; env.itKind = 'perm'; return 'self'; }
     if (/^(?:it|that creature|that permanent|that artifact|that land|the creature)$/.test(s)) return env.itKind === 'perm' ? (s === 'it' ? env.it : thatOne(env)) : null;
     if (/^(?:them|they|those creatures|those permanents|those tokens|the tokens|that token|the token|those lands)$/.test(s) && env.it === 'mem') return env.itKind === 'perm' ? 'mem' : null;
+    if (/^the tokens?$/.test(s)) return null;
     if (/^(?:enchanted|equipped) (?:creature|permanent|land|artifact)$/.test(s)) { if (!env.permanent) return null; env.it = 'attachedTo'; env.itKind = 'perm'; return 'attachedTo'; }
     if ((m = s.match(/^up to one (other |another )?target (.+)$/)) && (!env.trigger || env.targets.length)) {
       if (m[1] && !env.targets.length && !env.permanent) return null;
@@ -615,6 +616,8 @@ export function makeParser(subtypes) {
       const revealed = /, reveal /.test(s);
       const q = m[2] === 'card' || m[2] === 'cards' ? {} : noun(m[2], { zone: 'card' });
       if (!q || (m[3] === 'into your hand' && !revealed && Object.keys(q).length)) return null;
+      // "It" in what follows is the card found, which the zone patterns keep track of.
+      env.it = undefined;
       return [{ kind: 'search', q: query(q), count: num(m[1]), to: m[3] === 'into your hand' ? 'hand' : 'battlefield', ...(m[4] ? { tapped: true } : {}) }];
     }
     if ((m = s.match(/^search your library for a (.+?), (?:reveal it, |reveal that card, )?then shuffle and put (?:it|that card) on top$/))) {
@@ -1118,7 +1121,7 @@ export function makeParser(subtypes) {
     let s = line.replace(/\.$/, '');
     let m;
     let cond;
-    if ((m = s.match(/^during your turn, (.+)$/))) { cond = { k: 'yourTurn' }; s = m[1]; } else if ((m = s.match(/^during turns other than yours, (.+)$/))) { cond = { k: 'not', c: { k: 'yourTurn' } }; s = m[1]; } else if ((m = s.match(/^as long as (.+?), (.+)$/))) { cond = condition(m[1], {}); if (!cond) return null; s = m[2]; } else if ((m = s.match(/^(.+) as long as (.+)$/))) { if (!m[1].startsWith('~') && /^(?:it|they)\b/.test(m[2])) return null; cond = condition(m[2], {}); if (!cond) return null; s = m[1]; }
+    if ((m = s.match(/^during your turn, (.+)$/))) { cond = { k: 'yourTurn' }; s = m[1]; } else if ((m = s.match(/^during turns other than yours, (.+)$/))) { cond = { k: 'not', c: { k: 'yourTurn' } }; s = m[1]; } else if ((m = s.match(/^as long as (.+?), (.+)$/))) { cond = condition(m[1], {}); if (!cond) return null; s = m[2]; } else if ((m = s.match(/^(.+) as long as (.+)$/))) { if (!m[1].startsWith('~') && /^(?:its?|they|their)\b/.test(m[2])) return null; cond = condition(m[2], {}); if (!cond) return null; s = m[1]; }
     if (cond && /kicked|died|attacked|inGraveyard/.test(JSON.stringify(cond))) return null;
     if ((m = s.match(/^(.+?) spells (you cast|your opponents cast|cast)? ?cost \{(\d+)\} (less|more) to cast$/)) || (m = s.match(/^()spells (you cast|your opponents cast) cost \{(\d+)\} (less|more) to cast$/))) {
       const q = m[1] === '' || m[1] === 'all' ? {} : noun(`${m[1].replace(/ and /, ' or ')} spells`, { zone: 'stack' });

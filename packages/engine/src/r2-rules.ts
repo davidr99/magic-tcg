@@ -154,6 +154,7 @@ function related(state: GameState, perm: Permanent, is: NonNullable<Query['rel']
     case 'sharesColor': return a.colors.some((c) => b.colors.includes(c));
     case 'sameName': return a.name === b.name;
     case 'shareCardType': return a.cardTypes.some((t) => b.cardTypes.includes(t));
+    case 'shareArtifactOrCreature': return a.cardTypes.some((t) => (t === 'artifact' || t === 'creature') && b.cardTypes.includes(t));
     case 'sharesType': return CREATURE_TYPES(state, id).some((t) => hasSubtype(a, t)) || CREATURE_TYPES(state, perm.id).some((t) => hasSubtype(b, t));
     default: break;
   }

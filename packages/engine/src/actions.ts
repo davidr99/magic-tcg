@@ -49,7 +49,7 @@ const VALID_KEYWORDS = new Set([
   'noCombatDamage', 'mustBlock', 'mustBeBlocked', 'lure', 'cantAttackAlone', 'cantBlockAlone', 'flanking',
   'ignoresDefender', 'untapsEachTurn', 'noActivate', 'noActivateNonMana',
   'assignsToughness', 'umbraArmor', 'exileIfDies', 'pro$color',
-  'mayStayTapped', 'phasing', 'banding', 'attacksAlone', 'cantRegen', 'attacksPlayer', 'cantSacrifice',
+  'mayStayTapped', 'phasing', 'banding', 'attacksAlone', 'cantRegen', 'noSpells', 'attacksPlayer', 'cantSacrifice',
 ]);
 const VALID_STATICS = new Set([
   'anthem', 'attachedPump', 'attachedCantAttackOrBlock', 'bonus', 'costLess', 'extraLand', 'noMaxHand', 'control', 'change', 'rule', 'replace', 'abilityLess', 'playFrom', 'topCard', 'castSelf', 'openHand',

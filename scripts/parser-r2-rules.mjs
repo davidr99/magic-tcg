@@ -54,7 +54,7 @@ export function makeRules(h) {
     [/ with less than or equal to$/, () => null],
     [/ (?:that )?you (own but don't control|neither own nor control|own)$/, (m) => ({ 'own but don\'t control': { own: 'you', ctl: 'opp' }, 'neither own nor control': { own: 'opp', ctl: 'opp' }, own: { own: 'you' } })[m[1]]],
     [/ that's an? (artifact|creature|enchantment), (artifact|creature|enchantment), or (artifact|creature|enchantment)$/, (m) => ({ t: [m[1], m[2], m[3]] })],
-    [/ that (?:shares?|share) (?:a|one of those) (?:card |permanent )?types? with (?:it|that creature|that permanent)$/, () => rel('shareCardType', 'it')],
+    [/ that (?:shares?|share) (?:a|(one of those)) (?:card |permanent )?types? with (?:it|that creature|that permanent)$/, (m) => rel(m[1] ? 'shareArtifactOrCreature' : 'shareCardType', 'it')],
     [/ with (?:power|toughness) less than or equal to (?:that creature|its)'s? power$/, () => rel('powerUpTo', 'that creature')],
     [/ (?:that )?(?:~ is|it's) blocking$/, () => ({ rel: [{ is: 'blockedBy', to: '@self' }] })],
     [/ that's attacking or blocking$/, () => ({ or: [{ atk: true }, { blk: true }] })],
@@ -323,7 +323,7 @@ export function makeRules(h) {
       "can't be sacrificed": () => ['cantSacrifice'],
       "can't attack unless at least two other creatures attack": () => [param('attackWith', { q: C, n: 2 })], "can't attack unless a creature with greater power also attacks": () => [param('attackWith', { q: { ...C, pcmp: 'gt' }, n: 1 })],
       "can't block unless a creature with greater power also blocks": () => [param('blockWith', { q: { ...C, pcmp: 'gt' }, n: 1 })], "can't block unless at least two other creatures block": () => [param('blockWith', { q: C, n: 2 })],
-      "can't be the target of spells": () => null, 'is goaded': () => ['mustAttack', 'goaded:you'], 'are goaded': () => ['mustAttack', 'goaded:you'],
+      "can't be the target of spells": () => ['noSpells'], 'is goaded': () => ['mustAttack', 'goaded:you'], 'are goaded': () => ['mustAttack', 'goaded:you'],
       "can't attack or block, and its activated abilities can't be activated": () => ['cantAttack', 'cantBlock', 'noActivate'],
     };
     if (F[s]) return F[s]();
@@ -661,8 +661,10 @@ export function makeRules(h) {
     { const front = s.match(/^for as long as (.+?), (.+)$/); if (front && !/ for as long as /.test(front[2])) return clause(`${front[2]} for as long as ${front[1]}`, env); }
     if ((m = s.match(/^each player gains control of all (?:(permanents)|(.+?)) they own$/))) { const q = m[1] ? {} : h.noun(m[2]); return q ? [{ kind: 'ownersControl', q: query(q) }] : back(); }
     { const e = more(s, env); if (e) return e; back(); }
+    // Paying saves both.
+    if ((m = s.match(/^exile ~ and (target creature) unless that creature's controller pays ((?:\{\w+\})+)$/))) return perms(m[1], env) === 'chosen0' ? [{ kind: 'unless', who: 'controllerOf0', pay: { mana: m[2].toUpperCase() }, prompt: `Pay ${m[2].toUpperCase()}?`, effects: [{ kind: 'exile', target: 'self' }, { kind: 'exile', target: 'chosen0' }] }] : back();
     // "Destroy that creature and ~", "untap up to one target creature and up to one target land".
-    if ((m = s.match(/^(destroy|tap|untap|exile|goad|regenerate) (.+)$/)) && / and |, /.test(m[2]) && !/^any number|\bboth\b/.test(m[2])) {
+    if ((m = s.match(/^(destroy|tap|untap|exile|goad|regenerate) (.+)$/)) && / and |, /.test(m[2]) && !/^any number|\bboth\b| unless /.test(m[2])) {
       const parts = m[2].split(/, and |, | and (?!\/)/);
       const out = [];
       if (parts.length < 6 && parts.every((x) => /^(?:~$|it$|that |enchanted |equipped |another target |up to one (?:other )?target |target |all |each (?!other))/.test(x))) for (const x of parts) {
@@ -1204,7 +1206,12 @@ export function makeRules(h) {
     }
     for (const t of def.triggers ?? []) if (t.who && t.who !== 'self') t.effects = change(t.effects, t.who === 'attachedTo');
   }
-  function prepare(lines, card, base) { cur = null; onAura = !!base?.attaches; return lines.flatMap((l) => tidy(l, card, base)); }
+  function prepare(lines, card, base) {
+    cur = null; onAura = !!base?.attaches;
+    // Which team the player belongs to is settled outside the game.
+    if (((card.oracle_text ?? card.oracleText ?? '').match(/^Team [\w ]+ — /gm) ?? []).length > 1) return ['only for your team'];
+    return lines.flatMap((l) => tidy(l, card, base));
+  }
   /** The same rule in the words the rest of the parser knows. */
   function tidy(l, card, base) {
     if (/["“]/.test(l)) return [l];
@@ -1250,6 +1257,9 @@ export function makeRules(h) {
       const who = / you control/.test(m[2]) ? group(m[2]) : group(m[2]).replace(/^(.*?\b(?:creatures|\w+s))\b/, '$1 you control');
       l = `${m[1]}, ${m[3].replace(/\b(?:those creatures|they) (get|gain)\b/, `${who} $1`).replace(/\byou gain that much life\b/, `you gain x life, where x is the number of ${who}`).replace(/\byou gain twice that much life\b/, `you gain x life, where x is twice the number of ${who}`).replace(/^each opponent loses that much life and you gain x life, where x is (.+?)(\.?)$/, 'each opponent loses x life and you gain x life, where x is $1$2')}`;
     }
+    // Each of two instances of prowess works.
+    if (/^(?:[\w ]+, )*prowess, prowess\b/.test(l) && !/prowess, prowess, prowess/.test(l)) return [l.replace('prowess, prowess', 'prowess'), 'whenever you cast a noncreature spell, ~ gets +1/+1 until end of turn.'];
+    if ((m = l.match(/^(.+?, ~ becomes an artifact creature) (and gets [+-]\d+\/[+-]\d+ until end of turn\.?)$/))) l = `${m[1]} until end of turn ${m[2]}`;
     // A card named like a verb.
     if (base.spell && /^~ (?:target|all|each|up to) /.test(l)) l = l.replace('~', card.name.toLowerCase());
     // Lines that say two things.

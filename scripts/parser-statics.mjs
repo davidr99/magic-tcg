@@ -63,7 +63,7 @@ export function makeStatics(c) {
   function sourceList(prefix, s) {
     // "red spells or abilities from red sources", "abilities", "nongreen spells or abilities from nongreen sources".
     let m;
-    if (s === 'spells') return [param(prefix, {})].filter(() => false);
+    if (s === 'spells') return prefix === 'shroudfrom' ? ['noSpells'] : null;
     if ((m = s.match(/^(non)?(white|blue|black|red|green) spells(?: or abilities from (non)?(white|blue|black|red|green) sources)?$/)) && m[4] === m[2] && m[1] === m[3]) return [param(prefix, m[1] ? { nc: [COLORS[m[2]]] } : { c: [COLORS[m[2]]] })];
     if ((m = s.match(/^spells or abilities from (.+) sources$/))) { const q = COLORS[m[1]] ? { c: [COLORS[m[1]]] } : m[1] === 'artifact' ? { t: ['artifact'] } : null; return q && [param(prefix, q)]; }
     return null;
@@ -381,6 +381,7 @@ export function makeStatics(c) {
     let cond;
     const also = (x) => { if (!x || DURATION.test(JSON.stringify(x))) return false; cond = cond ? { k: 'and', all: [cond, x] } : x; return true; };
     if ((m = s.match(/^during your turn, (.+)$/))) { also({ k: 'yourTurn' }); s = m[1]; } else if ((m = s.match(/^during turns other than yours, (.+)$/))) { also({ k: 'not', c: { k: 'yourTurn' } }); s = m[1]; }
+    const itsOwn = /^as long as it(?:'?s)?\b/.test(s);
     if ((m = s.match(/^as long as (.+)$/))) {
       let hit = false;
       for (let at = m[1].indexOf(', '); at > 0 && !hit; at = m[1].indexOf(', ', at + 1)) {
@@ -390,6 +391,8 @@ export function makeStatics(c) {
       if (!hit) return null;
     }
     const whole = body(s, said, base);
+    // "As long as it's legendary, it gets ...", said of the equipped creature.
+    if (whole && itsOwn && whole.every((x) => x.to === 'attached')) cond = JSON.parse(JSON.stringify(cond).replaceAll('"k":"self"', '"k":"host"'));
     if (whole) return withCond(whole, cond);
     for (const [re, neg] of [[/^(.+) as long as (.+)$/, false], [/^(.+) unless (.+)$/, true], [/^(.+? untap during .+?) if (.+)$/, false]]) {
       if (!(m = s.match(re))) continue;
@@ -397,7 +400,7 @@ export function makeStatics(c) {
       const x = c.condition(m[2], {});
       if (!x || !(/^(?:~|enchanted|equipped)/.test(m[1]) || !/^(?:it|~)\b/.test(m[2]))) return null;
       // "It" is the subject of the sentence, not always this permanent.
-      const cx = subj === 'attached' && /^it\b/.test(m[2]) ? JSON.parse(JSON.stringify(x).replaceAll('"k":"self"', '"k":"host"')) : x;
+      const cx = subj === 'attached' && /^its?\b/.test(m[2]) ? JSON.parse(JSON.stringify(x).replaceAll('"k":"self"', '"k":"host"')) : x;
       if (subj === 'attached' && /^it\b/.test(m[2]) && cx.k !== 'host') return null;
       if (!also(neg ? { k: 'not', c: cx } : cx)) return null;
       const b = body(m[1], said, base);

@@ -864,7 +864,9 @@ export function targetCandidates(state: GameState, player: PlayerId, kind: Targe
   const opp = opponentOf(player);
   const out: string[] = [];
   const source = from ?? (sourceId && state.cardOf[sourceId] ? lastDef(state, sourceId) : undefined);
-  const canTargetPerm = (perm: Permanent): boolean => targetAllowed(keywordsOf(state, perm), perm.controller === player, colors, source);
+  // Spells are cast and checked without a source; what a permanent card aims at as it enters is an ability's target.
+  const spell = !sourceId && (!from || from.cardTypes.some((t) => t === 'instant' || t === 'sorcery' || t === 'enchantment'));
+  const canTargetPerm = (perm: Permanent): boolean => { const kws = keywordsOf(state, perm); return !(spell && kws.has('noSpells')) && targetAllowed(kws, perm.controller === player, colors, source); };
   const players = [player, opp].filter((p) => !hasRule(state, p, 'shroud') && (p === player || !hasRule(state, p, 'hexproof')) && !playerProtected(state, p, source, player));
   const permKinds: TargetKind[] = [
     'anyTarget', 'creature', 'creatureYouControl', 'opponentCreature', 'otherCreature',

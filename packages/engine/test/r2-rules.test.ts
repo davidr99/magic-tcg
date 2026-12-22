@@ -452,4 +452,28 @@ describe('words bound to the right object', () => {
     s = settle(play(s, 'p1', acts.find((x) => x.ability === 1) ?? acts.at(-1)!).state);
     expect([on(s, 'p2', 'Llanowar Elves'), on(s, 'p2', 'Grizzly Bears')]).toEqual([false, true]);
   });
+  it('"as long as it\'s legendary" is about the equipped creature, not the Equipment', () => {
+    const s = game({ p1Board: ['Grizzly Bears', "Tenza, Godo's Maul"] });
+    boardCard(s, 'p1', "Tenza, Godo's Maul").attachedTo = boardCard(s, 'p1', 'Grizzly Bears').id;
+    boardCard(s, 'p1', 'Grizzly Bears').attachments = [boardCard(s, 'p1', "Tenza, Godo's Maul").id];
+    expect(size(s, boardCard(s, 'p1', 'Grizzly Bears'))).toBe('3/3');
+  });
+  it('Mizzium Tank is a creature only until end of turn', () => {
+    let s = cast(game({ p1Hand: ['Lightning Bolt'], p1Board: ['Mizzium Tank', 'Mountain'] }), 'Lightning Bolt', ['p2']);
+    const id = s.players.p1.battlefield.find((x) => defOf(s, x.id).name === 'Mizzium Tank')!.id;
+    const tank = (x: GameState): string[] => defOf(x, id).cardTypes;
+    s = settle(s);
+    expect(tank(s)).toContain('creature');
+    s = turnOf(s, 'p2');
+    expect(tank(s)).toEqual(['artifact']);
+  });
+  it('what can\'t be the target of spells can still be the target of abilities', () => {
+    const s = game({ p1Hand: ['Lightning Bolt', 'Spectral Shield'], p1Board: ['Grizzly Bears', 'Prodigal Sorcerer', 'Mountain', 'Plains', ...many(2, 'Island')] });
+    const bears = boardCard(s, 'p1', 'Grizzly Bears').id;
+    const aims = (x: GameState): boolean => casts(x, 'Lightning Bolt').some((a) => a.targets?.includes(bears));
+    expect(aims(s)).toBe(true);
+    const done = cast(s, 'Spectral Shield', [bears]);
+    expect([aims(done), size(done, boardCard(done, 'p1', 'Grizzly Bears'))]).toEqual([false, '2/4']);
+    expect(getLegalActions(done, 'p1').some((a) => a.type === 'activateAbility' && a.targets?.includes(bears))).toBe(true);
+  });
 });

@@ -7,7 +7,7 @@ const EXTRA: Record<string, string> = {
   noActivateNonMana: "Non-mana abilities can't be activated", cantAttackAlone: "Can't attack alone", cantBlockAlone: "Can't block alone",
   mustBlock: 'Blocks each combat if able', mustBeBlocked: 'Must be blocked if able', lure: 'All creatures able to block it do so',
   assignsToughness: 'Assigns damage equal to its toughness', umbraArmor: 'Umbra armour', exileIfDies: 'Exiled if it would die',
-  mayStayTapped: 'May stay tapped', phasing: 'Phasing', banding: 'Banding', attacksAlone: 'Can only attack alone', cantRegen: "Can't be regenerated",
+  mayStayTapped: 'May stay tapped', phasing: 'Phasing', banding: 'Banding', attacksAlone: 'Can only attack alone', cantRegen: "Can't be regenerated", noSpells: "Can't be the target of spells",
   attacksPlayer: 'Attacks the player if able', cantSacrifice: "Can't be sacrificed",
 };
 

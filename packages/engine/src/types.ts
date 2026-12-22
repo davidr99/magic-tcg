@@ -29,7 +29,7 @@ export type Keyword =
   | 'noActivate' | 'noActivateNonMana'
   | 'assignsToughness' | 'umbraArmor' | 'exileIfDies'
   /** May stay tapped in its controller's untap step; phases in and out; bands; can only attack alone; can't be regenerated / sacrificed. */
-  | 'mayStayTapped' | 'phasing' | 'banding' | 'attacksAlone' | 'cantRegen' | 'attacksPlayer' | 'cantSacrifice'
+  | 'mayStayTapped' | 'phasing' | 'banding' | 'attacksAlone' | 'cantRegen' | 'noSpells' | 'attacksPlayer' | 'cantSacrifice'
   | ParamKeyword;
 
 /**
@@ -131,7 +131,7 @@ export interface Query {
   xv?: { of: 'mv' | 'power'; is: '=' | '<=' };
 }
 export type QueryKind = `q:${string}`;
-export type Relation = 'blocking' | 'blockedBy' | 'foughtWith' | 'blockedNow' | 'blockedByNow' | 'is' | 'controlledBy' | 'sharesType' | 'sharesColor' | 'sameName' | 'attachedTo' | 'not' | 'powerUpTo' | 'powerBelow' | 'mvUpTo' | 'shareCardType';
+export type Relation = 'blocking' | 'blockedBy' | 'foughtWith' | 'blockedNow' | 'blockedByNow' | 'is' | 'controlledBy' | 'sharesType' | 'sharesColor' | 'sameName' | 'attachedTo' | 'not' | 'powerUpTo' | 'powerBelow' | 'mvUpTo' | 'shareCardType' | 'shareArtifactOrCreature';
 
 /** A number read from the game; effects multiply their printed amount by it. */
 export type Amt =
