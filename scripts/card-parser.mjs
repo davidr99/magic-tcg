@@ -1320,7 +1320,7 @@ export function makeParser(subtypes) {
       const extraCost = bare.match(/^as an additional cost to cast this spell, (.+)$/);
       if (extraCost && !def.cast?.additional) {
         const c = costOf(extraCost[1]);
-        const odd = !c || c.zone || c.cost.mana || c.cost.tap || c.cost.sacrifice || c.cost.exileSelf || ['counter', 'counterX', 'addCounter', 'discardHand', 'bounceSelf', 'exileHere'].some((k) => c.cost[k]);
+        const odd = !c || c.zone || c.cost.mana || c.cost.tap || c.cost.sacrifice || c.cost.exileSelf || ['counter', 'counterX', 'addCounter', 'discardHand', 'bounceSelf', 'exileHere', 'take', 'millCards', 'exertThis', 'untapThis'].some((k) => c.cost[k]);
         if (!odd) {
           (def.cast ??= {}).additional = c.cost;
           if (c.cost.sac?.count === 1) env.paidOne = 'sac';

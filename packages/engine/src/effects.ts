@@ -836,8 +836,8 @@ function applyImmediateEffect(
     }
     case 'giveAway':
       for (const perm of resolvePermanentTargets(state, ctx, e.target)) {
-        const to = opponentOf(ctx.controller);
-        if (perm.controller === to) continue;
+        const to = e.to ? resolvePlayerTargets(state, ctx, e.to)[0] : opponentOf(ctx.controller);
+        if (!to || perm.controller === to) continue;
         changeControl(state, perm, to, events);
         delete perm.controlReturnsTo;
       }

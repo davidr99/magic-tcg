@@ -430,7 +430,7 @@ export type Effect =
   /** What tapping the source for the mana just made adds. Appended by the engine. */
   | { kind: 'tapExtra' }
   /** The other player gains control of it. */
-  | { kind: 'giveAway'; target: PermanentEffectTarget }
+  | { kind: 'giveAway'; target: PermanentEffectTarget; /** The opponent who gets it (the only one, if left out). */ to?: 'chosen0' }
   /** The permanent the spell of this event becomes enters with more +1/+1 counters or gains keywords. */
   | { kind: 'spellEnters'; plus1?: number; per?: Amt; keywords?: Keyword[]; until?: 'endOfTurn' | 'yourNextTurn' }
   /** Counts resolutions of this ability for `resolvedNth`. */

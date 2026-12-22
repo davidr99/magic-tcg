@@ -263,7 +263,7 @@ export function makeR2Gear(t) {
       return [{ kind: 'choose', prompt: 'Choose one', options }];
     }
     if ((m = s.match(/^(.+?) can attack this turn as though it didn't have defender$/))) { const o = one(m[1], env); return o ? [{ kind: 'pump', target: o, power: 0, toughness: 0, keywords: ['ignoresDefender'] }] : null; }
-    if ((m = s.match(/^target opponent gains control of ~$/)) && env.permanent && !env.targets.length) { env.targets.push('opponent'); return [{ kind: 'giveAway', target: 'self' }]; }
+    if ((m = s.match(/^target opponent gains control of ~$/)) && env.permanent && !env.targets.length) { env.targets.push('opponent'); return [{ kind: 'giveAway', target: 'self', to: 'chosen0' }]; }
     if (/^an opponent gains control of ~$/.test(s) && env.permanent) return [{ kind: 'giveAway', target: 'self' }];
     if ((m = s.match(/^they (mill|draw|discard|lose|gain|sacrifice) (.+)$/)) && env.trigger && env.eventPlayer === 'triggerPlayer') return t.clause(`that player ${m[1]}s ${m[2]}`, env);
     if (env.hasX && (m = s.match(/^you (gain|lose) x life$/))) return [{ kind: m[1] === 'gain' ? 'gainLife' : 'loseLife', player: 'you', amount: 1, per: { n: 'x' } }];
