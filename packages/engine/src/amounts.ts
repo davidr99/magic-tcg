@@ -195,7 +195,8 @@ export function checkMore(state: GameState, c: Cond, ctx: Ctx, printed: boolean)
     case 'resolvedNth': { const n = ctx.resolved ?? 0; return c.orMore ? n >= c.n : n === c.n; }
     case 'mayAccelerate': return mayAccelerate(state, ctx.controller);
     case 'is': {
-      const id = objectId(state, ctx, c.of);
+      let id = objectId(state, ctx, c.of);
+      if (id) id = ctx.known?.[id]?.spell ?? id;
       const perm = permOf(state, id);
       if (perm) return permMatches(state, perm, parseQuery(c.q), ctx.controller, undefined, printed);
       return !!id && !!state.cardOf[id] && cardInZoneMatches(defOf(state, id), parseQuery(c.q));

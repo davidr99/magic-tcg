@@ -1481,7 +1481,7 @@ export interface EffectCtx {
   turned?: number;
 }
 
-export interface KnownInfo { controller: PlayerId; power: number; toughness: number; mv: number; counters: number }
+export interface KnownInfo { controller: PlayerId; power: number; toughness: number; mv: number; counters: number; /** The card of a spell that was on the stack. */ spell?: string }
 
 export interface PendingResume {
   effect: ChoiceEffect;

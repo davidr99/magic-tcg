@@ -364,7 +364,7 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
     runEffects(state, {
       controller: item.controller, sourceId: item.card, stackItemId: item.id, targets, ...(item.subject ? { subject: item.subject } : {}),
       ...(item.subjectPlayer ? { subjectPlayer: item.subjectPlayer } : {}), ...(item.amount !== undefined ? { amount: item.amount } : {}), ...(item.x !== undefined ? { x: item.x } : {}),
-      ...(item.x !== undefined ? { x: item.x } : {}), ...(item.turned !== undefined ? { turned: item.turned } : {}), ...(item.mem ? { mem: item.mem } : {}),
+      ...(item.x !== undefined ? { x: item.x } : {}), ...(item.turned !== undefined ? { turned: item.turned } : {}), ...(item.mem ? { mem: item.mem } : {}), ...(item.paid ? { paid: item.paid } : {}),
       ...(item.spell ? { spell: item.spell, ...castFacts(item.spell) } : {}),
     }, item.effects, 'finishResolution', events, 'ability');
     return;

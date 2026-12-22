@@ -696,6 +696,8 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       const def = defOf(state, action.permanent);
       const ability = def.activated![action.ability]!;
       const perm = ability.zone ? undefined : findPermanent(state, action.permanent)?.perm;
+      // Paying the cost can end what grants the ability.
+      const granted = !!state.derived?.[action.permanent];
       const kinds = abilityTargetKinds(ability);
       const combos = targetCombos(state, player, kinds, action.permanent, undefined, def.colors);
       const targets = action.targets ?? [];
@@ -778,7 +780,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
         ...(def.faces || def.faceOf ? { effects: ability.effects, targetKinds: kinds } : {}),
         ...(def.transforms ? { turned: perm?.turned ?? 0 } : {}),
         // An ability granted by another permanent resolves even if that permanent has left.
-        ...(state.derived?.[action.permanent] ? { effects: ability.effects, targetKinds: kinds } : {}),
+        ...(granted || state.derived?.[action.permanent] ? { effects: ability.effects, targetKinds: kinds } : {}),
       };
       if (paid.mana) spendingOn(spending, () => settlePaid(state, item, events));
       state.stack.push(item);

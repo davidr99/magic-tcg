@@ -7,7 +7,7 @@ import type {
 } from './types.js';
 import {
   MAX_HAND_SIZE, canPayMana, cardInZoneMatches, cardNameOf, checkCond, defOf, effectivePower, effectiveToughness, evalAmt,
-  findPermanent, findStackItem, hasKeyword, hasSubtype, infoAbout, isBasicLand, isQuery, isTokenId, keywordsOf, knownInfo, opponentOf,
+  findPermanent, findStackItem, hasKeyword, hasSubtype, infoAbout, isBasicLand, isQuery, isTokenId, keywordsOf, knownInfo, knownSpell, opponentOf,
   manaSources, parseQuery, permsMatching, planMana, sumStatic, reading,
 } from './core.js';
 import {
@@ -1222,6 +1222,8 @@ export function runEffects(
     for (const id of [...ctx.targets, ctx.sourceId, ctx.subject]) {
       const perm = id ? findPermanent(state, id)?.perm : undefined;
       if (perm) ctx.known![perm.id] = knownInfo(state, perm);
+      const spell = id && !perm ? state.stack.find((x) => x.kind === 'spell' && (x.id === id || (id === ctx.subject && x.card === id))) : undefined;
+      if (spell) ctx.known![id!] = knownSpell(state, spell);
     }
   }
   for (let i = 0; i < effects.length; i++) {

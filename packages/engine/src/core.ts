@@ -2,7 +2,7 @@
 import { blocksDone, wayAmount, wayCond } from './castways.js';
 import type {
   StaticEffect,
-  Amt, CardDef, CardType, Color, Color2, Cond, EffectCtx, EffectTarget, GameState, Keyword, KnownInfo, ManaColor, ManaProduction, ManaRider, Permanent, PlayerId, Query, TargetKind, TiedMana,
+  Amt, CardDef, CardType, Color, Color2, Cond, EffectCtx, EffectTarget, GameState, Keyword, KnownInfo, ManaColor, ManaProduction, ManaRider, Permanent, PlayerId, Query, StackItem, TargetKind, TiedMana,
 } from './types.js';
 import { wentSecond } from './r2-facts.js';
 import { mechanicMatches } from './r2-mechanics.js';
@@ -310,6 +310,12 @@ export function knownInfo(state: GameState, perm: Permanent): KnownInfo {
   };
 }
 
+/** The same for a spell on the stack; its {X} counts for what was chosen. */
+export function knownSpell(state: GameState, item: StackItem): KnownInfo {
+  const def = defOf(state, item.card);
+  return { controller: item.controller, power: def.power ?? 0, toughness: def.toughness ?? 0, mv: def.manaValue + (item.x ?? 0) * ((def.manaCost ?? '').split('{X}').length - 1), counters: 0, spell: item.card };
+}
+
 /** Current information about a permanent, or how it last existed. */
 export function infoAbout(state: GameState, ctx: Partial<EffectCtx>, id: string | undefined): KnownInfo | undefined {
   if (!id) return undefined;
@@ -379,6 +385,7 @@ export function evalAmt(state: GameState, a: Amt | undefined, ctx: Partial<Effec
         const x = id ? findPermanent(state, id)?.perm : undefined;
         if (x) return valueOf(state, x, a.n, true);
       }
+      if (a.n === 'mv' && id && ctx.known?.[id]?.spell) return ctx.known[id].mv;
       if (a.n === 'mv' && id && !findPermanent(state, id) && !state.left?.[id] && state.cardOf[id]) return defOf(state, id).manaValue;
       const info = infoAbout(state, ctx, id);
       // A spell the event is about has a mana value too.
