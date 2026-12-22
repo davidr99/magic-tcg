@@ -1345,11 +1345,12 @@ export function runEffects(
       case 'unless': {
         const player = resolvePlayerTargets(state, ctx, e.who)[0];
         if (!player) break;
-        const ask = paymentChoice(state, ctx, player, e.pay);
+        const pay = e.pay.energyPer ? { energy: evalAmt(state, e.pay.energyPer, ctx) } : e.pay;
+        const ask = paymentChoice(state, ctx, player, pay);
         if (!ask) return runEffects(state, ctx, [...e.effects, ...remaining], after, events, stackKind);
         requestChoice(state, events, {
           player, ...ask, purpose: 'unless', prompt: `${e.prompt}${ask.kind === 'cards' ? ' (Choose none to decline.)' : ''}`,
-          resume: { effect: { kind: 'unless', player, pay: e.pay, effects: e.effects, then: e.then ?? [] }, ctx, remaining, after },
+          resume: { effect: { kind: 'unless', player, pay, effects: e.effects, then: e.then ?? [] }, ctx, remaining, after },
         });
         return null;
       }

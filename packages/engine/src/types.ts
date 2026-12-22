@@ -37,7 +37,7 @@ export type Keyword =
  * opponents' matching sources, "shroudfrom" by anyone's; "cantBlock" can't block matching creatures; "notBy" / "onlyBy" what can('t) block it;
  * "minBlockers" / "maxBlockers"; "ward" a cost.
  */
-export type ParamKeyword = `${'pro' | 'hexfrom' | 'shroudfrom' | 'cantBlock' | 'notBy' | 'onlyBy' | 'minBlockers' | 'maxBlockers' | 'ward' | 'helps'}:${string}`;
+export type ParamKeyword = `${'pro' | 'hexfrom' | 'shroudfrom' | 'cantBlock' | 'notBy' | 'onlyBy' | 'minBlockers' | 'maxBlockers' | 'ward' | 'helps' | 'walk'}:${string}`;
 
 export type ManaColor = Color | 'C' | 'any';
 
@@ -158,6 +158,8 @@ export interface Query {
   any?: Query[];
   /** Enchanted or equipped. */
   dressed?: boolean;
+  /** Has {X} ('X') or a Phyrexian symbol ('P') in its mana cost. */
+  sym?: 'X' | 'P';
 }
 export type QueryKind = `q:${string}`;
 
@@ -212,6 +214,8 @@ export type Amt =
   | { n: 'attachments'; on: 'self' | 'host'; st: string[] }
   /** Remembered cards matching `q` (with `all`, everything revealed until them): how many, or the total of a characteristic. */
   | { n: 'mem'; q?: QueryKind; sum?: 'mv' | 'power' | 'toughness'; all?: boolean; /** All cards looked at, not only the ones taken since. */ seen?: boolean }
+  /** How many colours an object has. */
+  | { n: 'colorsOf'; of: AmtObject }
   /** Cards still in exile that were exiled with the source. */
   | { n: 'linkedCards' }
   /** Coins won or lost by the last flip, the last die roll, votes for an option. */
@@ -528,6 +532,8 @@ export interface Payment {
   mana?: string;
   life?: number;
   energy?: number;
+  /** The amount of energy, worked out when the payment is offered. */
+  energyPer?: Amt;
   sacSelf?: boolean;
   sac?: { q: QueryKind; count: number };
   /** Return permanents to hand / tap them. */
@@ -798,7 +804,9 @@ export interface RuleStatic {
   rule: 'cantCast' | 'maxSpells' | 'cantPlayLand' | 'cantGain' | 'uncounterable' | 'flash' | 'hexproof' | 'shroud' | 'skipDraw' | 'lifeLocked'
     | 'cantLose' | 'noPrevent' | 'attackTax' | 'handSize'
     /** Your speed can go beyond 4. */
-    | 'overdrive';
+    | 'overdrive'
+    /** Equip abilities at any time. */
+    | 'equipFlash';
   who: 'you' | 'opp' | 'any';
   q?: QueryKind;
   n?: number;

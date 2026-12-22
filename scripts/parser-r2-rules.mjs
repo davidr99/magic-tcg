@@ -34,7 +34,7 @@ export function makeR2Rules(t) {
       .replace(new RegExp(`\\b(${Object.keys(NUMBERS).join('|')}) \\{E\\}`, 'g'), (_m, n) => '{E}'.repeat(NUMBERS[n]))
       .replace(/\b(you gain \d+ life) and get ((?:\{E\})+)/gi, '$1 and you get $2')
       .replace(/^You draw (\w+) cards, lose (\d+) life, and get /gm, 'You draw $1 cards, you lose $2 life, and you get ')
-      .replace(/you get an amount of \{E\} equal to /gi, (x) => `${x[0]}ou get x {E}, where x is `)
+      .replace(/you get an amount of \{E\} +equal to /gi, (x) => `${x[0]}ou get x {E}, where x is `)
       .replace(/^((?:At|When|Whenever) .*?, )you may pay ((?:\{E\})+)\. When you do, /gm, '$1you may pay $2. When you do, ')
       .replace(/ — Equip ((?:\{[^}]+\})+)/g, (x, cost, at, all) => (/^[^\n]*$/.test(all.slice(all.lastIndexOf('\n', at) + 1, at)) ? `\u0000Equip ${cost}` : x))
       .replace(/^[^\n]*\u0000/gm, '');
@@ -221,6 +221,7 @@ export function makeR2Rules(t) {
     take(/ your ring-bearers? /, ' creature you control ', () => { q.bearer = true; });
     take(/ ring-bearers?(?= )/, ' creature', () => { q.bearer = true; });
     take(/ that (?:saddled|crewed) (?:it|~) this turn(?= )/, '', () => { q.helped = true; });
+    take(/ with \{(?:x|h)\} in (?:its|their) mana costs?(?= )/, '', () => { q.sym = /\{x\}/.test(text) ? 'X' : 'P'; });
     take(/ saddled(?= )/, '', () => { q.saddled = true; });
     take(/ (?:that's|that are|that is) enchanted or equipped(?= )/, '', () => { q.dressed = true; });
     s = s.trim();

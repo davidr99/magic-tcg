@@ -60,7 +60,7 @@ const VALID_STATICS = new Set([
 
 function validKeyword(k: string): boolean {
   if (VALID_KEYWORDS.has(k)) return true;
-  const m = /^(pro|hexfrom|shroudfrom|cantBlock|notBy|onlyBy|minBlockers|maxBlockers|ward|helps):(.+)$/.exec(k);
+  const m = /^(pro|hexfrom|shroudfrom|cantBlock|notBy|onlyBy|minBlockers|maxBlockers|ward|helps|walk):(.+)$/.exec(k);
   if (!m) return false;
   if (m[1] === 'helps') return /^(?:crew|saddle|station)(?:\+(?:crew|saddle|station))*=(?:toughness|x?\d+)$/.test(m[2]!);
   if (m[1] === 'ward') return parseManaCost(m[2]!).valid;

@@ -197,6 +197,7 @@ export function cardMatches(def: CardDef, q: Query): boolean {
   if (q.hist && !(types.includes('artifact') || def.supertypes.includes('legendary') || hasSubtype(def, 'Saga'))) return false;
   if (q.name && !q.name.some((n) => n.toLowerCase() === def.name.replace(/ Token$/, '').toLowerCase())) return false;
   if (q.any && !q.any.some((x) => cardMatches(def, x))) return false;
+  if (q.sym && !(def.manaCost ?? '').includes(q.sym === 'X' ? '{X}' : '/P}')) return false;
   if (q.mvmin !== undefined && def.manaValue < q.mvmin) return false;
   if (q.mvmax !== undefined && def.manaValue > q.mvmax) return false;
   return true;

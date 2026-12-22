@@ -89,7 +89,8 @@ export function makeR2Spent(t) {
         if (!does) continue;
         if (/\binstead\b| if /.test(does)) return null;
         const c = whether(when, env);
-        const e = c && effects(does.replace(/^you gain x life$/, 'you gain x life'), env);
+        const full = out.length && /^\d+ damage /.test(does) && /^~ deals /.test(m[1]) ? `~ deals ${does}` : out.length && /^x life$/.test(does) && /^you gain /.test(m[1]) ? 'you gain x life' : does;
+        const e = c && effects(full.replace(/^you gain x life$/, 'you gain x life'), env);
         if (!e) return null;
         out.push({ kind: 'cond', if: c, effects: e });
       }

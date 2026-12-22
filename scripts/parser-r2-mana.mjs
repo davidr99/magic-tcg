@@ -7,6 +7,7 @@ import { makeR2Rules } from './parser-r2-rules.mjs';
 import { makeR2Spent } from './parser-r2-spent.mjs';
 import { makeR2More } from './parser-r2-more.mjs';
 import { makeR2Gear } from './parser-r2-gear.mjs';
+import { makeR2Wear } from './parser-r2-wear.mjs';
 import { makeR2OddMana } from './parser-r2-oddmana.mjs';
 import { makeR2Steal } from './parser-r2-steal.mjs';
 
@@ -424,7 +425,7 @@ export function makeR2Mana(t) {
       const masked = odd.replace(KEYCOST, (x, k, cost) => k + mask(cost, HYBRID));
       if (masked !== odd) tries.push(masked);
       for (const t1 of [...tries]) { const w = rules.reword(t1, card, meta); if (w !== t1) tries.push(w); }
-      for (const t1 of [...tries]) { const w = extra.reword(gear.reword(oddMana.reword(t1))); if (w !== t1) tries.push(w); }
+      for (const t1 of [...tries]) { const w = extra.reword(gear.reword(oddMana.reword(wear.reword(t1)))); if (w !== t1) tries.push(w); }
       let first;
       for (const t1 of tries) {
         const def = t1 === text ? convert(card, meta, text) : again(card, meta, t1);
@@ -443,18 +444,23 @@ export function makeR2Mana(t) {
   const gear = makeR2Gear({ ...t, rules });
   const steal = makeR2Steal(t);
   const oddMana = makeR2OddMana({ ...t, rules }, { limit, sets });
+  const wear = makeR2Wear(t);
   /** Lines the older rules could not read. */
   function line(text, bullets, def, base) {
     if (bullets.length || base.spell) return false;
     const st = costs.statics(text);
     if (st) { if (st.length) (def.static ??= []).push(...st); return true; }
+    const more = wear.statics(text, base);
+    if (more) { (def.static ??= []).push(...more); return true; }
+    const own = wear.ability(text);
+    if (own) { (def.activated ??= []).push(...own); return true; }
     return false;
   }
-  return { union: gear.union, verbs: gear.verbs, obj: gear.obj, mana, words: { each: (x, env) => spent.each(x, env) ?? words.each(x, env) ?? oddMana.each(x, env), condition: (x, env) => spent.condition(x, env) ?? words.condition(x, env) ?? rules.condition(x, env) ?? extra.condition(x, env) ?? gear.condition(x, env) ?? oddMana.condition(x, env), amount: (x, env) => spent.amount(x, env) ?? words.amount(x, env) ?? rules.amount(x, env) ?? extra.amount(x, env) ?? gear.amount(x, env) ?? oddMana.amount(x, env) }, line, castLine: (l, def, base) => spent.line(l, def, base) || costs.own(l, def, base) || rules.line(l, def, base) || extra.line(l, def, base), cost: (p, c) => extra.cost(p, c) || oddMana.cost(p, c), keyword: rules.keyword, noun: rules.noun, event: (x) => rules.event(x) ?? gear.event(x), effects: (x, env) => spent.effects(x, env) ?? rules.effects(x, env) ?? extra.effects(x, env) ?? steal.effects(x, env) ?? oddMana.effects(x, env), abilityPrice: costs.abilityPrice, clause: (text, env) => {
+  return { union: gear.union, verbs: gear.verbs, obj: gear.obj, mana, words: { each: (x, env) => spent.each(x, env) ?? words.each(x, env) ?? oddMana.each(x, env), condition: (x, env) => spent.condition(x, env) ?? words.condition(x, env) ?? rules.condition(x, env) ?? extra.condition(x, env) ?? gear.condition(x, env) ?? oddMana.condition(x, env) ?? wear.condition(x, env), amount: (x, env) => spent.amount(x, env) ?? words.amount(x, env) ?? rules.amount(x, env) ?? extra.amount(x, env) ?? gear.amount(x, env) ?? oddMana.amount(x, env) }, line, castLine: (l, def, base) => spent.line(l, def, base) || costs.own(l, def, base) || rules.line(l, def, base) || extra.line(l, def, base), cost: (p, c) => extra.cost(p, c) || oddMana.cost(p, c), keyword: rules.keyword, noun: rules.noun, event: (x) => rules.event(x) ?? gear.event(x) ?? wear.event(x), effects: (x, env) => spent.effects(x, env) ?? rules.effects(x, env) ?? extra.effects(x, env) ?? steal.effects(x, env) ?? oddMana.effects(x, env) ?? wear.effects(x, env), abilityPrice: costs.abilityPrice, clause: (text, env) => {
     // A family that gives up half way leaves nothing behind for the next one.
     const { targets, ...was } = env;
     const kept = [...targets];
-    for (const read of [addClause, costs.clause, rules.clause, extra.clause, gear.clause, oddMana.clause]) {
+    for (const read of [addClause, costs.clause, rules.clause, extra.clause, gear.clause, oddMana.clause, wear.clause]) {
       const e = read(text, env);
       if (e) return e;
       for (const k of Object.keys(env)) delete env[k];

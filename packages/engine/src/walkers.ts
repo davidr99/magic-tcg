@@ -4,6 +4,7 @@ import type {
 } from './types.js';
 import { checkCond, defOf, findPermanent, opponentOf } from './core.js';
 import { movePermToZone, requestChoice, runDiesTrigger } from './effects.js';
+import { rulesOn } from './rules.js';
 
 export function isWalker(state: GameState, perm: Permanent): boolean {
   return defOf(state, perm.id).cardTypes.includes('planeswalker');
@@ -57,6 +58,7 @@ export function loyaltyBlockReason(state: GameState, perm: Permanent, ability: A
 
 /** Is this ability limited to the main phase right now? */
 export function sorceryOnly(state: GameState, player: PlayerId, source: string, ability: ActivatedAbility): boolean {
+  if (ability.sorcery && /^equip\b/i.test(ability.name ?? '') && rulesOn(state, player, 'equipFlash').length) return false;
   return !!ability.sorcery && !(ability.instantIf && checkCond(state, ability.instantIf, { controller: player, sourceId: source }));
 }
 

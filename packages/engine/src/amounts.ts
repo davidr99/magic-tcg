@@ -151,6 +151,7 @@ export function evalMore(state: GameState, a: Amt, ctx: Ctx, printed: boolean): 
       const q = parseQuery(a.q);
       return sides(ctx, a.who).reduce((n, p) => n + (state.turnFacts?.spells?.[p] ?? []).filter((id) => { const d = state.cardDefs[id]; return !!d && cardInZoneMatches(d, q); }).length, 0);
     }
+    case 'colorsOf': { const id = objectId(state, ctx, a.of); return id && state.cardOf[id] ? defOf(state, id).colors.length : 0; }
     case 'linkedCards': return (state.linked?.[ctx.sourceId ?? ''] ?? []).filter((id) => state.players.p1.exile.includes(id) || state.players.p2.exile.includes(id)).length;
     case 'done': return ctx.done?.[a.what] ?? 0;
     case 'paid': {

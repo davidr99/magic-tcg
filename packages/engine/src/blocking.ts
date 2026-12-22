@@ -27,6 +27,7 @@ export function paramBlockReason(state: GameState, attacker: Permanent, blocker:
   const byBlocker = (q: string): boolean => permMatches(state, blocker, paramQuery(q), attacker.controller, attacker.id);
   if (paramsOf(a, 'notBy').some(byBlocker) || paramsOf(a, 'onlyBy').some((q) => !byBlocker(q))) return 'That creature cannot block this attacker';
   if (paramsOf(b, 'cantBlock').some((q) => permMatches(state, attacker, paramQuery(q), blocker.controller, blocker.id))) return 'That creature cannot block this attacker';
+  if (paramsOf(a, 'walk').some((q) => state.players[blocker.controller].battlefield.some((x) => permMatches(state, x, paramQuery(q), blocker.controller, x.id)))) return 'That attacker has landwalk';
   if (protectsFrom(a, [], defOf(state, blocker.id))) return 'That attacker has protection from the blocker';
   return null;
 }
