@@ -377,7 +377,7 @@ export function r2TokenEffect(state: GameState, ctx: EffectCtx, e: Effect, event
       for (const id of objectIds(state, ctx, e.of).filter((x) => objectMatches(state, ctx, x, e.q))) {
         for (let i = 0; i < n; i++) {
           const copy = `k${state.nextInstance++}`;
-          state.cardOf[copy] = copiedDef(state, state.cardOf[id]!, undefined, true);
+          state.cardOf[copy] = copiedDef(state, state.cardOf[id] ?? id, undefined, true);
           state.players[ctx.controller].exile.push(copy);
           made.push(copy);
         }

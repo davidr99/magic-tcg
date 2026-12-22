@@ -58,7 +58,11 @@ export function makeParser(subtypes) {
   };
 
   /** Parse a noun phrase such as "nonblack creature with power 3 or less an opponent controls". */
-  function noun(text, opts = {}) { return plainNoun(text, opts) ?? rules.noun(text, opts) ?? R2.union(text, opts, plainNoun) ?? r2t.noun(text, opts); }
+  function noun(text, opts = {}) {
+    // "Target creature and each Aura attached to it" speaks of two groups, not of one that is either.
+    if (/ and (?:each|all) .*\battached to (?:it|them)\b/.test(text)) return null;
+    return plainNoun(text, opts) ?? rules.noun(text, opts) ?? R2.union(text, opts, plainNoun) ?? r2t.noun(text, opts);
+  }
   function plainNoun(text, { zone } = {}) {
     if (zone && /^adventure instant or sorcery (?:spell|card)s?$/i.test(text.trim())) return { st: ['Adventure'], t: ['instant', 'sorcery'], ...(zone === 'stack' ? { z: 'stack' } : {}) };
     { const x = r2.noun(text, zone); if (x !== undefined) return x; }
