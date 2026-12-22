@@ -223,6 +223,8 @@ export function makeR2(h) {
   function wardCost(text) {
     let m;
     if ((m = text.match(/^pay (\d+) life$/))) return { life: Number(m[1]) };
+    if ((m = text.match(/^((?:\{(?:\d+|[wubrg])\})+), pay (\d+) life$/))) return { mana: m[1].toUpperCase(), life: Number(m[2]) };
+    if ((m = text.match(/^collect evidence (\d+)$/))) return { take: evidence(Number(m[1])) };
     if ((m = text.match(/^waterbend (\{\d+\})$/))) return { mana: m[1], waterbend: true };
     if ((m = text.match(new RegExp(`^sacrifice ${N} (.+)$`)))) { const q = noun(m[2]); return q ? { sac: { q: query(q), count: num(m[1]) } } : null; }
     if ((m = text.match(new RegExp(`^discard ${N} (.*?)cards?( at random)?$`)))) { const q = m[2] ? noun(`${m[2].trim()} card`, { zone: 'card' }) : null; return m[2] && !q ? null : { discard: { count: num(m[1]), ...(q ? { q: query(q) } : {}), ...(m[3] ? { random: true } : {}) } }; }
@@ -235,6 +237,7 @@ export function makeR2(h) {
   /** Lines about a permanent as a whole. True when the definition was changed. */
   function line(bare, def, base) {
     let m;
+    if (/\. as long as [^.]+, they also have [^."]+\.?$/.test(bare)) return extra.line(bare.replace(/\.$/, ''), def, base);
     // Phyrexian mana in an activation cost: two life instead, as a second way to activate it.
     if (!base.spell && (m = bare.match(/^([^:"]*\{[wubrg]\/p\}[^:"]*): (.+)$/))) {
       const costs = [m[1]];
@@ -384,7 +387,9 @@ export function makeR2(h) {
     return null;
   }
 
+  const evidence = (n) => [{ from: 'graveyard', do: 'exile', q: query({}), count: 1, mv: n, text: `Exile cards with total mana value ${n} or more from your graveyard` }];
   function costPart(p, cost) {
+    { const c = p.match(/^collect evidence (\d+)$/); if (c && !cost.take) { cost.take = evidence(Number(c[1])); return true; } }
     if (p === '{q}') { cost.untap = true; return true; }
     { const w = p.match(/^waterbend (\{(?:\d+|x)\})$/); if (w && cost.mana === undefined) { cost.mana = up(w[1]); cost.waterbend = true; return true; } }
     return false;
@@ -464,7 +469,8 @@ export function makeR2(h) {
     // Abilities that trigger an additional time.
     if ((m = s.match(/^if a triggered ability of (.+?) triggers, (?:that ability|it) triggers an additional time$/))) {
       const q = m[1] === 'a permanent you control' ? {} : noun(m[1].replace(/^an? /, '').replace(/^another /, 'other '));
-      return !!q && add(withIf([{ kind: 'extraTrigger', src: query({ ...q, ctl: 'you' }) }]));
+      if (q) return add(withIf([{ kind: 'extraTrigger', src: query({ ...q, ctl: 'you' }) }]));
+      return !cond && extra.line(s, def, base);
     }
     if ((m = s.match(/^if (.+?) (entering|dying)(?: the battlefield)? causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time$/))) {
       const q = m[1] === 'a permanent' ? {} : noun(m[1].replace(/^an? /, ''));

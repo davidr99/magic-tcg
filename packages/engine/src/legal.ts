@@ -11,7 +11,7 @@ import {
 import { attackTargetsError, loyaltyBlockReason, loyaltyOf, sorceryOnly } from './walkers.js';
 import { castWays, craftMaterials, faceDef, hasCastFaces, isSpecialAction, landFaces, otherCastable, timingAllows, type CastWay } from './multipart.js';
 import { countersOn } from './amounts.js';
-import { bindX, splitSecond } from './r2-amounts.js';
+import { bindX, slotOpen, splitSecond, tied } from './r2-amounts.js';
 import { blockCap, blockFloor, paramBlockReason } from './blocking.js';
 import { attackTax, castForbidden, castWithFlash, hasRule, paramQuery, paramsOf } from './rules.js';
 
@@ -42,7 +42,7 @@ function combosFor(
   if (kinds.length === 0) return [[]];
   // An optional slot (an enters-the-battlefield trigger's target) with no legal choice is left empty ('').
   const lists = kinds.map((k, i) => {
-    const l = targetCandidates(state, player, k, sourceId, colors, from);
+    const l = slotOpen(state, player, k, sourceId) ? targetCandidates(state, player, k, sourceId, colors, from) : [];
     const q = isQuery(k) ? parseQuery(k) : null;
     if (q?.opt) return [...l, ''];
     return l.length === 0 && optional?.[i] ? [''] : l;
@@ -69,6 +69,7 @@ function combosFor(
       if (rep && i > 0 && chosen[i - 1] !== id && (lists[i]!.indexOf(id) < lists[i]!.indexOf(chosen[i - 1]!) || new Set([...chosen, id]).size > rep)) continue;
       if (differ[i] && id !== '' && chosen.includes(id)) continue;
       if (ordered && same[i] && id !== '' && i > 0 && lists[i]!.indexOf(id) < lists[i - 1]!.indexOf(chosen[i - 1]!)) continue;
+      if (i > 0 && !tied(state, kinds[i]!, chosen[0]!, id)) continue;
       if (single[i] && id !== '' && i > 0 && state.players.p1.graveyard.includes(id) !== state.players.p1.graveyard.includes(chosen[0]!)) continue;
       // Leaving out an earlier optional target instead of a later one is the same choice.
       if (differ[i] && id !== '' && i > 0 && chosen[i - 1] === '') continue;
@@ -86,7 +87,7 @@ function combosFor(
       if (!left) { out.push([...chosen]); return; }
       for (let i = from; i <= pool.length - left; i++) { chosen.push(pool[i]!); add(i + 1, left - 1); chosen.pop(); }
     };
-    for (let n = 0; n <= Math.min(pool.length, lists.length); n++) add(0, n);
+    for (let n = 0; n <= Math.min(pool.length, lists.filter((l) => l.some(Boolean)).length); n++) add(0, n);
     return out;
   }
   rec(0);

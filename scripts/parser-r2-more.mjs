@@ -10,7 +10,7 @@ export function makeMore(h, k) {
   const cap = (s) => s[0].toUpperCase() + s.slice(1);
   const parse = (t) => JSON.parse(t.slice(2));
   // Token subtypes that no printed card has.
-  for (const w of ['Servo', 'Camarid', 'Nautilid', 'Incubator', 'Pentavite', 'Tetravite', 'Triskelavite']) for (const x of [w.toLowerCase(), `${w.toLowerCase()}s`]) if (!singular.has(x)) singular.set(x, w);
+  for (const w of ['Servo', 'Camarid', 'Nautilid', 'Incubator', 'Pentavite', 'Tetravite', 'Triskelavite', 'Army', 'Scion']) for (const x of [w.toLowerCase(), `${w.toLowerCase()}s`]) if (!singular.has(x)) singular.set(x, w);
   for (const [many, one] of Object.entries({ heroes: 'hero', armies: 'army', allies: 'ally', faeries: 'faerie', harpies: 'harpy', mercenaries: 'mercenary', fungi: 'fungus', octopuses: 'octopus', dwarves: 'dwarf', wolves: 'wolf', elves: 'elf', werewolves: 'werewolf', spies: 'spy', zombies: 'zombie', phoenixes: 'phoenix', sphinxes: 'sphinx', foxes: 'fox', oxen: 'ox', mice: 'mouse', homunculi: 'homunculus', cyclopes: 'cyclops' })) if (singular.has(one) && !singular.has(many)) singular.set(many, singular.get(one));
   const isGroup = (t) => typeof t === 'string' && t.startsWith('q:');
   const COLOR = Object.fromEntries(Object.entries(COLORS).filter(([, v]) => /^[WUBRG]$/.test(v)));
@@ -25,8 +25,23 @@ export function makeMore(h, k) {
       .replace(/\bchoose any number of (target [^.]+?)\. each of those (?:creatures|permanents) (gains?|gets?|becomes?) /g, (_m, a, b) => `any number of ${a} each ${b.replace(/s$/, '')} `)
       .replace(/\bunder your control since your last turn ended\b/g, 'since your last turn ended')
       .replace(/\bif ~ entered this turn\b/g, 'if ~ entered the battlefield this turn');
-    l = l.replace(/ as you activate this ability\b/g, '').replace(/(\d+\/\d+) ([a-z ]*?creature tokens?) that(?:'s| are) all colors\b/g, '$1 white, blue, black, red, and green $2')
-      .replace(/\b(if (?:a|the) triggered ability of an? [a-z]+ or) another\b/g, '$1 another')
+    l = l
+      .replace(/\bfor any number of opponents, destroy target nonland permanent that player controls\b/g, 'destroy up to one target nonland permanent an opponent controls')
+      .replace(/\b(target (?:nonland )?(?:creature|permanent|artifact|land|planeswalker)(?: or planeswalker)?) an opponent controls\. that player (loses|discards|mills|draws|gains)\b/g, '$1 an opponent controls. each opponent $2')
+      .replace(/\byou and target opponent each (draw|lose|gain|mill|discard) ([^.]+)/g, 'you $1 $2. target opponent $1s $2')
+      .replace(/\b(sacrifices? an? [a-z ]+?) (?:they|you) control with the greatest (power|mana value) among\b/g, '$1 with the greatest $2 among')
+      .replace(/^(whenever an? .+?) attacks one of your opponents\b/, '$1 you control attacks')
+      .replace(/, where x is that (?:artifact|creature|permanent|land)'s (mana value|power|toughness)\b/g, ', where x is its $1')
+      .replace(/\b(gets? \+\d\/\+\d) for each (basic land type among lands you control) until end of turn\b/g, '$1 until end of turn for each $2')
+      .replace(/^until end of turn, (creatures you control) (gain [a-z ]+?) and (get \+\d\/\+\d) for each (basic land type among lands you control)\b/g, '$1 $2 until end of turn. $1 $3 until end of turn for each $4')
+      .replace(/^(turn target face-down creature you control face up)\. at the beginning of the next end step, sacrifice it\b/g, '$1. sacrifice that creature at the beginning of the next end step')
+      .replace(/\bif that player controls (an? [a-z]+), they (gain|lose|draw|discard)\b/g, 'if that player controls $1, that player $2s')
+      .replace(/\bcreatures that each have toughness greater than their power\b/g, 'creatures with toughness greater than their power')
+      .replace(/\bdestroy (target creature or planeswalker|target .+?)\. if that permanent was an? ([a-z]+) planeswalker, her controller/g, 'destroy $1. if that permanent was a $2 planeswalker, its controller')
+      .replace(/\bget \+x\/\+x until end of turn, where x is the number of colors among those creatures\b/g, 'get +x/+x until end of turn, where x is the number of colors among creatures you control')
+      .replace(/^(choose target creature you control and target creature you don't control\. )(.+?)\. then those creatures fight each other/, (_m, a, b) => `${a}${b.replace(/^(the creature you control .+?) if (it's .+)$/, 'if $2, $1').replaceAll('the creature you control', 'that creature').replace(/^if it's /, 'if that creature is ')}. those creatures fight each other`)
+      .replace(/(creatures target player controls get [^.]+)\. untap them\b/g, '$1. untap all creatures that player controls')
+      .replace(/ as you activate this ability\b/g, '').replace(/(\d+\/\d+) ([a-z ]*?creature tokens?) that(?:'s| are) all colors\b/g, '$1 white, blue, black, red, and green $2')
       .replace(/\bgain (\d+|x) life for each (.+?) sacrificed this way\b/g, 'gain $1 life for each $2 sacrificed this way')
       .replace(/\bdestroy up to one target ([a-z]+), up to one target ([a-z]+), and up to one target ([a-z]+)\b/g, 'destroy up to one target $1, destroy up to one target $2, and destroy up to one target $3');
     return l.replace(/(?<!\b(?:when|whenever) (?:a|an|another) [a-z ]{0,40})\b(target|each|all|other) ([a-z ]*?creatures?) dealt damage by ~ this turn\b/g, '$1 $2 marked by ~').replace(/\bat the beginning of your combat step\b/g, 'at the beginning of combat on your turn')
@@ -46,6 +61,7 @@ export function makeMore(h, k) {
     const out = [];
     for (const l of lines) {
       const bare = l.replace(/^[a-z' ]+ — /, '');
+      if (/^the creature you control gets \+\d\/\+\d until end of turn before it fights if /.test(bare) && / fights /.test(out.at(-1) ?? '')) { out[out.length - 1] += ` ${bare}`; continue; }
       const goes = !/\bwould (?:die|be)\b|is countered this way/.test(bare) && /\binstead\b/.test(bare) && !/^(?:choose|as an additional|if this spell|if ~ would|\{)/.test(bare) || /^(?:if [^,]+, )?(?:those creatures|that creature|that player|they|it) /.test(bare);
       if (goes && out.length && /\.$/.test(out.at(-1)) && !/^(?:•|choose|as an additional|kicker|flashback|cycling|this spell )|rather than pay|cast this spell|\{\d\} less/.test(out.at(-1))) out[out.length - 1] += ` ${bare}`;
       else out.push(l);
@@ -80,6 +96,9 @@ export function makeMore(h, k) {
   function nounMore(s, zone, more) {
     let m;
     if (/^(?:other|another) modified /.test(s)) return more(s.replace(/^\w+ /, ''), { oth: true });
+    if (/^(?:other|another) historic /.test(s)) return more(s.replace(/^\w+ /, ''), { oth: true });
+    if ((m = s.match(/^permanents? except for (artifact|creature|enchantment|land)s and (artifact|creature|enchantment|land)s$/))) return { nt: [m[1], m[2]] };
+    if ((m = s.match(/^([a-z]+) ([a-z]+)s?$/)) && !zone && singular.has(m[1]) && singular.has(m[2])) return { st: [singular.get(m[1])], any: [{ st: [singular.get(m[2])] }] };
     if (/^non-outlaw /.test(s)) return more(s.slice(11), { nst: ['Assassin', 'Mercenary', 'Pirate', 'Rogue', 'Warlock'] });
     if (!zone && /\bnonattacking /.test(s)) return more(s.replace(/\bnonattacking /, ''), { atk: false });
     if (!zone && /\bunblocked attacking /.test(s)) return more(s.replace(/\bunblocked attacking /, ''), { unb: true });
@@ -401,12 +420,11 @@ export function makeMore(h, k) {
 
   function clauseThird(s, env) {
     let m;
-    if ((m = s.match(/^you get an emblem with (.+)$/)) && env.quotes) {
-      const i = m[1].match(/^\u27e8(\d+)\u27e9$/);
-      const q = i && env.quotes[+i[1]];
-      if (!q || !/ have '/.test(q.low) || q.low.includes('~')) return null;
-      const st = h.statics(q.low.replace(/'(\{[^']+?\.)'?$/, '"$1"').replaceAll('this land', '~'), { cardName: 'This emblem', creature: false, emblem: true });
-      return st && st.every((x) => isGroup(x.to)) ? [{ kind: 'emblem', text: q.raw, static: st }] : null;
+    if ((m = s.match(/^you get an emblem with («\d+»)$/))) {
+      const q = h.requote(m[1]).replace(/^"|\.?"$/g, '');
+      if (!/ have '/.test(q) || q.includes('~')) return null;
+      const st = h.statics(q.replace(/'(\{[^']+?\.)'?$/, '"$1"').replaceAll('this land', '~'), { cardName: 'This emblem', creature: false, emblem: true });
+      return st && st.every((x) => isGroup(x.to)) ? [{ kind: 'emblem', text: cap(q), static: st }] : null;
     }
     // Cards exiled from the top, for a while.
     if ((m = s.match(new RegExp(`^exile the top (?:${N.replace('(', '(?:')} cards|card) of your library\\. (?:until your next end step, you may play (?:it|that card|those cards|them)|you may play (?:it|that card|those cards|them) until your next end step)$`)))) {
@@ -415,10 +433,37 @@ export function makeMore(h, k) {
     }
     // Drawing, then discarding, with a look at the card.
     if ((m = s.match(/^you gain life equal to (?:the power|(the toughness)) of (target .+)$/))) { const o = obj(m[2], env); return o && !isGroup(o) ? [{ kind: 'gainLife', player: 'you', amount: 1, per: { n: m[1] ? 'toughness' : 'power', of: o } }] : null; }
+    if ((m = s.match(/^(?:it|that creature) fights ((?:up to one )?(?:other |another )?target .+)$/)) && env.itKind === 'perm' && /^(?:subject|chosen0)$/.test(env.it ?? '')) { const a = env.it; const b = obj(m[1], env); return b && !isGroup(b) && b !== a ? [{ kind: 'fight', a, b }] : null; }
+    if (/^destroy target creature if it has the least power or is tied for least power among creatures on the battlefield$/.test(s)) { const o = obj('target creature', env); return o ? [{ kind: 'cond', if: { k: 'objFits', of: o, q: query({ t: ['creature'], peak: { of: 'power', how: 'min' } }) }, effects: [{ kind: 'destroy', target: o }] }] : null; }
+    if (/^destroy all creatures and all permanents attached to creatures$/.test(s)) return [{ kind: 'destroy', target: query({ any: [{ t: ['creature'] }, { hostq: { t: ['creature'] } }] }) }];
+    if (/^the player whose turn it is may end the turn$/.test(s)) return [{ kind: 'cond', if: { k: 'yourTurn' }, effects: [{ kind: 'playerMay', who: 'you', prompt: 'End the turn?', effects: [{ kind: 'endTurn' }] }], otherwise: [{ kind: 'playerMay', who: 'opponent', prompt: 'End the turn?', effects: [{ kind: 'endTurn' }] }] }];
+    if ((m = s.match(/^look at (target face-down creature.*)$/))) { const o = obj(m[1], env); return o && !isGroup(o) ? [{ kind: 'lookFaceDown', target: o }] : null; }
+    if (/^until end of turn, you may look at face-down creatures you don't control any time$/.test(s)) return [{ kind: 'emblem', text: 'You may look at face-down creatures you don\'t control any time.', until: 'endOfTurn', static: [{ kind: 'rule', rule: 'seeFaceDown', who: 'you' }] }];
+    if (/^counter target loyalty ability of a planeswalker$/.test(s)) { env.targets.push(query({ z: 'stack', ab: 'loyalty' })); return [{ kind: 'counterSpell', target: 'chosen0' }]; }
+    if ((m = s.match(/^(target .+?) loses your choice of ([a-z ,]+) until end of turn$/))) { const o = obj(m[1], env); const list = m[2].split(/, or | or |, /).map((w) => [w, keywordList(w)]); return o && !isGroup(o) && list.every(([, x]) => x?.length === 1) ? [{ kind: 'choose', prompt: 'Which ability does it lose?', options: list.map(([w, x]) => ({ text: cap(w), effects: [{ kind: 'change', target: o, change: { lose: x } }] })) }] : null; }
+    if ((m = s.match(/^turn (target face-down .+?) face up$/))) { const o = obj(m[1], env); return o && !isGroup(o) ? [{ kind: 'turnOver', target: o, up: true }] : null; }
+    if ((m = s.match(/^until end of turn, (target .+?) becomes (white|blue|black|red|green) and isn't an (artifact|enchantment)$/))) { const o = obj(m[1], env); return o && !isGroup(o) ? [{ kind: 'change', target: o, change: { colors: [COLOR[m[2]]], notTypes: [m[3]] } }] : null; }
+    if ((m = s.match(/^~ and each other creature with the same name as it get \+(\d+)\/\+(\d+) until end of turn$/)) && env.permanent) return [{ kind: 'pump', target: query({ any: [{ self: true }, { t: ['creature'], oth: true, kin: 'name' }] }), power: +m[1], toughness: +m[2] }];
+    if ((m = s.match(/^until end of turn, ~ becomes (an? .+ creature)(?: with ([a-z, ]+?),?)? (?:and|with) («\d+»)$/)) && env.permanent) { const a = clause(`~ becomes ${m[1]}${m[2] ? ` with ${m[2]}` : ''} until end of turn`, env); const b = a && clause(`~ gains ${m[3]} until end of turn`, env); return b && [...a, ...b]; }
+    if ((m = s.match(/^sacrifice (that creature|it) at the beginning of the next end step$/)) && env.itKind === 'perm' && /^chosen\d$/.test(env.it ?? '')) return [{ kind: 'delay', effects: [{ kind: 'sacrifice', target: env.it }] }];
+    if ((m = s.match(/^you may have (~'s base power and toughness become .+)$/)) && env.permanent) { const e = clause(m[1], env); return e && [{ kind: 'may', prompt: sentence(m[1], env), effects: e }]; }
+    if ((m = s.match(/^you may (gain life equal to .+ target .+)$/))) { const e = clause(`you ${m[1]}`, env); return e && [{ kind: 'may', prompt: sentence(m[1], env), effects: e }]; }
+    if ((m = s.match(/^creatures target (player|opponent) controls lose ([a-z ,]+?) until end of turn$/)) && keywordList(m[2])) return side(env, m[1], (who) => [{ kind: 'change', target: query({ t: ['creature'], ...(m[1] === 'opponent' ? { ctl: 'opp' } : {}) }), change: { lose: keywordList(m[2]) }, ...(m[1] === 'opponent' ? {} : { side: who }) }].filter((x) => !x.side));
+    if ((m = s.match(/^((?:another )?target .+?) fights (?:it|that creature)$/)) && /^chosen\d$/.test(env.it ?? '') && env.itKind === 'perm') { const b = env.it; const a = obj(m[1], env); return a && !isGroup(a) && a !== b ? [{ kind: 'fight', a, b }] : null; }
+    if ((m = s.match(/^you ((?:earthbend|amass|airbend|incubate|investigate|proliferate|blight) .+|investigate|proliferate|time travel)$/))) return clause(m[1], env);
+    if ((m = s.match(/^((?:until end of turn, )?)double (target .+?)'s power x times( until end of turn)?$/)) && (m[1] || m[3]) && env.hasX) { const o = obj(m[2], env); return o && !isGroup(o) ? [{ kind: 'repeat', times: { n: 'x' }, effects: [{ kind: 'growOwn', target: o, power: true }] }] : null; }
+    if ((m = s.match(/^(target planeswalker you control) deals damage equal to its loyalty to (target .+)$/)) && !env.targets.length) { const a = obj(m[1], env), b = a && obj(m[2], env); return b && !isGroup(b) ? [{ kind: 'damage', target: b, amount: 1, per: { n: 'countersOn', name: 'loyalty', of: a }, from: a }] : null; }
+    if ((m = s.match(/^destroy all (.+?) at the beginning of the next end step$/))) { const q = noun(m[1]); return q && !q.z ? [{ kind: 'delay', effects: [{ kind: 'destroy', target: query(q) }] }] : null; }
+    if ((m = s.match(/^(you may )?discover x, where x is (.+)$/)) && !env.hasX) { const a = amount(m[2], env); return a ? (m[1] ? [{ kind: 'may', prompt: sentence('discover', env), effects: [{ kind: 'cascade', per: a }] }] : [{ kind: 'cascade', per: a }]) : null; }
+    if (/^(?:it|your life total) becomes equal to your starting life total$/.test(s)) return [{ kind: 'setLife', player: 'you', amount: 20 }];
+    if (/^for each opponent, choose a creature with the greatest power among creatures that player controls\. destroy those creatures$/.test(s)) return [{ kind: 'chooseFromSide', q: query({ t: ['creature'], ctl: 'opp', peak: { of: 'power', how: 'max' } }), min: 1, max: 1, prompt: 'Choose a creature with the greatest power.' }, { kind: 'destroy', target: 'mem' }];
+    if ((m = s.match(/^search your library for an? ([a-z]+) card and\/or an? ([a-z]+) card, reveal them, put them into your hand, then shuffle$/))) { const a = noun(m[1] + ' card'), b = noun(m[2] + ' card'); return a && b ? [a, b].map((q) => ({ kind: 'search', q: query({ ...q, z: undefined }), count: 1, to: 'hand' })) : null; }
+    if ((m = s.match(/^until your next turn, (spells .+ cost \{\d+\} more to cast)$/)) || (m = s.match(/^(spells .+ cost \{\d+\} more to cast) until your next turn$/))) { const st = h.statics(m[1], { cardName: 'This emblem', creature: false, emblem: true }); return st && st.every((x) => x.kind === 'costLess') ? [{ kind: 'emblem', text: cap(m[1]) + '.', until: 'yourNextTurn', static: st }] : null; }
+    if ((m = s.match(/^look at the top (\w+) cards of target (player|opponent)'s library\. put one back and the rest into that player's graveyard$/)) && num(m[1])) return side(env, m[2], (who) => [{ kind: 'gather', from: ['top'], player: who, count: num(m[1]) }, { kind: 'take', max: 1, min: 1, to: 'top' }, { kind: 'place', what: 'pool', to: 'graveyard' }]);
+    if ((m = s.match(/^sacrifice (?:~|it) unless you sacrifice any number of creatures with total power (\d+) or greater$/)) && env.permanent) return [{ kind: 'sacrificeAnyNumber', q: query({ t: ['creature'], ctl: 'you' }), power: +m[1], prompt: `Sacrifice creatures with total power ${m[1]} or more, or this creature is sacrificed.`, otherwise: [{ kind: 'sacrifice', target: 'self' }] }];
     if ((m = s.match(/^((?:until end of turn, )?)(.+?) loses? all creature types( until end of turn)?$/)) && (m[1] || m[3])) { const o = obj(m[2], env); return o ? [{ kind: 'change', target: o, change: { subs: [] } }] : null; }
     if ((m = s.match(/^blight (\d+)$/))) return [{ kind: 'chooseFromSide', q: query({ t: ['creature'], ctl: 'you' }), min: 1, max: 1, prompt: `Blight ${m[1]}: choose a creature you control.` }, { kind: 'addCounters', target: 'mem', count: -m[1] }];
     if (/^time travel$/.test(s)) return [{ kind: 'timeTravel' }];
-    if ((m = s.match(/^(target .+?) sacrifices? ()/)) && 0) return null;
     if ((m = s.match(/^sacrifice all (.+)$/))) { const q = noun(m[1]); return q && q.ctl === 'you' && !q.z ? [{ kind: 'sacrifice', target: query(q) }] : null; }
     if ((m = s.match(/^sacrifice (target .+?) at the beginning of the next end step$/))) { const o = obj(m[1], env); return o && !isGroup(o) ? [{ kind: 'delay', effects: [{ kind: 'sacrifice', target: o }] }] : null; }
     if ((m = s.match(/^put any number of cards from your hand on the bottom of your library, then draw that many cards( plus one)?$/))) return [{ kind: 'gather', from: ['hand'] }, { kind: 'take', min: 0, max: 99, to: 'bottom' }, { kind: 'draw', player: 'you', count: 1, per: m[1] ? { n: 'plus', a: { n: 'mem' }, plus: 1 } : { n: 'mem' } }];
@@ -444,7 +489,12 @@ export function makeMore(h, k) {
     if ((m = s.match(/^discard up to (\w+) cards, then draw that many cards( plus one)?$/)) && num(m[1])) return [{ kind: 'gather', from: ['hand'] }, { kind: 'take', min: 0, max: num(m[1]), to: 'discard' }, { kind: 'draw', player: 'you', count: 1, per: m[2] ? { n: 'plus', a: { n: 'mem' }, plus: 1 } : { n: 'mem' } }];
     if (/^each creature deals (\d+) damage to its controller$/.test(s)) return [{ kind: 'forPlayers', who: 'eachPlayer', effects: [{ kind: 'damage', target: 'triggerPlayer', amount: +s.match(/\d+/)[0], per: { n: 'controls', of: 'triggerPlayer', q: query({ t: ['creature'] }) } }] }].filter(() => false).length ? null : null;
     if (/^(?:your opponents|each opponent|players) can't gain life this turn$/.test(s)) return [{ kind: 'emblem', text: cap(s) + '.', until: 'endOfTurn', static: [{ kind: 'rule', rule: 'cantGain', who: s.startsWith('players') ? 'any' : 'opp' }] }];
-    if ((m = s.match(/^return two target creature cards that share a creature type from your graveyard to your hand$/)) && !env.targets.length) { env.targets.push(query({ z: 'gy', t: ['creature'], ctl: 'you' }), query({ z: 'gy', t: ['creature'], ctl: 'you', diff: true, kin: 'type' })); return null; }
+    if ((m = s.match(/^return two target creature cards that share a creature type from your graveyard to your hand$/)) && !env.targets.length) { env.targets.push(query({ z: 'gy', t: ['creature'], ctl: 'you' }), query({ z: 'gy', t: ['creature'], ctl: 'you', diff: true, tie: 'type' })); return [0, 1].map((i) => ({ kind: 'fromGraveyard', target: `chosen${i}`, to: 'hand' })); }
+    if (/^choose two target creatures that share no creature types\. those creatures fight each other$/.test(s) && !env.targets.length) { env.targets.push(query({ t: ['creature'] }), query({ t: ['creature'], diff: true, tie: 'noType' })); return [{ kind: 'fight', a: 'chosen0', b: 'chosen1' }]; }
+    if (/^choose two target creatures controlled by the same player\. that player sacrifices one of them of their choice$/.test(s) && !env.targets.length) {
+      env.targets.push(query({ t: ['creature'] }), query({ t: ['creature'], diff: true, tie: 'ctl' }));
+      return [{ kind: 'edict', player: 'controllerOf0', q: query({ among: ['chosen0', 'chosen1'] }), count: 1 }];
+    }
     if ((m = s.match(/^((?:put|sacrifice|untap|tap) .*?\ban? (?!.*target)[a-z ]+? you control)\. (?:it|that creature) (gains? .+? until end of turn|gets? .+? until end of turn)$/)) && !/ on ~/.test(m[1])) {
       const c = m[1].match(/^put (an?|two|three) (\+1\/\+1|[a-z ]+?) counters? on (an? .+)$/);
       const q = c && noun(c[3].replace(/^an? /, ''));
@@ -671,6 +721,65 @@ export function makeMore(h, k) {
     // "You may A. If you do, B" and "you may pay A. If you don't, B".
     if ((m = s.match(/^you may (have .+?)\. if you do, (.+)$/)) && !/\. /.test(m[2])) return attempt(env, () => { const a = clause(`you may ${m[1]}`, env); const n = env.targets.length; const b = a?.length === 1 && a[0].kind === 'may' && effects(m[2], env); return b && env.targets.length === n ? [{ ...a[0], effects: [...a[0].effects, ...b] }] : null; });
     if ((m = s.match(/^you may pay ((?:\{(?:\d+|[wubrg])\})+)\. if you don't, (.+)$/))) return attempt(env, () => { const n = env.targets.length; const b = effects(m[2], env); return b && env.targets.length === n ? [{ kind: 'may', prompt: sentence(`pay ${m[1]}`, env), cost: m[1].toUpperCase(), effects: [], otherwise: b }] : null; });
+    if ((m = s.match(/^you may tap (?:it|~)\. if you do, (.+)$/)) && env.permanent && (env.it === 'self' || /tap ~/.test(s) || env.trigger)) return attempt(env, () => { const n = env.targets.length; const b = effects(m[1], env); return b && env.targets.length === n ? [{ kind: 'cond', if: { k: 'self', q: query({ tap: false }) }, effects: [{ kind: 'may', prompt: 'Tap it?', effects: [{ kind: 'tap', target: 'self' }, ...b] }] }] : null; });
+    // "Sacrifice a creature. If you do, B" and "target opponent sacrifices a creature. If that player does, B".
+    if ((m = s.match(/^((?:target opponent |target player |that player |each opponent )?sacrifices? an? [^.]+)\. if (?:you do|that player does|they do), (.+)$/)) && !/\. /.test(m[2])) return attempt(env, () => {
+      const a = clause(m[1], env);
+      if (a?.length !== 1 || a[0].kind !== 'edict' || a[0].upTo) return null;
+      const n = env.targets.length;
+      const them = m[2].match(/^(?:they|that player) (loses?|discards?|mills?) (.+)$/);
+      const b = them && a[0].player !== 'you' ? asIf(a[0].player, `${them[1].replace(/([^s])$/, '$1s')} ${them[2]}`, env) : effects(m[2], env);
+      return b && env.targets.length === n ? [{ ...a[0], note: true }, { kind: 'cond', if: { k: 'amt', a: { n: 'paid', of: 'count' }, min: 1 }, effects: b }] : null;
+    });
+    if ((m = s.match(/^((?:earthbend|incubate|amass|investigate|scry|surveil) ?[^.]*)\. when you do, (.+)$/)) || (m = s.match(/^(sacrifice an? [^.]+)\. when you do, (.+)$/))) return attempt(env, () => {
+      const a = clause(m[1], env);
+      const sac = m[1].startsWith('sacrifice');
+      if (!a || (sac && (a.length !== 1 || a[0].kind !== 'edict'))) return null;
+      const e2 = { cardName: env.cardName, permanent: env.permanent, trigger: true, targets: [], ...(sac ? { paidOne: 'sac' } : {}) };
+      const b = effects(m[2], e2);
+      if (!b || /"n":"x"/.test(text(b))) return null;
+      const r = { kind: 'reflex', text: sentence(m[2], env).replace(/\?$/, ''), targets: e2.targets, ...(e2.upTo ? { upTo: true } : {}), effects: b };
+      return sac ? [{ ...a[0], note: true }, { kind: 'cond', if: { k: 'amt', a: { n: 'paid', of: 'count' }, min: 1 }, effects: [r] }] : [...a, r];
+    });
+    if ((m = s.match(/^unless target (player|opponent) pays ((?:\{(?:\d+|[wubrg])\})+), that player (.+)$/)) && !env.targets.length) return attempt(env, () => side(env, m[1], (who) => { env.evIt = undefined; const b = effects(`that player ${m[3]}`, env); return b && env.targets.length === 1 ? [{ kind: 'unless', who, pay: { mana: m[2].toUpperCase() }, prompt: sentence(`pay ${m[2]} to stop this`, env), effects: b }] : null; }));
+    // "Choose target creature. When that creature dies this turn, B. C": the watch first.
+    if ((m = s.match(/^choose (target [^.]+)\. when (?:that creature|it) dies this turn, ([^.]+)(?:\. (.+))?$/)) && !env.targets.length) return attempt(env, () => {
+      const o = obj(m[1], env);
+      const w = o && !isGroup(o) && watch(env, o, 'dies', m[2], `when that creature dies this turn, ${m[2]}.`);
+      if (!w) return null;
+      [env.it, env.itKind] = [o, 'perm'];
+      const b = m[3] ? effects(m[3], env) : [];
+      return b && [...w, ...b];
+    });
+    if ((m = s.match(/^until end of turn, whenever (target [a-z ]*?creature(?: you control)?) deals (combat )?damage, (.+)$/)) && !env.targets.length) return attempt(env, () => {
+      const o = obj(m[1], env);
+      const t = o && !isGroup(o) && h.trigger(`whenever ~ deals ${m[2] ?? ''}damage, ${m[3]}.`, [], { cardName: 'this creature', creature: true });
+      return t?.length === 1 && !t[0].targets?.length && !/"(?:self|attachedTo|subject)"/.test(text(t[0].effects)) ? [{ kind: 'watchFor', target: o, until: 'endOfTurn', text: cap(s.replace(/^until end of turn, /, '')), triggers: t }] : null;
+    });
+    // "Up to X target creatures ..., where X is ...": the slots there are depend on the amount.
+    if ((m = s.match(/^(.*\bup to )x( target .+?), where x is (.+)$/)) && !env.hasX && !env.targets.length && !/\. /.test(m[2])) return attempt(env, () => {
+      const a = amount(m[3], { permanent: env.permanent, targets: [] });
+      if (!a || !steady(a)) return null;
+      const inner = Object.assign(env, { hasX: true, realX: true });
+      const e = clause(`${m[1]}x${m[2]}`, inner);
+      delete env.hasX; delete env.realX;
+      if (!e || !env.targets.length || env.targets.some((t) => !t.startsWith('q:') || parse(t).need === undefined)) return null;
+      env.targets = env.targets.map((t) => { const { need, ...q } = parse(t); return query({ ...q, slot: { a, i: need }, opt: true }); });
+      return JSON.parse(text(e).replaceAll('{"n":"x"}', text(a)));
+    });
+    if ((m = s.match(/^you may mill (.+?) cards\. if you do, you may put (an? .+? card) from among them into your hand$/))) return attempt(env, () => { const e = effects(`mill ${m[1]} cards. you may put ${m[2]} from among them into your hand`, env); return e && [{ kind: 'may', prompt: sentence(`mill ${m[1]} cards`, env), effects: e }]; });
+    if ((m = s.match(/^(target creature you control) fights (target creature you don't control)\. the creature you control gets \+(\d+)\/\+(\d+) until end of turn before it fights if (.+)$/)) && !env.targets.length) return attempt(env, () => { const e = clause(`${m[1]} fights ${m[2]}`, env); const c = e && condition(m[5], env); return c && [{ kind: 'cond', if: c, effects: [{ kind: 'pump', target: 'chosen0', power: +m[3], toughness: +m[4] }] }, ...e]; });
+    if ((m = s.match(/^choose target creature you control and target creature you don't control\. (.+?)\. those creatures fight each other$/)) && !env.targets.length) return attempt(env, () => {
+      env.targets.push(query({ t: ['creature'], ctl: 'you' }), query({ t: ['creature'], ctl: 'opp' }));
+      [env.it, env.itKind] = ['chosen0', 'perm'];
+      const e = effects(m[1], env);
+      return e && env.targets.length === 2 && !/"chosen1"/.test(text(e)) ? [...e, { kind: 'fight', a: 'chosen0', b: 'chosen1' }] : null;
+    });
+    if ((m = s.match(/^(tap (?:x|up to \w+|\w+) target creatures)\. if (.+?), those creatures don't untap during their controllers' next untap steps$/)) && !env.targets.length) return attempt(env, () => { const e = clause(m[1], env); const c = e?.every((x) => x.kind === 'tap') && condition(m[2], env); return c && [...e, { kind: 'cond', if: c, effects: e.map((x) => ({ kind: 'skipUntap', target: x.target })) }]; });
+    if ((m = s.match(/^mill (that many|\w+) cards\. you may put an? (.+?) card from among them into your hand$/)) && (num(m[1]) || env.eventAmount)) {
+      const q = noun(m[2] + ' card') ?? noun(m[2]);
+      return q && !q.z ? [{ kind: 'gather', from: ['top'], count: num(m[1]) ?? 1, ...(num(m[1]) ? {} : { per: { n: 'event' } }) }, { kind: 'place', what: 'pool', to: 'graveyard' }, { kind: 'take', q: query(q), min: 0, max: 1, to: 'hand' }] : null;
+    }
     // "A. If COND, instead B": one or the other.
     if ((m = s.match(/^([^.]+)\. if ([^,.]+), instead ([^.]+)$/)) || (m = s.match(/^([^.]+)\. if ([^,.]+), ([^.]+?) instead$/))) { const out = attempt(env, () => {
       const a = clause(m[1], env);
@@ -686,7 +795,7 @@ export function makeMore(h, k) {
       const g = t?.length === 1 && haunting(t[0]);
       return g ? [{ kind: 'reflex', text: 'Haunt', ...g }] : null;
     }
-    if (/^exile the top |^(?:draw [^.]+, then )?discard a card\. |^put an? .* you control\. (?:it|that creature) /.test(s)) { const e = attempt(env, () => clauseThird(s, env)); if (e) return e; }
+    if (/^choose two target |^exile the top |^(?:draw [^.]+, then )?discard a card\. |^put an? .* you control\. (?:it|that creature) /.test(s)) { const e = attempt(env, () => clauseThird(s, env)); if (e) return e; }
     if (/\. then if /.test(s)) { const e = attempt(env, () => effects(s.replace(/\. then if /g, '. if '), env)); if (e) return e; }
     // "Destroy target creature. If a creature is destroyed this way, ..."
     if ((m = s.match(/^(you may )?((?:destroy|exile) (?:another )?target [^.]+)\. if an? [a-z]+ (?:is|was) (destroyed|exiled) this way, (.+)$/)) && !/\. /.test(m[4])) return attempt(env, () => {
@@ -746,6 +855,7 @@ export function makeMore(h, k) {
   }
   function amountMore(s, env) {
     let m;
+    if (/^the number of times you(?:'ve)? descended this turn$/.test(s)) return { n: 'turn', f: 'descended', who: 'you' };
     if (/^the number of cards looked at while scrying this way$/.test(s) && env.on === 'scry') return { n: 'event' };
     if (env.sacMany && /^the number of [a-z ]+ sacrificed this way$/.test(s)) return { n: 'paid', of: 'count' };
     if (env.sacMany && (m = s.match(/^the total (power|toughness|mana value) of the [a-z ]+ sacrificed this way$/))) return { n: 'paid', of: m[1] === 'mana value' ? 'mv' : m[1] };
@@ -786,6 +896,7 @@ export function makeMore(h, k) {
     if (/^you proliferate$/.test(s)) return [acting('proliferate', { player: 'you' })];
     if (/^~ becomes attached to a creature$/.test(s)) return [acting('attach', { who: 'self', it: 'subject', def: { action: 'attach', other: query({ t: ['creature'] }) } })];
     if ((m = s.match(/^you activate a loyalty ability$/))) return [{ on: 'loyaltyAbility', player: 'you', who: query({ ctl: 'you', t: ['planeswalker'] }) }];
+    if ((m = s.match(/^~ is dealt (\d+) or more damage$/))) return [{ on: 'dealtDamage', who: 'self', eventAmount: true, def: { when: { k: 'amt', a: { n: 'event' }, min: +m[1] } } }];
     if (/^~ has (flying|defender|trample)$/.test(s)) return [{ on: 'state', def: { when: { k: 'self', q: query({ k: s.slice(6) }) } } }];
     if ((m = s.match(/^~ phases in$/))) return [acting('phaseIn', { who: 'self', it: 'self' })];
     if ((m = s.match(/^you activate an ability of (an?) ([a-z ]+)$/)) && singular.has(m[2].split(' ')[0]) && !/that/.test(s)) return null;
@@ -802,6 +913,23 @@ export function makeMore(h, k) {
   function keywordMore(p, def, base) {
     let m;
     if (p === '~ is colorless') { def.colors = []; return true; }
+    if (/^modular—sunburst$/.test(p) && base.creature && !def.entersCounters) {
+      if (!h.keywordAbility('modular 0', def, base)) return false;
+      def.entersCounters = { count: 1, per: { n: 'spent', c: 'colors' } };
+      return true;
+    }
+    if ((m = p.match(/^reinforce x—((?:\{(?:\d+|x|[wubrg])\})+)$/))) { (def.activated ??= []).push({ name: 'Reinforce X', cost: { mana: m[1].toUpperCase(), discardSelf: true }, zone: 'hand', targets: [query({ t: ['creature'] })], effects: [{ kind: 'addCounters', target: 'chosen0', count: 1, per: { n: 'x' } }] }); return true; }
+    if ((m = p.match(/^transfigure ((?:\{(?:\d+|[wubrg])\})+)$/)) && base.creature) { (def.activated ??= []).push({ name: 'Transfigure', cost: { mana: m[1].toUpperCase(), sacrifice: true }, sorcery: true, effects: [{ kind: 'search', q: query({ t: ['creature'], lim: [{ of: 'mv', cmp: 'eq', a: { n: 'mv', of: 'self' } }] }), count: 1, to: 'battlefield' }] }); return true; }
+    if ((m = p.match(/^graft (\d+)$/)) && !base.creature && !base.spell && !def.entersCounters) {
+      def.entersCounters = { count: +m[1] };
+      (def.triggers ??= []).push({ on: 'enters', who: query({ t: ['creature'], oth: true }), if: { k: 'amt', a: { n: 'countersOn', name: '+1', of: 'self' }, min: 1 }, text: 'Graft', effects: [{ kind: 'may', prompt: 'Graft: move a +1/+1 counter onto that creature?', effects: [{ kind: 'moveCounters', from: 'self', to: 'subject', count: 1 }] }] });
+      return true;
+    }
+    if ((m = p.match(/^([a-z]+) offering$/)) && base.creature && (singular.has(m[1]) || m[1] === 'artifact')) {
+      const q = m[1] === 'artifact' ? { t: ['artifact'] } : { st: [singular.get(m[1])] };
+      ((def.cast ??= {}).ways ??= []).push({ name: 'Offering', timing: 'instant', pay: { take: [{ from: 'battlefield', do: 'offering', q: query(q), count: 1, text: `Sacrifice ${/^[aeiou]/.test(m[1]) ? 'an' : 'a'} ${m[1]}; its mana cost comes off the cost` }] } });
+      return true;
+    }
     if ((m = p.match(/^poisonous (\d+)$/)) && base.creature) { (def.triggers ??= []).push({ on: 'combatDamagePlayer', who: 'self', text: cap(p), effects: [{ kind: 'playerCounters', player: 'triggerPlayer', name: 'poison', count: +m[1] }] }); return true; }
     if (base.spell && !base.after && p === 'cipher') { base.after = [{ kind: 'chooseFromSide', q: query({ t: ['creature'], ctl: 'you' }), min: 0, max: 1, prompt: 'Cipher: choose a creature to encode this card on (or none).' }, { kind: 'encode' }]; return true; }
     if (base.spell && !base.after && p === 'paradigm') { base.after = [{ kind: 'paradigm' }]; return true; }
@@ -879,6 +1007,7 @@ export function makeMore(h, k) {
       return true;
     }
     { const r = manaInstead(s); if (r) return addTo(def, r); }
+    if (/^you may look at face-down creatures (?:you don't control|your opponents control) any time$/.test(s)) return addTo(def, [{ kind: 'rule', rule: 'seeFaceDown', who: 'you' }]);
     if (/^firebending x, where x is /.test(s)) return k.keyword(s, def, base);
     if ((m = s.match(/^damage isn't removed from (.+?) during cleanup steps$/))) { const q = m[1] === '~' ? undefined : noun(m[1]); return (m[1] === '~' || (!!q && !q.z)) && addTo(def, [{ kind: 'rule', rule: 'damageStays', who: 'any', ...(q ? { q: query(q) } : { q: query({ self: true }) }) }]); }
     if ((m = s.match(/^during (your turn|turns other than yours), ~ is an? (\d+)\/(\d+) ((?:[a-z]+ )*?)creature(?: with ([a-z, ]+?))?( that's still a planeswalker)?$/))) {

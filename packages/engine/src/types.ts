@@ -120,6 +120,10 @@ export interface Query {
   xl?: { of: 'power' | 'toughness' | 'mv'; cmp: 'max' | 'min' | 'eq' };
   need?: number;
   same?: boolean;
+  /** Target slots only: it shares a creature type with the first target, shares none, or has the same controller. */
+  tie?: 'type' | 'noType' | 'ctl';
+  /** Target slots only: open while this amount is more than `i` ("up to X target creatures, where X is ..."). */
+  slot?: { a: Amt; i: number };
   /** Only in the effects of a spell or ability: shares its name, a colour or its mana value with that object; not one of the remembered (chosen) permanents. */
   like?: { of: 'name' | 'color' | 'mv' | 'type'; as: AmtObject | 'paid' };
   rest?: boolean;
@@ -129,6 +133,8 @@ export interface Query {
   allc?: boolean; uneven?: boolean; tough?: boolean; bpow?: number;
   /** Not that object, in the effects of a spell or ability ("each other creature" after a target). */
   besides?: AmtObject;
+  /** One of those objects, in the effects of a spell or ability. */
+  among?: AmtObject[];
   /** Has toxic; dealt damage this turn; is goaded... as a flag. */
   tox?: boolean; dealt?: boolean;
   /** Attached to something like this. */
@@ -138,7 +144,7 @@ export interface Query {
   /** On the stack: abilities instead of (or, with 'also', as well as) spells. */
   /** On the stack: it has exactly one target. */
   solo?: boolean;
-  ab?: 'any' | 'activated' | 'triggered' | 'also';
+  ab?: 'any' | 'activated' | 'triggered' | 'also' | 'loyalty';
   /** Exactly these permanents / none of these. */
   id?: string[]; nid?: string[];
   /** Suspected; the source and the creature it is paired with; not paired. */
@@ -458,7 +464,7 @@ export type Effect =
   /** Cast a card now: `id`, or the source card. Free without `cost`. If it is not cast it goes to `else`. */
   | { kind: 'castNow'; id?: string; cost?: string; pay?: AbilityCost; else?: 'graveyard' | 'hand'; haste?: boolean; step?: CastNowStep }
   /** Exile from the top until a cheaper nonland card (discover: mana value at most `discover`), then maybe cast it. */
-  | { kind: 'cascade'; discover?: number }
+  | { kind: 'cascade'; discover?: number; per?: Amt }
   /** Those exiled cards that are still there go to the bottom of your library in a random order. */
   | { kind: 'restBottom'; ids: string[] }
   /** Take a time counter off the suspended source; it is cast when none are left. */
@@ -623,6 +629,8 @@ export type R2Effect =
   | { kind: 'castCopyOf'; id: string }
   | { kind: 'dropCopy'; id: string }
   /** Choose new targets for a spell or ability on the stack. */
+  /** Look at face-down permanents, or at all of the other player's until end of turn. */
+  | { kind: 'lookFaceDown'; target?: PermanentEffectTarget }
   | { kind: 'newTargets'; target: 'chosen0' | 'subject'; must?: boolean }
   /** Copy an activated or triggered ability on the stack; you may choose new targets for the copy. */
   | { kind: 'copyAbility'; target: 'chosen0' | 'subject' }
@@ -788,6 +796,8 @@ export interface RuleStatic {
     | 'manaInstead'
     /** Damage is not removed from matching permanents as turns end. */
     | 'damageStays'
+    /** This player may look at face-down creatures at any time. */
+    | 'seeFaceDown'
     | 'cantLose' | 'noPrevent' | 'attackTax' | 'handSize';
   who: 'you' | 'opp' | 'any';
   q?: QueryKind;
@@ -887,7 +897,7 @@ export interface AbilityCost {
 /** Cards or permanents of yours that pay for something. `behold`: on the battlefield or in hand. */
 export interface CostTake {
   from: 'hand' | 'graveyard' | 'battlefield' | 'behold';
-  do: 'exile' | 'bounce' | 'tap' | 'discard' | 'sacrifice' | 'reveal' | 'blight' | 'emerge' | 'harmonize' | 'delve';
+  do: 'exile' | 'bounce' | 'tap' | 'discard' | 'sacrifice' | 'reveal' | 'blight' | 'emerge' | 'offering' | 'harmonize' | 'delve';
   q: QueryKind;
   /** Cards matching this count too. */
   or?: QueryKind;
@@ -1233,6 +1243,8 @@ export interface Permanent {
   /** The creature it is paired with (soulbond). */
   paired?: string;
   /** On the holder of a delayed ability: the permanent it is about. */
+  /** Players who have looked at this face-down permanent. */
+  seenBy?: PlayerId[];
   watches?: string;
 }
 

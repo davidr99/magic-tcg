@@ -1573,7 +1573,7 @@ export function makeParser(subtypes) {
     return e?.length === 1 && !e[0].per && ['damage', 'pump', 'addCounters', 'draw', 'gainLife', 'loseLife', 'mill', 'createTokens', 'namedToken', 'copyToken'].includes(e[0].kind) && !(e[0].kind === 'pump' && e[0].keywords) ? [{ ...e[0], per }] : null;
   };
   const zones = makeZones({ num, query, N, COUNTERS, COLORS, singular, noun, obj, player, addTarget, amount, each, clause, parseSentence, effects, condition, sentence, keywordList, scaled, selfName: () => parser.cardName });
-  const r2 = makeR2({ N, num, query, noun, obj, player, clause, parseSentence, effects, condition, amount, each, eventOf, keywordAbility, countKeyword: (p, def, base) => A.keyword(p, def, base), keywordList, singular, nested, snapshot, restore, sentence, addTarget, COLORS, COUNTERS, costOf, activated, statics, trigger, modeOf, typeWord, KEYWORDS, pretty });
+  const r2 = makeR2({ N, num, query, noun, obj, player, clause, parseSentence, effects, condition, amount, each, eventOf, keywordAbility, countKeyword: (p, def, base) => A.keyword(p, def, base), keywordList, singular, nested, snapshot, restore, sentence, addTarget, COLORS, COUNTERS, costOf, activated, statics, trigger, modeOf, typeWord, KEYWORDS, pretty, requote: A.requote });
   const parser = { convert, noun, effects, statics, rejected: null, part: null, cardName: '' };
   return parser;
 }

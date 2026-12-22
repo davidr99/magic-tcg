@@ -13,7 +13,7 @@ import { asItWas } from './multipart.js';
 import { isCrime, momentOf, noteFacts } from './turn-facts.js';
 import { lastDef } from './layers.js';
 import { paramsOf } from './rules.js';
-import { dropWatchers, extraTimes } from './r2-amounts.js';
+import { dropWatchers, extraTimes, slotOpen, tied } from './r2-amounts.js';
 
 /** How far each event list has been read. */
 const cursors = new WeakMap<GameEvent[], number>();
@@ -469,7 +469,7 @@ export function flushTriggers(state: GameState, events: GameEvent[]): boolean {
     }
     if (t.chosen.length < t.targets.length) {
       const kind = t.targets[t.chosen.length]!;
-      const ids = targetCandidates(state, t.controller, kind, t.source, colors).filter((id) => allowedNext(kind, t.chosen, id));
+      const ids = !slotOpen(state, t.controller, kind, t.source) ? [] : targetCandidates(state, t.controller, kind, t.source, colors).filter((id) => allowedNext(kind, t.chosen, id) && (!t.chosen[0] || tied(state, kind, t.chosen[0], id)));
       const upTo = t.upTo || (isQuery(kind) && parseQuery(kind).opt);
       if (ids.length === 0) {
         if (!upTo) { q.splice(i, 1); continue; }

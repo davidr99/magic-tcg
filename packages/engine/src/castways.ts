@@ -17,7 +17,7 @@ import { castForbidden, castWithFlash } from './rules.js';
 import { castVariants, inHandOrPlayable, modeSets, playSource, rebaseTargets, spellParts, targetCombos, type CastVariant, type PlaySource } from './legal.js';
 import { shuffle } from './rng.js';
 import { collectTriggers, describeTarget, triggerWard } from './triggers.js';
-import { splicedDef, splicedOn } from './r2-amounts.js';
+import { offeringLeft, splicedDef, splicedOn } from './r2-amounts.js';
 
 const EVERY = 'q:{}' as const;
 
@@ -87,7 +87,7 @@ function needsOf(state: GameState, player: PlayerId, card: string, costs: readon
   }
   const ps = state.players[player];
   // The same cost paid several times is one choice of several things, not one choice after another.
-  const single = (t: CostTake): boolean => t.count > 0 && !t.x && !t.random && t.power === undefined && t.mv === undefined && t.do !== 'emerge' && t.do !== 'harmonize';
+  const single = (t: CostTake): boolean => t.count > 0 && !t.x && !t.random && t.power === undefined && t.mv === undefined && t.do !== 'emerge' && t.do !== 'offering' && t.do !== 'harmonize';
   const merged = takes.filter((t, i) => !single(t) || takes.indexOf(t) === i).map((t) => {
     const times = single(t) ? takes.filter((o) => o === t).length : 1;
     return times > 1 ? { ...t, count: t.count * times, text: `${t.text} (${times} times)` } : t;
@@ -123,6 +123,13 @@ function discount(state: GameState, need: Need, ids: readonly string[]): number 
   return need.take.do === 'harmonize' ? ids.reduce((n, id) => n + powerOf(state, id), 0) : 0;
 }
 
+/** What is left of a mana cost once these objects have paid towards it. */
+function lessened(state: GameState, cost: string, need: Need, ids: readonly string[]): string {
+  if (need.take.do !== 'offering') return reduceGeneric(cost, discount(state, need, ids));
+  for (const id of ids) cost = offeringLeft(cost, defOf(state, id).manaCost ?? '');
+  return cost;
+}
+
 type ManaHelp = 'convoke' | 'improvise' | undefined;
 
 interface Plan { ok: boolean; next?: Need; cost: string; exclude: string[] }
@@ -141,7 +148,7 @@ function plan(state: GameState, player: PlayerId, cost: string, needs: readonly 
     : sources.has(id) && !!defOf(state, id).mana?.sacrifice;
   picks.forEach((ids, i) => {
     for (const id of ids) if (clash(needs[i]!, id)) exclude.push(id);
-    cost = reduceGeneric(cost, discount(state, needs[i]!, ids));
+    cost = lessened(state, cost, needs[i]!, ids);
   });
   let next: Need | undefined;
   for (let i = picks.length; i < needs.length; i++) {
@@ -154,9 +161,9 @@ function plan(state: GameState, player: PlayerId, cost: string, needs: readonly 
       need.count = k;
       need.max = most;
       greedy = need.ids.slice(0, k);
-    } else if (need.take.do === 'emerge' || need.take.do === 'harmonize') {
+    } else if (need.take.do === 'emerge' || need.take.do === 'offering' || need.take.do === 'harmonize') {
       const full = cost;
-      need.ids = need.ids.filter((id) => canPayMana(state, player, reduceGeneric(full, discount(state, need, [id])), clash(need, id) ? [...exclude, id] : exclude, help));
+      need.ids = need.ids.filter((id) => canPayMana(state, player, lessened(state, full, need, [id]), clash(need, id) ? [...exclude, id] : exclude, help));
       greedy = need.ids.slice(0, 1);
     } else {
       const free = need.ids.filter((id) => !clash(need, id));
@@ -181,7 +188,7 @@ function plan(state: GameState, player: PlayerId, cost: string, needs: readonly 
       next = need;
     }
     for (const id of greedy) { used.add(id); if (clash(need, id)) exclude.push(id); }
-    cost = reduceGeneric(cost, discount(state, need, greedy));
+    cost = lessened(state, cost, need, greedy);
   }
   return { ok: canPayMana(state, player, cost, exclude, help), ...(next ? { next } : {}), cost, exclude };
 }
@@ -242,7 +249,7 @@ function usePicks(state: GameState, player: PlayerId, needs: readonly Need[], pi
     for (const id of ids) {
       const perm = findPermanent(state, id)?.perm;
       switch (need.take.do) {
-        case 'sacrifice': case 'emerge': if (perm) sacrificePermanent(state, perm, events); break;
+        case 'sacrifice': case 'emerge': case 'offering': if (perm) sacrificePermanent(state, perm, events); break;
         case 'tap': case 'harmonize': if (perm) tapPerm(state, perm, events); break;
         case 'bounce': if (perm) movePermToZone(state, id, 'hand', events, { reason: 'returnToHand' }); break;
         case 'blight': if (perm) putCounters(state, perm, '+1', -(need.take.n ?? 1), events, true); break;
@@ -868,7 +875,7 @@ export function runWayEffect(state: GameState, ctx: EffectCtx, e: WayEffect, rem
     }
     case 'cascade': {
       const valueOf = (spell: StackItem): number => { const def = defOf(state, spell.card); return def.manaValue + (spell.x ?? 0) * ((def.manaCost ?? '').match(/\{X\}/g)?.length ?? 0); };
-      const limit = e.discover ?? (ctx.spell ? valueOf(ctx.spell) - 1 : -1);
+      const limit = e.per ? evalAmt(state, e.per, ctx) : e.discover ?? (ctx.spell ? valueOf(ctx.spell) - 1 : -1);
       const gone: string[] = [];
       let hit: string | undefined;
       while (ps.library.length && !hit) {
@@ -879,7 +886,7 @@ export function runWayEffect(state: GameState, ctx: EffectCtx, e: WayEffect, rem
       }
       ps.exile.push(...gone);
       if (gone.length) events.push({ type: 'cardsMoved', player: me, cards: gone.map((id) => state.cardOf[id]!), from: 'library', to: 'exile', count: gone.length });
-      return [...(hit ? [{ kind: 'castNow' as const, id: hit, ...(e.discover !== undefined ? { else: 'hand' as const } : {}) }] : []), { kind: 'restBottom', ids: gone }];
+      return [...(hit ? [{ kind: 'castNow' as const, id: hit, ...(e.discover !== undefined || e.per ? { else: 'hand' as const } : {}) }] : []), { kind: 'restBottom', ids: gone }];
     }
     case 'restBottom': {
       const rest = shuffle(e.ids.filter((id) => ps.exile.includes(id)), state);

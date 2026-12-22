@@ -11,6 +11,7 @@ import { describeChosen } from './entry.js';
 import { blockerBlockReason } from './legal.js';
 import { loyaltyOf } from './walkers.js';
 import { DUNGEONS } from './dungeons.js';
+import { seesFace } from './r2-amounts.js';
 
 export interface PermanentView {
   id: string;
@@ -196,7 +197,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
           attachments: [...perm.attachments], isToken: !!perm.isToken,
           canAttack: canAttackNow(state, perm), canBlock: canBlockNow(state, perm),
           ...(perm.chosen ? { chosen: Object.entries(perm.chosen).map(([c, v]) => describeChosen(c, v!)) } : {}),
-          ...(perm.faceDown ? { faceDown: true } : {}), ...(perm.faceDown && perm.trueCard && viewer === perm.controller ? { trueCard: perm.trueCard } : {}),
+          ...(perm.faceDown ? { faceDown: true } : {}), ...(perm.faceDown && perm.trueCard && viewer && seesFace(state, viewer, perm) ? { trueCard: perm.trueCard } : {}),
         };
       }),
       ...(ps.emblems?.length ? { emblems: ps.emblems.map((x) => ({ id: x.id, cardId: state.cardOf[x.id] ?? '', text: defOf(state, x.id).oracleText })) } : {}),

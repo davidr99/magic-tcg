@@ -22,7 +22,7 @@ export const R2_EFFECTS = [
   'playMem', 'repeat', 'lifeBecomes', 'growOwn', 'attachTo', 'countUse', 'turnOver', 'chooseNumber',
   'exploit', 'keywordDone', 'gainHonor', 'pairUp', 'enlistTap', 'suspect', 'earthbend', 'empowerJace', 'combatMana', 'watchFor', 'airbend', 'phaseOut', 'dredgeDraw', 'endTurn', 'sacrificeAnyNumber',
   'chooseFromSide', 'keepSome',
-  'asIf', 'setMe', 'encode', 'paradigm', 'castCopyOf', 'dropCopy', 'newTargets', 'copyAbility', 'timeTravel',
+  'asIf', 'setMe', 'encode', 'paradigm', 'castCopyOf', 'dropCopy', 'lookFaceDown', 'newTargets', 'copyAbility', 'timeTravel',
 ] as const;
 export const isR2Effect = (e: Effect): e is R2Effect => (R2_EFFECTS as readonly string[]).includes(e.kind);
 
@@ -320,6 +320,9 @@ export function runR2Effect(state: GameState, ctx: EffectCtx, e: R2Effect, remai
       state.stack.push(copy);
       return copy.targets.length ? [{ kind: 'retarget', item: copy.id, slot: 0, by: me }] : [];
     }
+    case 'lookFaceDown':
+      for (const perm of e.target ? targets(e.target) : []) if (perm.faceDown && !perm.seenBy?.includes(me)) (perm.seenBy ??= []).push(me);
+      return [];
     case 'timeTravel': {
       const ps = state.players[me];
       const ids = e.ids ?? [...ps.battlefield.filter((x) => (x.counters?.time ?? 0) > 0).map((x) => x.id), ...ps.exile.filter((x) => ps.aside?.[x]?.how === 'suspended')];
@@ -785,6 +788,40 @@ function bound(q: Query, of: 'power' | 'toughness' | 'mv', cmp: 'max' | 'min' | 
   if (cmp !== 'min') q[hi] = Math.min(q[hi] ?? Infinity, n);
 }
 
+/** Does a further target fit the first one ("two target creatures controlled by the same player")? */
+export function tied(state: GameState, kind: TargetKind, first: string, id: string): boolean {
+  const tie = isQuery(kind) ? parseQuery(kind).tie : undefined;
+  if (!tie || !first || !id) return true;
+  if (tie === 'ctl') return findPermanent(state, first)?.perm.controller === findPermanent(state, id)?.perm.controller;
+  const [a, b] = [defOf(state, first), defOf(state, id)];
+  const types = (d: CardDef): readonly string[] => (d.keywords.includes('changeling') ? CREATURE_TYPES : d.subtypes.filter((t) => CREATURE_TYPES.includes(t)));
+  const shares = types(a).some((t) => types(b).includes(t));
+  return tie === 'type' ? shares : !shares;
+}
+
+/** May this player see what a face-down permanent really is? */
+export const seesFace = (state: GameState, viewer: PlayerId, perm: Permanent): boolean => viewer === perm.controller || !!perm.seenBy?.includes(viewer) || hasRule(state, viewer, 'seeFaceDown');
+
+/** Is this target slot in use ("up to X target creatures, where X is ...")? */
+export function slotOpen(state: GameState, player: PlayerId, kind: TargetKind, sourceId?: string): boolean {
+  const slot = isQuery(kind) ? parseQuery(kind).slot : undefined;
+  return !slot || evalAmt(state, slot.a, { controller: player, ...(sourceId ? { sourceId } : {}) }) > slot.i;
+}
+
+/** Offering: the sacrificed permanent's mana cost comes off; colours that aren't needed come off the generic part. */
+export function offeringLeft(cost: string, paid: string): string {
+  let generic = 0;
+  for (const sign of paid.match(/\{[^}]+\}/g) ?? []) {
+    const n = Number(sign.slice(1, -1));
+    if (Number.isFinite(n)) generic += n;
+    else if (/^\{[WUBRGC]\}$/.test(sign) && cost.includes(sign)) cost = cost.replace(sign, '');
+    else if (sign !== '{X}') generic += 1;
+  }
+  let left = -generic;
+  const rest = cost.replace(/\{(\d+)\}/g, (_m, d: string) => { left += Number(d); return ''; });
+  return `${left > 0 ? `{${left}}` : ''}${rest}`;
+}
+
 export const usesX = (k: TargetKind): boolean => isQuery(k) && (parseQuery(k).xl !== undefined || parseQuery(k).need !== undefined);
 
 /** Targets that depend on the X that was paid: the slots there are and their limits. Null when so many can't be chosen. Without `x`: what is needed at least. */
@@ -806,8 +843,9 @@ export function bindX(kinds: readonly TargetKind[], x: number | undefined): Targ
 export function bindLimits(state: GameState, ctx: EffectCtx, e: Effect): Effect {
   let out: Record<string, unknown> | null = null;
   for (const [key, v] of Object.entries(e)) {
-    if (typeof v !== 'string' || !isQuery(v) || !/"(?:lim|like|rest|besides)"/.test(v)) continue;
-    const { lim, like, rest, besides, ...q } = parseQuery(v);
+    if (typeof v !== 'string' || !isQuery(v) || !/"(?:lim|like|rest|besides|among)"/.test(v)) continue;
+    const { lim, like, rest, besides, among, ...q } = parseQuery(v);
+    if (among) q.id = among.map((o) => objectId(state, ctx, o) ?? '').filter(Boolean);
     if (rest) q.nid = [...(q.nid ?? []), ...(ctx.mem ?? [])];
     if (besides) q.nid = [...(q.nid ?? []), objectId(state, ctx, besides) ?? ''];
     if (like) q.any = [likeness(state, ctx, like)];
@@ -872,6 +910,7 @@ function landBlock(state: GameState, p: PlayerId): boolean {
 export function abilityFits(state: GameState, item: StackItem, q: Query, player: PlayerId): boolean {
   if ((q.ctl === 'you' && item.controller !== player) || (q.ctl === 'opp' && item.controller === player)) return false;
   const activated = item.abilityIndex !== undefined;
+  if (q.ab === 'loyalty') return activated && defOf(state, item.card).activated?.[item.abilityIndex!]?.cost.loyalty !== undefined;
   if (q.solo && item.targets.filter(Boolean).length !== 1) return false;
   if ((q.ab === 'activated' && !activated) || (q.ab === 'triggered' && activated)) return false;
   void state;
