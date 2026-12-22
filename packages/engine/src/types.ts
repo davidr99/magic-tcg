@@ -44,6 +44,8 @@ export interface ManaProduction {
   units?: Color2[];
   /** The source is sacrificed when tapped for mana (Treasure). */
   sacrifice?: boolean;
+  /** This mana can't be spent to cast a nonartifact spell (Powerstone). */
+  artifactOnly?: boolean;
 }
 
 export type Color2 = Color | 'C';
@@ -279,6 +281,18 @@ export type PermanentEffectTarget =
   | 'allCreatures' | 'allOtherCreatures' | 'eachCreature' | 'opponentsCreatures' | 'creaturesYouControl' | 'otherCreaturesYouControl'
   | 'allArtifacts' | 'allEnchantments' | 'allNonlandPermanents' | 'subject' | 'attachedTo' | 'mem' | QueryKind;
 
+/** Further ways to describe created tokens. */
+export interface TokenExtras {
+  /** Exactly these card types (instead of a creature, with `artifact` and `enchantment`), and further supertypes. */
+  types?: CardType[]; supers?: string[];
+  /** Power and toughness read separately from the game; each replaces the printed number. */
+  sizes?: { power?: Amt; toughness?: Amt };
+  /** An Aura or Equipment token enters attached to each of these. */
+  attachTo?: PermanentEffectTarget;
+  /** Like `note`, but together with the tokens remembered before. */
+  noteMore?: boolean;
+}
+
 /** `per` multiplies the printed number by a value read from the game. */
 export type Effect =
   | { kind: 'damage'; target: PermanentEffectTarget | 'opponent' | 'eachOpponent' | 'eachPlayer' | 'you' | 'triggerPlayer' | 'controllerOf0' | 'controllerOf1' | 'controllerOfSubject' | 'attacked' | 'subjectAttacked' | 'defender'; amount: number; per?: Amt; from?: 'chosen0' | 'chosen1' | 'subject'; exile?: boolean } & Side
@@ -298,8 +312,8 @@ export type Effect =
   | { kind: 'loseLife'; player: EffectTarget; amount: number; per?: Amt }
   | { kind: 'mill'; player: EffectTarget; count: number; per?: Amt; exile?: boolean }
   | { kind: 'scry'; player: EffectTarget; count: number; per?: Amt; surveil?: boolean }
-  | { kind: 'createTokens'; /** Later effects speak of these tokens ('mem'). */ note?: boolean; attachSource?: boolean; count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[]; artifact?: boolean; enchantment?: boolean; tapped?: boolean; attacking?: boolean; per?: Amt; forPlayer?: EffectTarget; abilities?: TokenAbilities; text?: string; hasteNow?: boolean; atEnd?: 'sacrifice' | 'exile'; endAt?: DelayedAt; perPower?: Amt; legendary?: boolean }
-  | { kind: 'namedToken'; name: 'Treasure' | 'Food' | 'Clue' | 'Blood' | 'Gold' | 'Map' | 'Lander' | 'Junk' | 'Mutagen'; count: number; note?: boolean; tapped?: boolean; per?: Amt; forPlayer?: EffectTarget }
+  | { kind: 'createTokens'; /** Later effects speak of these tokens ('mem'). */ note?: boolean; attachSource?: boolean; count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[]; artifact?: boolean; enchantment?: boolean; tapped?: boolean; attacking?: boolean; per?: Amt; forPlayer?: EffectTarget; abilities?: TokenAbilities; text?: string; hasteNow?: boolean; atEnd?: 'sacrifice' | 'exile'; endAt?: DelayedAt; perPower?: Amt; legendary?: boolean } & TokenExtras
+  | { kind: 'namedToken'; name: 'Treasure' | 'Food' | 'Clue' | 'Blood' | 'Gold' | 'Map' | 'Lander' | 'Junk' | 'Mutagen' | 'Powerstone' | 'Vibranium' | 'Heartwood' | 'Shard' | 'Incubator'; count: number; noteMore?: boolean; note?: boolean; tapped?: boolean; per?: Amt; forPlayer?: EffectTarget }
   | { kind: 'searchLand'; count: number; tapped: boolean; oneToHand?: boolean }
   | { kind: 'search'; q: QueryKind; count: number; to: 'hand' | 'battlefield' | 'top'; tapped?: boolean }
   /** `reveal`: everyone sees all of them, or just the cards taken. */
@@ -312,7 +326,7 @@ export type Effect =
   | { kind: 'sacrifice'; target: PermanentEffectTarget }
   /** The player chooses permanents they control and sacrifices them (or does something else with them). */
   | { kind: 'edict'; player: EffectTarget; q: QueryKind; count: number; act?: PickAct; per?: Amt; upTo?: boolean; any?: boolean }
-  | { kind: 'attach'; target: 'chosen0' | 'subject' }
+  | { kind: 'attach'; target: PermanentEffectTarget }
   | { kind: 'gainControl'; target: PermanentEffectTarget; untilEndOfTurn?: boolean } & Side
   | { kind: 'loseGame'; player: EffectTarget }
   | { kind: 'setLife'; player: EffectTarget; amount: number }
@@ -860,7 +874,7 @@ export interface ActivatedAbility {
 }
 
 /** Abilities of a token, written out on the card that makes it; `text` is their wording, unless the effect gives it. */
-export type TokenAbilities = Pick<Partial<CardDef>, 'keywords' | 'triggers' | 'activated' | 'static' | 'mana' | 'blockLimit' | 'toxic' | 'ward'> & { text?: string };
+export type TokenAbilities = Pick<Partial<CardDef>, 'keywords' | 'triggers' | 'activated' | 'static' | 'mana' | 'blockLimit' | 'toxic' | 'ward' | 'targets' | 'cantBlockQ' | 'entersTapped'> & { text?: string };
 
 export interface SpellCastTrigger {
   filter: 'noncreature' | 'instantOrSorcery' | 'creature';

@@ -9,6 +9,8 @@ import {
   putCardOntoBattlefield, refs, requestChoice, resolvePermanentTargets, resolvePlayerTargets,
 } from './effects.js';
 
+import { MORE_ROLES } from './r2-tokens.js';
+
 interface Run { remaining: Effect[]; after: AfterEffect; stackKind: DamageKind }
 const COPY_ONCE = { kind: 'copyToken', of: 'self', count: 1 } as const;
 
@@ -62,13 +64,14 @@ export const ROLES: Record<string, Partial<CardDef>> = {
 };
 
 function makeRole(state: GameState, controller: PlayerId, role: string, host: Permanent, events: GameEvent[]): void {
-  const spec = ROLES[role];
+  const spec = ROLES[role] ?? MORE_ROLES[role];
   if (!spec) return;
   const defId = `token:role:${role}`;
-  const colors: Color[] = spec.colors ?? [];
+  // Role tokens are colorless (rule 111.10).
+  const colors: Color[] = [];
   state.cardDefs[defId] ??= {
-    id: defId, name: `${role} Role Token`, manaCost: null, manaValue: 0, colors, typeLine: 'Token Enchantment - Aura Role', cardTypes: ['enchantment'], supertypes: [],
-    subtypes: ['Aura', 'Role'], keywords: [], oracleText: '', isToken: true, tokenColors: colors, ...spec,
+    id: defId, name: `${role} Role Token`, manaCost: null, manaValue: 0, typeLine: 'Token Enchantment - Aura Role', cardTypes: ['enchantment'], supertypes: [],
+    subtypes: ['Aura', 'Role'], keywords: [], oracleText: '', isToken: true, tokenColors: spec.colors ?? [], ...spec, colors,
   };
   // A creature keeps only the newest Role from each player.
   const old = host.attachments.filter((id) => { const x = findPermanent(state, id)?.perm; return !!x && x.controller === controller && defOf(state, id).subtypes.includes('Role'); });

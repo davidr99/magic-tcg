@@ -27,6 +27,7 @@ import {
 import { baseDefOf, faceDef, isSpecialAction, landFaces, makePreparedCopy, setFace } from './multipart.js';
 import { nextRandom, seedToRng, shuffle } from './rng.js';
 import { payLoyalty } from './walkers.js';
+import { forSpell } from './r2-tokens.js';
 
 export { ENGINE_VERSION } from './core.js';
 
@@ -643,7 +644,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       if (!pay) return;
       const source = variant.flashback ? null : playSource(state, player, action.card);
       // Pay mana (auto-tap).
-      if (!payManaCost(state, player, variant.cost, events, extra?.tapOther ? pay : [], def.cast?.help as 'convoke' | 'improvise' | undefined)) throw new ActionError('Not enough mana');
+      if (!forSpell(def, () => payManaCost(state, player, variant.cost, events, extra?.tapOther ? pay : [], def.cast?.help as 'convoke' | 'improvise' | undefined))) throw new ActionError('Not enough mana');
       const ps = state.players[player];
       const copy = def.castFrom === 'prepared';
       const zone = source ? state.players[source.owner][source.zone] : ps.graveyard;

@@ -10,6 +10,7 @@ import { factOf } from './turn-facts.js';
 import { checkMore, counterKeywords, evalMore, extraPermMatch, objectId } from './amounts.js';
 import { keepsKeyword, lastDef } from './layers.js';
 import { hasRule, targetAllowed } from './rules.js';
+import { manaBarred } from './r2-tokens.js';
 
 export const ENGINE_VERSION = '1.0.0';
 export const DECK_SIZE = 60;
@@ -661,7 +662,7 @@ export function manaSources(state: GameState, player: PlayerId, exclude: readonl
     if (perm.tapped || (locks && hasKeyword(state, perm, 'noActivate'))) continue;
     if (exclude.includes(perm.id)) continue;
     const def = defOf(state, perm.id);
-    if (!def.mana) continue;
+    if (!def.mana || manaBarred(def)) continue;
     const creature = def.cardTypes.includes('creature');
     // Creatures with summoning sickness cannot use {T} mana abilities.
     if (creature && perm.summoningSick && !hasKeyword(state, perm, 'haste')) continue;

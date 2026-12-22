@@ -11,6 +11,7 @@ import {
 import { attackTargetsError, loyaltyBlockReason, loyaltyOf, sorceryOnly } from './walkers.js';
 import { castWays, craftMaterials, faceDef, hasCastFaces, isSpecialAction, landFaces, otherCastable, timingAllows, type CastWay } from './multipart.js';
 import { countersOn } from './amounts.js';
+import { forSpell } from './r2-tokens.js';
 import { blockCap, blockFloor, paramBlockReason } from './blocking.js';
 import { attackTax, castForbidden, castWithFlash, hasRule, paramQuery, paramsOf } from './rules.js';
 
@@ -140,7 +141,10 @@ export function castVariants(state: GameState, player: PlayerId, instanceId: str
   return ways.filter((w) => timingAllows(state, player, w.def) && !costBlockReason(state, player, w.def.cast?.additional, instanceId)).flatMap((w) => faceVariants(state, player, instanceId, w));
 }
 
-function faceVariants(state: GameState, player: PlayerId, instanceId: string, { face, def, cost: base, graveyard: flashback }: CastWay): CastVariant[] {
+function faceVariants(state: GameState, player: PlayerId, instanceId: string, way: CastWay): CastVariant[] {
+  return forSpell(way.def, () => faceVariantsOf(state, player, instanceId, way));
+}
+function faceVariantsOf(state: GameState, player: PlayerId, instanceId: string, { face, def, cost: base, graveyard: flashback }: CastWay): CastVariant[] {
   const final = (c: string): string => adjustCost(state, player, instanceId, c, def);
   const help = def.cast?.help as 'convoke' | 'improvise' | undefined;
   const out: CastVariant[] = [];
