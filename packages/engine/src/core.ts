@@ -345,6 +345,7 @@ export function evalAmt(state: GameState, a: Amt | undefined, ctx: Partial<Effec
     case 'count': return countMatching(state, a.q, a.whose ? ctx.subjectPlayer ?? ctx.controller : ctx.controller, ctx.sourceId, printed, ctx.card);
     case 'named': { const src = sourcePerm(state, ctx); return src ? namedCounters(state, src, a.name) : 0; }
     case 'x': return ctx.x ?? sourcePerm(state, ctx)?.x ?? 0;
+    case 'castX': return (state.stack.find((x) => x.kind === 'spell' && x.card === ctx.subject) ?? state.goneSpells?.[ctx.subject ?? ''])?.x ?? 0;
     case 'event': return ctx.amount ?? 0;
     case 'hand': return state.players[a.who === 'you' ? ctx.controller : opponentOf(ctx.controller)].hand.length;
     case 'used': case 'spent': return wayAmount(state, a, ctx, sourcePerm(state, ctx));

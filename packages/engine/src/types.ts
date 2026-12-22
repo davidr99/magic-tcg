@@ -129,6 +129,8 @@ export type Amt =
   /** `whose: 'them'`: "you" in the query is the player the event is about. */
   | { n: 'count'; q: QueryKind; whose?: 'them' }
   | { n: 'power' | 'toughness' | 'mv' | 'counters'; of: AmtObject }
+  /** X of the spell that caused the trigger. */
+  | { n: 'castX' }
   | { n: 'x' } | { n: 'named'; name: string } | { n: 'event' }
   /** How many of these objects match, or a value of theirs added up / the greatest one / the number of card types among them. */
   | { n: 'objs'; of: ObjectsOf; q?: QueryKind; sum?: 'power' | 'toughness' | 'mv' | 'counters'; best?: boolean; types?: boolean; /** Only those of this player. */ whose?: EffectTarget }
@@ -296,6 +298,8 @@ export interface TargetSpec {
 export type EffectTarget =
   | 'you' | 'chosen0' | 'chosen1' | 'chosen2' | 'chosen3' | 'chosen4' | 'chosen5' | 'self' | 'triggerCreature'
   | 'opponent' | 'eachOpponent' | 'eachPlayer' | 'triggerPlayer'
+  /** The player who is not the first target. */
+  | 'otherThan0'
   | 'controllerOf0' | 'controllerOf1' | 'controllerOfSubject'
   | 'ownerOf0' | 'ownerOf1' | 'ownerOfSubject'
   /** The defending player in this combat. */

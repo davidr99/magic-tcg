@@ -294,7 +294,7 @@ export function makeR2Rest(h, lib) {
 
   /** "... a (creature) card exiled with ~": chosen among those cards as the ability resolves. */
   function exiledWith(list, out, env) {
-    const m = list[0].match(/^(.*?)\ban? ((?:[a-z]+ )?card) exiled with (?:~|it)\b(.*)$/);
+    const m = list[0].match(/^(.*?)\ban? ((?:[a-z]+ )?card) exiled with (?:~|it\b)(.*)$/);
     if (!m || !env.permanent || env.selfGone || env.eventAmount) return 0;
     return attempt(env, () => {
       const q = m[2] === 'card' ? {} : h.noun(m[2], { zone: 'card' });
@@ -427,7 +427,68 @@ export function makeR2Rest(h, lib) {
     }) ?? 0;
   }
 
-  const rules = [chooseThen, theyMay, copyInstead, exileFresh, exileCards, blockingToken, yourChoice, countersEqual, ifAfter, turnTrigger, exiledWith, payOtherwise, removeThen, theySacrifice, whoControls, laterThen, exileCopy, chooseTarget, populated, chooseOpponent, ordinals, andThose, permanentCopy, copyNext, copyThenReturn];
+  /** X in "whenever you cast a spell with {X} in its mana cost, ..." is the X of that spell. */
+  function spellX(list, out, env) {
+    if (!env.xSpell || env.hasX || !/\bx\b/.test(list.join('. ')) || /\bwhere x\b/.test(list.join('. '))) return 0;
+    return attempt(env, () => {
+      env.hasX = true;
+      const e = h.effects(list.join('. '), env);
+      env.hasX = false;
+      if (!e) return null;
+      out.push(...JSON.parse(JSON.stringify(e).replaceAll('{"n":"x"}', '{"n":"castX"}')));
+      return list.length;
+    }) ?? 0;
+  }
+
+  /** "Put a vigilance counter on a creature you control": chosen as this resolves. */
+  function counterOnOne(list, out, env) {
+    const m = list[0].match(/^(put (?:an?|\w+) [^ ]+ counters? on) ((?:an?|another) .+ you control)$/);
+    if (!m || env.targets.length) return 0;
+    return attempt(env, () => {
+      const steps = choosePerm(m[2], env);
+      if (!steps) return null;
+      const inner = { ...env, it: 'mem', itKind: 'perm' };
+      const e = h.effects(`${m[1]} it`, inner);
+      if (e?.length !== 1 || e[0].target !== 'mem') return null;
+      out.push(...steps, ...e);
+      env.it = 'mem'; env.itKind = 'perm';
+      return 1;
+    }) ?? 0;
+  }
+
+  /** "... that creature fights up to one target creature you don't control." */
+  function fightsUpTo(list, out, env) {
+    const m = list[0].match(/^(.*\bfights) up to one (target .+)$/);
+    if (!m || env.targets.length) return 0;
+    return attempt(env, () => {
+      const e = h.effects(`${m[1]} ${m[2]}`, env);
+      if (!e || env.targets.length !== 1 || !env.targets[0].startsWith('q:') || env.upTo) return null;
+      env.targets[0] = query({ ...JSON.parse(env.targets[0].slice(2)), opt: true });
+      out.push(...e);
+      return 1;
+    }) ?? 0;
+  }
+
+  /** "Each player other than target player creates ...". */
+  function otherThanTarget(list, out, env) {
+    const m = list[0].match(/^each player other than target player (creates .+)$/);
+    if (!m || env.targets.length) return 0;
+    return attempt(env, () => {
+      const e = h.effects(`target player ${m[1]}`, env);
+      if (e?.length !== 1 || e[0].forPlayer !== 'chosen0') return null;
+      out.push({ ...e[0], forPlayer: 'otherThan0' });
+      return 1;
+    }) ?? 0;
+  }
+
+  /** "Create ..., then put ... on it": two sentences. */
+  function createThen(list, out, env) {
+    const m = list[0].match(/^(create .+? tokens?(?: with [a-z ]+)?), then (.+)$/);
+    if (!m || /\bwhere x\b/.test(m[1])) return 0;
+    return attempt(env, () => { const e = h.effects([m[1], m[2], ...list.slice(1)].join('. '), env); if (!e) return null; out.push(...e); return list.length; }) ?? 0;
+  }
+
+  const rules = [spellX, createThen, counterOnOne, fightsUpTo, otherThanTarget, chooseThen, theyMay, copyInstead, exileFresh, exileCards, blockingToken, yourChoice, countersEqual, ifAfter, turnTrigger, exiledWith, payOtherwise, removeThen, theySacrifice, whoControls, laterThen, exileCopy, chooseTarget, populated, chooseOpponent, ordinals, andThose, permanentCopy, copyNext, copyThenReturn];
 
   // --- tokens of printed cards --------------------------------------------------
   /** "Create a Black Lotus token": found by name among all cards; `printed` fills it in once this card is read. */
@@ -620,6 +681,10 @@ export function makeR2Rest(h, lib) {
   // --- text put another way -----------------------------------------------------------------
   function reword(l) {
     return l
+      .replace(/^whenever ~ and\/or one or more other (.+?)s you control enter, (?=.*this ability triggers only once each turn\.?$)/, 'whenever ~ or another $1 you control enters, ')
+      .replace(/\bheroes\b/g, 'heros')
+      .replace(/(\bif ~ has [a-z]+ or more [a-z]+ counters on it, transform) it\b/, '$1 ~')
+      .replace(/\bif there are (\w+) or more ([a-z]+) counters on it, remove those counters and transform it\b/, 'if ~ has $1 or more $2 counters on it, remove all $2 counters from ~ and transform ~')
       .replace(/^(whenever you cast an? [^,]+?) that targets (?!only)([^,]+?), (?=copy (?:that spell|it)\b)/, '$1 that also targets $2, ')
       .replace(/^whenever you attack with one or more ((?:other )?creatures) with ([a-z ]+), (?=.*\bthat many\b)/, 'whenever one or more $1 you control with $2 attack, ')
       // There is no command zone here, so a permanent whose ability works is on the battlefield.
@@ -655,6 +720,10 @@ export function makeR2Rest(h, lib) {
   // --- clauses ------------------------------------------------------------------------------
   function clause(s, env) {
     let m;
+    if ((m = s.match(/^(that creature|it) fights (target .+)$/)) && !env.targets.length && env.it === 'subject' && env.itKind === 'perm' && !env.subjectGone) {
+      const b = h.obj(m[2], env, { group: false });
+      return b === 'chosen0' ? [{ kind: 'fight', a: 'subject', b }] : null;
+    }
     if ((m = s.match(/^each player gains control of all (.+?) they own$/))) { const q = h.noun(m[1]); return q && !q.ctl && !q.own ? [{ kind: 'ownersRegain', q: query(q) }] : null; }
     if ((m = s.match(/^sacrifice all (.+ you control)$/))) { const q = h.noun(m[1]); return q ? [{ kind: 'sacrifice', target: query(q) }] : null; }
     return printedTokens(s, env);

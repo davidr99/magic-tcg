@@ -143,7 +143,7 @@ export function makeR2Copies(h, lib) {
     let s2 = tail, attacking = tap === 'tapped and attacking ', tapped = !!tap, ex, per, on;
     let k;
     if ((k = s2.match(/^(.+?) equal to (.+)$/)) && /number/.test(n)) { per = h.amount(k[2], env); if (!per) return null; s2 = k[1]; } else if (/number/.test(n)) return null;
-    if ((k = s2.match(/^(.+?),? (?:and )?(?:that's |that are |the tokens? enters? )?(tapped and attacking|attacking)$/)) && !/ except .* is /.test(k[1])) { if (k[2] === 'attacking') return null; tapped = attacking = true; s2 = k[1]; }
+    if ((k = s2.match(/^(.+?),? (?:and )?(?:that's |that are |the tokens? enters? )?(tapped and attacking|attacking)$/)) && !/ except .* is /.test(k[1])) { if (k[2] === 'attacking' && !tapped) return null; tapped = attacking = true; s2 = k[1]; }
     if ((k = s2.match(/^(.+?),? except (?:that )?(.+)$/))) {
       const each = k[2].match(/^(.+?) for each (.+)$/);
       if (each && !/«/.test(each[2])) return null;

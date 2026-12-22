@@ -236,9 +236,12 @@ export function makeR2Tokens(h) {
 
   const copies = makeR2Copies(h, { choosePerm: (...a) => more.choosePerm(...a), title, words2keywords, typeOf, creators, WHO, join });
 
+  /** Planeswalkers keep quoted abilities aside in a list of their own. */
+  const unmask = (s, env) => (wideNow() && /⟨\d+⟩/.test(s) && env.quotes && /\btokens?\b/.test(s) ? A.stash(s.replace(/⟨(\d+)⟩/g, (_x, i) => `"${env.quotes[i].raw ?? env.quotes[i]}"`)) : s);
+
   // --- clauses -------------------------------------------------------------
   function clause(text, env) {
-    const s = text.trim().replace(/^then /, '');
+    const s = unmask(text.trim().replace(/^then /, ''), env);
     let m;
     { const before = h.snapshot(env); const c = copies.clause(s, env); if (c) return c; h.restore(env, before); }
     if (/\bcreates? /.test(s)) { const c = create(s, env); if (c) return c; }

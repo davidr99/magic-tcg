@@ -152,7 +152,8 @@ export function makeR2More(h, lib) {
     const s = list[0];
     let m;
     // "Create a black Spirit creature token. Its power is equal to X and its toughness is equal to Y."
-    if ((m = s.match(/^create (an?) (.+? creature token)(?: with (.+))?$/)) && !/ \d+\/\d+ | x\/x /.test(` ${m[2]} `) && list[1]) {
+    const attacking = / that's attacking$/.test(s);
+    if ((m = s.replace(/ that's attacking$/, '').match(/^create (an?) (.+? creature token(?: named [a-z ]+?)?)(?: with (.+))?$/)) && !/ \d+\/\d+ | x\/x /.test(` ${m[2]} `) && list[1]) {
       const k = list[1].match(/^its (power|toughness) is equal to (.+?) and its (power|toughness) is equal to (.+)$/) ?? list[1].match(/^its (power) and (toughness) are each equal to (.+)$/);
       if (k) return attempt(env, () => {
         const each = !k[4];
@@ -161,7 +162,7 @@ export function makeR2More(h, lib) {
         const t = describe(`1/1 ${m[2]}${m[3] ? ` with ${m[3]}` : ''}`, env);
         if (t?.kind !== 'createTokens') return null;
         const sizes = each ? { power: a, toughness: b } : { [PAIR[k[1]]]: a, [PAIR[k[3]]]: b };
-        out.push({ ...t, count: 1, power: 0, toughness: 0, sizes, note: true });
+        out.push({ ...t, count: 1, power: 0, toughness: 0, sizes, note: true, ...(attacking ? { attacking: true } : {}) });
         env.it = 'mem'; env.itKind = 'perm';
         return true;
       }) ? 2 : 0;
@@ -482,6 +483,8 @@ export function makeR2More(h, lib) {
     if (!lib.isWide()) return [];
     const own = name.split(/[ ,]+/).map((x) => x.toLowerCase());
     const out = [];
+    const ruler = name.match(/^(.+) [IVXL]+$/)?.[1];
+    if (ruler) out.push(ruler);
     for (const m of raw.matchAll(/\bWhen(?:ever)? ([A-Z][\p{L}'’-]*(?: (?:[A-Z][\p{L}'’-]*|of|the))*?)(?:,| and| or)? (?:enters|attacks|dies|becomes|deals|blocks|leaves|is put)\b/gu)) {
       const w = m[1].replace(/’/g, "'");
       const first = w.toLowerCase().split(' ');

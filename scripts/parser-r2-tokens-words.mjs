@@ -28,6 +28,7 @@ export function makeR2Words(h, lib) {
     if (zone && (m = s.match(/^(.*?cards?) named (~|§|[a-z][a-z',. -]+)$/))) { const r = /^cards?$/.test(m[1]) ? {} : h.noun(m[1], { zone }); const n = /[~§]/.test(m[2]) ? h.selfName?.() : lib.title(m[2]); return r && n ? { ...r, name: [n] } : null; }
     if (zone && zone !== 'stack' && (m = s.match(/^(.*?cards?) (?:in a graveyard )?that was put there (from the battlefield |from anywhere )?this turn$/))) { const r = /^cards?$/.test(m[1]) ? {} : h.noun(m[1], { zone }); return r && { ...r, gyNow: /battle/.test(m[2] ?? '') ? 'field' : 'any' }; }
     if (!zone && /^creatures? attacking you(?: or a planeswalker you control)?$/.test(s)) return { t: ['creature'], atk: true, ctl: 'opp' };
+    if (!zone && (m = s.match(/^(.+?) with ([a-z ]+?) or ([a-z ]+)$/)) && h.KEYWORDS?.[m[2]] && h.KEYWORDS[m[3]]) { const r = h.noun(m[1]); return r && !r.any ? { ...r, any: [{ k: h.KEYWORDS[m[2]] }, { k: h.KEYWORDS[m[3]] }] } : null; }
     if (!zone && (m = s.match(/^(.+?) that doesn't have the same name as (another|a) (.+)$/))) { const r = h.noun(m[1]), o = h.noun(m[3]); return r && o ? { ...r, unlike: query(o) } : null; }
     if (!zone && (m = s.match(/^(.+?) that entered(?: the battlefield)?(?: under your control)? this turn$/))) { const r = h.noun(m[1]); return r && { ...r, fresh: true }; }
     if (!zone && (m = s.match(/^(.+?) (not )?named ~$/))) { const r = h.noun(m[1]), n = h.selfName?.(); return r && n ? { ...r, ...(m[2] ? { notName: n } : { name: [n] }) } : null; }
@@ -359,6 +360,8 @@ export function makeR2Words(h, lib) {
     if ((m = s.match(/^(.+?) from (exile|your library|the top of your library|your graveyard|their graveyard|anywhere other than (?:your|their) hand)$/))) { how = /exile/.test(m[2]) ? 'exile' : /library/.test(m[2]) ? 'library' : /graveyard/.test(m[2]) ? 'graveyard' : 'notHand'; s = m[1]; }
     let when = aim ?? same;
     if ((m = s.match(/^(.+?) while (.+)$/))) { const c = h.condition(m[2], {}); if (!c || when) return null; when = c; s = m[1]; }
+    const xOf = (e) => (e && / with \{x\} in its mana cost$/.test(text) ? { ...e, env: { ...e.env, xSpell: true } } : e);
+    if (xOf && / with \{x\} in its mana cost$/.test(text) && !how && !when) { const q = quick(s); if (!q) return null; return xOf({ on: 'cast', player: WHO[p], spell: true, ...(Object.keys(q).length ? { who: query(q) } : {}), ...that }); }
     if (!how && !when && !/ (?:with \{x\} in its mana cost)$| or |^\w+ or /.test(s)) { const q = quick(s); if (!q) return null; return { on: 'cast', player: WHO[p], spell: true, who: query(q), ...that }; }
     const q = s === 'spell' ? {} : quick(s);
     if (!q) return null;

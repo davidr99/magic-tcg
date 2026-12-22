@@ -490,6 +490,7 @@ export function resolvePlayerTargets(state: GameState, ctx: EffectCtx, target: E
       return [ctx.subjectPlayer ?? ctx.controller];
     case 'each':
       return ctx.each ? [ctx.each] : [];
+    case 'otherThan0': return ctx.targets[0] === 'p1' ? ['p2'] : ctx.targets[0] === 'p2' ? ['p1'] : [];
     case 'controllerOf0':
     case 'controllerOf1':
     case 'controllerOfSubject': {
