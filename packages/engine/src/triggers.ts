@@ -186,7 +186,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
       state.turnFacts.drawn![e.player] = before + e.count;
       return Array.from({ length: e.count }, (_, i) => ({ on: 'draw' as const, player: e.player, nth: before + i + 1 }));
     }
-    case 'cardDiscarded': return [{ on: 'discard', player: e.player, ...(state.cardDefs[e.card] ? { card: state.cardDefs[e.card]! } : {}) }, ...cardsToGy(state, e.player, [e.card], 'hand')];
+    case 'cardDiscarded': return [{ on: 'discard', ...(state.cardDefs[e.card] ? { subject: e.card } : {}), player: e.player, ...(state.cardDefs[e.card] ? { card: state.cardDefs[e.card]! } : {}) }, ...cardsToGy(state, e.player, [e.card], 'hand')];
     case 'transformed': return [{ on: 'transforms', subject: e.permanentId, player: e.player }];
     case 'dayChanged': return e.from ? [{ on: 'dayChanges', player: state.activePlayer }] : [];
     case 'countReached':

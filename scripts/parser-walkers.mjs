@@ -89,6 +89,7 @@ export function makeWalkerRules(api) {
   }
 
   const nextTurn = (effs) => {
+    if (effs?.length === 1 && effs[0].kind === 'becomeCopy' && effs[0].endOfTurn) { const { endOfTurn, ...e } = effs[0]; void endOfTurn; return [{ ...e, yourNextTurn: true }]; }
     if (!effs?.length || !effs.every((e) => (e.kind === 'pump' || e.kind === 'animate') && !e.duration)) return null;
     return effs.map((e) => ({ ...e, duration: 'yourNextTurn' }));
   };

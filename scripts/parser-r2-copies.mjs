@@ -18,9 +18,9 @@ export function makeR2Copies(h, lib) {
       .replace(/^(?:the copy|the copies|that copy|the tokens?|that token)\b/, 'it')
       .replace(/\b(?:he|she|they|the tokens?|that token|the copy|the copies|those tokens|those creatures)(?='s\b|'re\b| (?:is|are|has|have|gains?|isn't|aren't|enters?|loses?)\b)/g, 'it')
       .replace(/\b(?:his|her|their) (name|power|toughness)\b/g, 'its $1')
-      .replace(/\bit(?:'s|'re| are)\b/g, 'it is').replace(/\bisn't\b|\baren't\b/g, 'is not').replace(/\bit (?:have|gains?)\b/g, 'it has').replace(/\bit enter\b/g, 'it enters').replace(/\bit lose\b/g, 'it loses');
+      .replace(/\bit(?:'s|'re| are)\b/g, 'it is').replace(/\bisn't\b|\baren't\b/g, 'is not').replace(/\bit (?:have|gains?)\b/g, 'it has').replace(/\bit enter\b/g, 'it enters').replace(/\bit lose\b/g, 'it loses').replace(/\bin addition to their other\b/g, 'in addition to its other');
     const out = {};
-    const parts = s.split(/(?:, and |,? and |, )(?=(?:it (?:is|has|enters|loses)|its (?:name|power|toughness)|is (?:not |an? |\d)|has |enters |loses |gains )\b)/);
+    const parts = s.split(/(?:, and |,? and |, )(?=(?:it (?:is|has|enters|loses)|its (?:name|power|toughness)|is (?:not |an? |\d)|has|enters|loses|gains)(?:\b| ))/);
     let types;
     let extra = false;
     if (/^it has (?:~'s|its) other abilities$/.test(s)) return { abilities: 'OTHERS' };
@@ -106,7 +106,8 @@ export function makeR2Copies(h, lib) {
     const w = text.trim();
     let m;
     if (/^(?:~|this (?:creature|permanent|artifact|enchantment|land|token))$/.test(w)) return env.permanent || env.fromGraveyard ? 'self' : null;
-    if (w === 'it' && env.on === 'castSelf') return 'self';
+    if (w === 'it' && (env.on === 'castSelf' || (env.on === 'cast' && env.trigger && !env.permanent && env.it !== 'subject'))) return 'self';
+    if (env.chosenPerm && env.it === 'mem' && /^(?:it|that (?:creature|permanent|token|artifact|land|enchantment))$/.test(w)) return 'mem';
     if (env.aimsOne && /^that (?:creature|permanent|artifact|artifact or creature|creature or planeswalker|land)$/.test(w)) return 'aimed';
     if (/^the sacrificed [a-z]+$/.test(w)) return env.paidOne === 'sac' ? 'paid' : null;
     if (/^(?:the exiled|the discarded|the milled|the revealed|that|the chosen) (?:[a-z]+ )?card$/.test(w)) {
@@ -240,6 +241,16 @@ export function makeR2Copies(h, lib) {
     }
     if ((k = b.match(/^(.+?) until (end of turn|your next turn)$/))) { if (until) return null; [, b, until] = k; }
     const before = { it: env.it, itKind: env.itKind };
+    // "... a copy of another creature you control": chosen as this resolves.
+    if (/^(?:another|an?) (?!target )/.test(b) && !/\bcard\b/.test(b)) {
+      const steps = lib.choosePerm(b, env);
+      if (!steps) return null;
+      const e = becomes(`${a} becomes a copy of that creature`, Object.assign(env, { it: a === 'it' || a === '~' ? 'self' : env.it, itKind: 'perm', chosenOf: true }));
+      delete env.chosenOf;
+      if (e?.length !== 1) return null;
+      return [...steps, { ...e[0], of: 'mem', ...(until === 'end of turn' ? { endOfTurn: true } : until ? { yourNextTurn: true } : {}), ...(ex ? { except: ex } : {}) }];
+    }
+    if (env.chosenOf) return [{ kind: 'becomeCopy', target: /^(?:~|it|this (?:creature|artifact|enchantment|land|permanent))$/.test(a) ? 'self' : h.obj(a, env), of: 'mem' }].filter((e) => e.target && e.target !== 'mem');
     const own = /^(?:~|this (?:creature|artifact|enchantment|land|permanent))$/.test(a) || (a === 'it' && env.it === 'self');
     let target, of;
     if (own) {

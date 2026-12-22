@@ -228,13 +228,13 @@ export function makeR2Tokens(h) {
       return null;
     }
     if (toks.length > 1) toks = toks.map((t, i) => ({ ...t, note: true, ...(i ? { noteMore: true } : {}) }));
-    if (toks.some((t) => t.attacking) && w && w !== 'you') return null;
+    if (toks.some((t) => t.attacking) && w && w !== 'you' && !(wideNow() && /controller$/.test(w) && env.on === 'attacks')) return null;
     const out = who.flatMap((p) => toks.map((t) => ({ ...clone(t), ...(p === 'you' ? {} : { forPlayer: p }) })));
     if (toks.length > 1 && !w) { env.made = { it: env.it, itKind: env.itKind, many: true, kept: true }; env.it = 'mem'; env.itKind = 'perm'; }
     return out;
   }
 
-  const copies = makeR2Copies(h, { title, words2keywords, typeOf, creators, WHO, join });
+  const copies = makeR2Copies(h, { choosePerm: (...a) => more.choosePerm(...a), title, words2keywords, typeOf, creators, WHO, join });
 
   // --- clauses -------------------------------------------------------------
   function clause(text, env) {

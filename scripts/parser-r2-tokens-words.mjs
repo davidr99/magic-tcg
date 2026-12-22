@@ -24,6 +24,7 @@ export function makeR2Words(h, lib) {
     let m;
     const q = {};
     const card = zone ? ' (?:cards?|spells?)' : '';
+    if (zone && (m = s.match(/^((?:white|blue|black|red|green)(?:, (?:white|blue|black|red|green))*,? or (?:white|blue|black|red|green)) (.*cards?)$/))) { const r = h.noun(m[2], { zone }); return r && !r.c ? { ...r, c: m[1].split(/,? or |, /).map((x) => h.COLORS[x]) } : null; }
     if (zone && (m = s.match(/^(.*?cards?) named (~|§|[a-z][a-z',. -]+)$/))) { const r = /^cards?$/.test(m[1]) ? {} : h.noun(m[1], { zone }); const n = /[~§]/.test(m[2]) ? h.selfName?.() : lib.title(m[2]); return r && n ? { ...r, name: [n] } : null; }
     if (zone && zone !== 'stack' && (m = s.match(/^(.*?cards?) (?:in a graveyard )?that was put there (from the battlefield |from anywhere )?this turn$/))) { const r = /^cards?$/.test(m[1]) ? {} : h.noun(m[1], { zone }); return r && { ...r, gyNow: /battle/.test(m[2] ?? '') ? 'field' : 'any' }; }
     if (!zone && /^creatures? attacking you(?: or a planeswalker you control)?$/.test(s)) return { t: ['creature'], atk: true, ctl: 'opp' };
@@ -151,6 +152,8 @@ export function makeR2Words(h, lib) {
     if (/^players? who lost life this turn$/.test(s)) return { n: 'sum', all: [{ n: 'truth', if: amt({ n: 'turn', f: 'lost', who: 'you' }, 1) }, { n: 'truth', if: amt({ n: 'turn', f: 'lost', who: 'opp' }, 1) }] };
     if ((m = s.match(/^(?:of )?your opponents with (\w+) or more cards in hand$/)) && num(m[1])) return { n: 'truth', if: amt({ n: 'handOf', who: 'opponent' }, num(m[1])) };
     if (/^other spell you've cast this turn$|^spell you've cast this turn other than the first$/.test(s)) return { n: 'minus', a: { n: 'spells', who: 'you' }, b: 1 };
+
+    if (/^card you've discarded this turn$/.test(s)) return { n: 'turn', f: 'discarded', who: 'you' };
     if ((m = s.match(/^experience counters? you have$/))) return { n: 'experience', who: 'you' };
     return null;
   }
@@ -197,6 +200,7 @@ export function makeR2Words(h, lib) {
 
   function amount(s, env) {
     let m;
+    if (/^the highest life total among (?:all )?players$/.test(s)) return { n: 'max', all: [{ n: 'life', who: 'you' }, { n: 'life', who: 'opponent' }] };
     if ((m = s.match(/^(?:the (?:total )?number|the amount) of (.+)$/))) return count(m[1], env);
     if ((m = s.match(/^the (total|greatest) (power|toughness|mana value) (?:of|among) (?:the )?(.+ this way)$/))) { const w = thisWay(m[3], env); return w && { n: 'objs', of: w.of, ...q0(w.q), sum: VALUE[m[2]], ...(m[1] === 'greatest' ? { best: true } : {}) }; }
     if ((m = s.match(/^(.+?)'s (power|toughness|mana value)$/)) || (m = s.match(/^(it)s (power|toughness|mana value)$/))) return valueOf(m[1], m[2], env);
@@ -328,7 +332,7 @@ export function makeR2Words(h, lib) {
     if ((m = s.match(/^~ enters (un)?tapped$/))) return [{ on: 'enters', who: 'self', it: 'self', def: { when: { k: 'self', q: query({ tap: !m[1] }) } } }];
     if (/^you sacrifice (?:it|~)$/.test(s)) return [{ on: 'sacrificed', who: 'self', selfGone: true }];
     if ((m = s.match(/^one or more (.+?) attack (?:a player|an opponent|one of your opponents)$/))) { const q = h.noun(m[1]); return q ? [{ on: 'attacks', who: query(q), eventAmount: true, atPlayer: true, def: { batch: true } }] : null; }
-    if ((m = s.match(/^you sacrifice ~ or another (.+)$/))) { const q = h.noun(m[1]); return plain(q) ? [{ on: 'sacrificed', who: 'self', selfGone: true }, { on: 'sacrificed', who: query({ ...q, oth: true, ctl: 'you' }), it: 'subject', subjectGone: true }] : null; }
+    if ((m = s.match(/^you sacrifice ~ or another (.+)$/))) { const q = h.noun(m[1]); return plain(q) ? [{ on: 'sacrificed', who: 'self', selfGone: true, it: 'subject', subjectGone: true }, { on: 'sacrificed', who: query({ ...q, oth: true, ctl: 'you' }), it: 'subject', subjectGone: true }] : null; }
     if ((m = s.match(/^you gain life for the first time during each of your turns$/))) return [{ on: 'gainLife', nth: 1, eventAmount: true, def: { when: { k: 'yourTurn' } } }];
     if ((m = s.match(/^(~ or another|an?|another) (.+?) (?:is|are) (?:put into a graveyard|put into exile) from the battlefield or (?:is |are )?put into (?:exile|a graveyard) from the battlefield$/))) return null;
     if ((m = s.match(/^you (discard|cycle) (?:an? )?(.+? cards?)$/))) { const q = h.noun(m[2], { zone: 'card' }); return q ? [{ on: m[1], player: 'you', who: query(q), ...that }] : null; }
@@ -351,7 +355,7 @@ export function makeR2Words(h, lib) {
     let s = text.replace(/^another /, ''), m, how, aim, same;
     if ((m = s.match(/^(.+?) (?:you|they) don't own$/))) { how = 'notOwned'; s = m[1]; }
     if ((m = s.match(/^(.+?) with mana value equal to ~'s power$/))) { const a = { n: 'mv', of: 'subject' }, b = { n: 'power', of: 'self' }; same = { k: 'and', all: [{ k: 'more', a, b, eq: true }, { k: 'more', a: b, b: a, eq: true }] }; s = m[1]; }
-    if ((m = s.match(/^(.+?) that targets (only )?(.+)$/))) { if (!m[2]) return null; aim = aims(m[3], true); if (!aim) return null; s = m[1]; }
+    if ((m = s.match(/^(.+?) that (also targets|targets only|targets) (.+)$/))) { if (m[2] === 'targets') return null; aim = aims(m[3], /only/.test(m[2])); if (!aim) return null; s = m[1]; }
     if ((m = s.match(/^(.+?) from (exile|your library|the top of your library|your graveyard|their graveyard|anywhere other than (?:your|their) hand)$/))) { how = /exile/.test(m[2]) ? 'exile' : /library/.test(m[2]) ? 'library' : /graveyard/.test(m[2]) ? 'graveyard' : 'notHand'; s = m[1]; }
     let when = aim ?? same;
     if ((m = s.match(/^(.+?) while (.+)$/))) { const c = h.condition(m[2], {}); if (!c || when) return null; when = c; s = m[1]; }

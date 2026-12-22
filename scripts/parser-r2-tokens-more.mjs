@@ -314,6 +314,8 @@ export function makeR2More(h, lib) {
   /** "Create two tokens attacking that player": there is one player to attack. */
   const plainer = (s) => s.replace(/\b(attacking) (?:that player|that opponent|that player or planeswalker)( or a planeswalker they control)?\b/g, '$1')
     .replace(/^for each opponent, (?:you )?create (a token that's a copy of up to one target creature) that player controls$/, 'create $1 an opponent controls')
+    .replace(/^for each card you've discarded this turn, create a token that's a copy of ~, except (.+)$/, "create a token that's a copy of ~ for each card you've discarded this turn, except $1")
+    .replace(/^you may have its controller create (.+)$/, 'you may have its controller creates $1')
     .replace(/^investigate once for each (.+)$/, 'for each $1, investigate')
     .replace(/^(if x is \d+ or more, )also /, '$1')
     .replace(/^it also (gains .+ until end of turn)$/, 'it $1')

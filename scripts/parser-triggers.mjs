@@ -113,7 +113,7 @@ export function makeTriggers(h) {
       const q = m[2] ? h.noun(`${m[2]}card`, { zone: 'card' }) : {};
       if (!q) return null;
       const many = m[1] === 'one or more';
-      return ev(on, { ...(Object.keys(q).length ? { who: query(q) } : {}), ...(many ? { eventAmount: true, def: { batch: true } } : {}) });
+      return ev(on, { ...(on === 'discard' && !many ? h.cardIt?.() ?? {} : {}), ...(Object.keys(q).length ? { who: query(q) } : {}), ...(many ? { eventAmount: true, def: { batch: true } } : {}) });
     }
     if ((m = v.match(/^(gain|lose)s? life( for the first time each turn)?$/))) return ev(m[1] === 'gain' ? 'gainLife' : 'loseLife', { eventAmount: true, ...(m[2] ? { nth: 1 } : {}) });
     if (/^(?:is|are) dealt damage$/.test(v)) return ev('playerDamaged', { eventAmount: true, def: { batch: true } });
