@@ -135,7 +135,7 @@ export function copiedDef(state: GameState, sourceDef: string, except: CopyExcep
       subtypes: [...new Set([...(e.onlySubtypes ? [...def.subtypes.filter((x) => !creatureSub(x)), ...e.onlySubtypes] : def.subtypes), ...(e.addSubtypes ?? [])])],
       supertypes: e.nonlegendary ? def.supertypes.filter((x) => x !== 'legendary') : def.supertypes,
       keywords: [...new Set([...def.keywords, ...(e.keywords ?? [])])],
-      ...(e.colors ? { colors: e.colors } : {}),
+      ...(e.colors ? { colors: e.colors } : {}), ...(e.noCost ? { manaCost: null, manaValue: 0 } : {}),
       ...(e.power !== undefined ? { power: e.power } : {}), ...(e.toughness !== undefined ? { toughness: e.toughness } : {}),
     };
   }

@@ -8,6 +8,7 @@ import { abilityHolders, namedCounters } from './walkers.js';
 import { multipartCond } from './multipart.js';
 import { factOf } from './turn-facts.js';
 import { checkMore, counterKeywords, evalMore, extraPermMatch, objectId } from './amounts.js';
+import { r2PermMatch } from './r2-amounts.js';
 import { keepsKeyword, lastDef } from './layers.js';
 import { hasRule, targetAllowed } from './rules.js';
 
@@ -194,12 +195,17 @@ export function cardMatches(def: CardDef, q: Query): boolean {
   return true;
 }
 
+const within = (n: number, min = -Infinity, max = Infinity): boolean => n >= min && n <= max;
+
 /** "Artifact or creature with flying": an artifact qualifies whether or not it flies. */
 const limitsOff = (def: CardDef, q: Query): boolean => !!q.lc && !!q.t?.some((t) => t !== 'creature' && (def.cardTypes as string[]).includes(t));
 
 /** Does a card outside the battlefield match (uses printed characteristics)? */
 export function cardInZoneMatches(def: CardDef, q: Query): boolean {
   if (!cardMatches(def, q)) return false;
+  if (q.any && !q.any.some((x) => cardInZoneMatches(def, x))) return false;
+  if (q.kin) return false;
+  if ((q.sizemin !== undefined || q.sizemax !== undefined) && !within((def.power ?? 0) + (def.toughness ?? 0), q.sizemin, q.sizemax)) return false;
   if (limitsOff(def, q)) return true;
   if (q.k && !def.keywords.includes(q.k)) return false;
   if (q.nk && def.keywords.includes(q.nk)) return false;
@@ -230,7 +236,7 @@ export function permMatches(state: GameState, perm: Permanent, q: Query, player:
   if (q.hurt && !state.turnFacts?.hurtBy?.[perm.id]) return false;
   if (q.ent && perm.enteredTurn !== state.turn) return false;
   if (q.opposing && (!sourceId || !state.combat || (state.combat.blocks[perm.id] !== sourceId && state.combat.blocks[sourceId] !== perm.id))) return false;
-  if (!extraPermMatch(state, perm, q)) return false;
+  if (!extraPermMatch(state, perm, q) || !r2PermMatch(state, perm, q, player, sourceId, printed)) return false;
   if (q.att && perm.attachedTo !== sourceId) return false;
   if ((q.ench !== undefined || q.eqp !== undefined || q.anyctr !== undefined || q.mod !== undefined) && !stateMatches(state, perm, q)) return false;
   if (q.fd !== undefined && !!perm.faceDown !== q.fd) return false;
@@ -595,6 +601,7 @@ function freshKeywords(state: GameState, perm: Permanent): Set<Keyword> {
   const out = new Set<Keyword>(def.keywords);
   const lost = def.lostAt !== undefined || !!def.lost;
   for (const k of counterKeywords(perm)) out.add(k);
+  if (perm.marks?.suspected) { out.add('menace'); out.add('cantBlock'); }
   for (const m of perm.modifiers ?? []) for (const k of m.keywords ?? []) if (!lost || keepsKeyword(def, k, m.stamp ?? 0)) out.add(k);
   const bonus = staticBonuses(state, perm);
   for (const k of bonus.keywords) out.add(k);

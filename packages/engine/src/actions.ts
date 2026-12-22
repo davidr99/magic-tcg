@@ -18,6 +18,7 @@ import { changeCounters, putCounters } from './amounts.js';
 import { collectTriggers, triggerWard } from './triggers.js';
 import { mustDeclareBlocks } from './blocking.js';
 import { graveyardOf } from './replace.js';
+import { R2_EFFECTS } from './r2-amounts.js';
 import { paramQuery } from './rules.js';
 import {
   abilityCosts, abilitySources, abilityTargetKinds, activationBlockReason, castBlockReason, castVariants, castableCards, costChoices, isManaAbility, totalPower,
@@ -47,10 +48,11 @@ const VALID_KEYWORDS = new Set([
   'proW', 'proU', 'proB', 'proR', 'proG',
   'noCombatDamage', 'mustBlock', 'mustBeBlocked', 'lure', 'cantAttackAlone', 'cantBlockAlone', 'flanking',
   'ignoresDefender', 'untapsEachTurn', 'noActivate', 'noActivateNonMana',
+  'ascend', 'storied', 'splitSecond', 'phasing',
   'assignsToughness', 'umbraArmor', 'exileIfDies', 'pro$color',
 ]);
 const VALID_STATICS = new Set([
-  'anthem', 'attachedPump', 'attachedCantAttackOrBlock', 'bonus', 'costLess', 'extraLand', 'noMaxHand', 'control', 'change', 'rule', 'replace', 'abilityLess', 'playFrom', 'topCard', 'castSelf', 'openHand',
+  'anthem', 'attachedPump', 'attachedCantAttackOrBlock', 'bonus', 'costLess', 'extraLand', 'noMaxHand', 'control', 'change', 'rule', 'replace', 'abilityLess', 'playFrom', 'topCard', 'castSelf', 'openHand', 'extraTrigger',
 ]);
 
 function validKeyword(k: string): boolean {
@@ -93,6 +95,7 @@ const VALID_EFFECTS = new Set([
   'doubleCounters', 'moveCounters', 'removeCounters', 'playerCounters', 'proliferate', 'populate', 'amass', 'bolster', 'explore', 'connive', 'incubate', 'divide',
   'cumulative', 'become', 'switchPT', 'basePT', 'roleToken', 'payX', 'nameChoice',
   'gather', 'gatherUntil', 'take', 'place', 'moveAll', 'eachDoes', 'playerMay', 'flip', 'roll', 'vote', 'clash', 'copySpell', 'returnSpell',
+  ...R2_EFFECTS,
   'castFree', 'mayPlay', 'becomeCopy', 'exileIfDies', 'haste', 'untilNextTurn', 'drawReveal', 'link', 'recall', 'showMem', 'venture', 'initiative',
   ...WAY_KINDS,
 ]);
@@ -104,7 +107,7 @@ const VALID_TRIGGERS = new Set([
   'castSelf', 'cycle', 'taps', 'untaps', 'targeted', 'countersPut', 'blocksCreature', 'blockedBy', 'damageCreature', 'combatDamageCreature',
   'dealsDamage', 'dealsCombatDamage', 'dealtCombatDamage', 'playerDamaged', 'loseLife', 'scry', 'surveil', 'gyLeave', 'crime', 'expend',
   'unblocked', 'youBlocked', 'drawStep', 'main2', 'endCombat', 'state',
-  'explored', 'coinWon',
+  'explored', 'coinWon', 'keywordAction',
   'turnedUp',
 ]);
 

@@ -95,7 +95,7 @@ export function castWays(state: GameState, player: PlayerId, id: string): CastWa
     return out;
   }
   // From some places a card may be cast for nothing, or with mana of any type.
-  const price = (cost: string): string => (source?.free && !(source.zone === 'hand' && hasX(cost)) ? '' : source?.anyMana ? cost.replace(/\{(?!X|\d)[^}]+\}/g, '{1}') : cost);
+  const price = (cost: string): string => (source?.cost !== undefined ? source.cost : source?.free && !(source.zone === 'hand' && hasX(cost)) ? '' : source?.anyMana ? cost.replace(/\{(?!X|\d)[^}]+\}/g, '{1}') : cost);
   if (inGraveyard && def.cast?.flashback !== undefined) out.push({ def, cost: def.cast.flashback, graveyard: true });
   if (source && !def.split && !def.cardTypes.includes('land')) out.push({ def, cost: price(def.manaCost ?? '') });
   def.faces?.forEach((f, i) => {
@@ -184,7 +184,7 @@ export function chooseEnteringFace(state: GameState, id: string): void {
 export function finishEntering(state: GameState, perm: Permanent, events: GameEvent[]): void {
   const def = defOf(state, perm.id);
   if (def.entersPrepared) perm.marks = { ...perm.marks, prepared: 1 };
-  if (def.saga) addLore(state, perm, 1, events);
+  if (def.saga && !def.choose?.some((x) => x.c === 'readAhead')) addLore(state, perm, 1, events);
   if (def.faceOf && baseDefOf(state, perm.id).room) {
     const n = faceOf(state, perm.id);
     if (n < 3) events.push({ type: 'doorUnlocked', player: perm.controller, permanentId: perm.id, card: def.id, door: n });

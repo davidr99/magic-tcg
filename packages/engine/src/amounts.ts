@@ -7,6 +7,7 @@ import {
   opponentOf, parseQuery, permMatches, permsMatching, valueOf,
 } from './core.js';
 import { counterCount } from './replace.js';
+import { manaOfSpell, r2Cond } from './r2-amounts.js';
 
 type Ctx = Partial<EffectCtx> & { controller: PlayerId };
 
@@ -91,7 +92,7 @@ export function countersOn(perm: Permanent | undefined, name: string): number {
   return Math.abs(perm.plus1Counters) + Object.entries(perm.counters ?? {}).reduce((n, [k, v]) => n + (MARKERS.has(k) ? 0 : v), 0);
 }
 /** Entries of `counters` that only remember something and are not real counters. */
-export const MARKERS = new Set(['monstrous', 'renowned']);
+export const MARKERS = new Set(['monstrous', 'renowned', 'devoured', 'tribute']);
 
 const permOf = (state: GameState, id: string | undefined): Permanent | undefined => (id ? findPermanent(state, id)?.perm ?? state.left?.[id]?.perm : undefined);
 
@@ -101,6 +102,7 @@ export function evalMore(state: GameState, a: Amt, ctx: Ctx, printed: boolean): 
   const val = (x: Amt): number => evalAmt(state, x, ctx, printed);
   switch (a.n) {
     case 'const': return a.v;
+    case 'castMana': return manaOfSpell(state, ctx.subject);
     case 'sum': return a.all.reduce((n, x) => n + val(x), 0);
     case 'max': return Math.max(...a.all.map(val));
     case 'min': return Math.min(...a.all.map(val));
@@ -181,6 +183,8 @@ export function checkMore(state: GameState, c: Cond, ctx: Ctx, printed: boolean)
     case 'step': return c.at.includes(state.step);
     case 'beforeAttacks': return state.step === 'upkeep' || state.step === 'main1' || state.step === 'beginCombat' || (state.step === 'declareAttackers' && !state.combat);
     case 'never': return false;
+    case 'isSource': return !!ctx.sourceId && objectId(state, ctx, c.of) === ctx.sourceId;
+    case 'honor': case 'paired': return r2Cond(state, c, ctx.controller, ctx.sourceId);
     case 'is': {
       const id = objectId(state, ctx, c.of);
       const perm = permOf(state, id);

@@ -1,4 +1,5 @@
 // Effect interpreter, pending choices, state-based actions and shared mutations.
+import { answerR2Choice, dredgeDraws, isR2Effect, noteFirstDraw, r2StateChecks, runR2Effect } from './r2-amounts.js';
 import { answerWayChoice, discardCard, entered, isWayEffect, noteHit, restoreCard, runWayEffect, unattachedReturns } from './castways.js';
 import type {
   Action, AfterEffect, Amt, CardDef, CardRef, Color, Color2, DamageKind, DelayedAt, Effect, EffectCtx, EffectTarget, GameEvent,
@@ -90,6 +91,7 @@ export function drawCards(state: GameState, player: PlayerId, count: number, eve
   }
   // Events carry card definitions (not instance ids) so clients can name the cards the viewer drew;
   // redactEvents strips them for the opponent.
+  noteFirstDraw(state, player, drawn);
   if (drawn.length > 0) emit(events, { type: 'cardsDrawn', player, cards: drawn.map((id) => state.cardOf[id] ?? id), count: drawn.length });
   return drawn;
 }
@@ -879,6 +881,7 @@ function applyImmediateEffect(
       for (const perm of resolvePermanentTargets(state, ctx, e.target)) animate(state, perm, e, ctx.controller);
       break;
     case 'copyToken': {
+      // (The tokens are remembered: see copyToken.)
       const live = resolvePermanentTargets(state, ctx, e.of);
       ctx.mem = [];
       if (live.length) for (const perm of live) copyToken(state, ctx, ctx.controller, perm, state.cardOf[perm.id]!, { ...e, count: times(state, ctx, e.count, e.per) }, events);
@@ -1149,6 +1152,21 @@ export function runEffects(
     noteFacts(state, events);
     const e = effects[i]!;
     const remaining = effects.slice(i + 1);
+    if (isR2Effect(e)) {
+      const at = events.length;
+      const next = runR2Effect(state, ctx, e, remaining, after, events);
+      noteDone(ctx, events, at);
+      if (next === null) return null;
+      if (next.length) return runEffects(state, ctx, [...next, ...remaining], after, events, stackKind);
+      continue;
+    }
+    if (e.kind === 'draw') {
+      const dredge = resolvePlayerTargets(state, ctx, e.player).map((p) => ({ p, ways: dredgeDraws(state, p, times(state, ctx, e.count, e.per)) }));
+      if (dredge.some((x) => x.ways)) {
+        const n = times(state, ctx, e.count, e.per);
+        return runEffects(state, ctx, [...dredge.flatMap((x): Effect[] => x.ways ?? [{ kind: 'draw', player: x.p === ctx.controller ? 'you' : 'opponent', count: n }]), ...remaining], after, events, stackKind);
+      }
+    }
     if (isWayEffect(e)) {
       const next = runWayEffect(state, ctx, e, remaining, after, events);
       if (next === null) return null;
@@ -1609,7 +1627,7 @@ export function completePendingEffect(state: GameState, action: Extract<Action, 
   emit(events, { type: 'choiceResolved', player: pending.player, choiceId: pending.id });
   if (asked) return null;
   resume.remaining = [...more, ...resume.remaining];
-  resume.remaining = [...answerWayChoice(state, ctx, effect, action, events), ...resume.remaining];
+  resume.remaining = [...answerWayChoice(state, ctx, effect, action, events), ...answerR2Choice(state, ctx, effect, action, events), ...resume.remaining];
   // Execute the rest of the interrupted effect list.
   if (resume.remaining.length === 0) return resume.after;
   return runEffects(state, ctx, resume.remaining, resume.after, events, 'spell');
@@ -1702,6 +1720,7 @@ function updateHeldPermanents(state: GameState, events: GameEvent[]): void {
 
 export function checkStateBasedActions(state: GameState, events: GameEvent[]): void {
   refreshDerived(state);
+  r2StateChecks(state);
   if (state.arriving && processEntering(state, events)) return;
   updateHeldPermanents(state, events);
   if (state.phase !== 'play') return;

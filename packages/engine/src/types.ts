@@ -26,6 +26,8 @@ export type Keyword =
   /** Its activated abilities can't be activated (at all / unless they are mana abilities). */
   | 'noActivate' | 'noActivateNonMana'
   | 'assignsToughness' | 'umbraArmor' | 'exileIfDies'
+  /** Read by r2-amounts.ts. */
+  | 'ascend' | 'storied' | 'splitSecond' | 'phasing'
   | ParamKeyword;
 
 /**
@@ -106,6 +108,16 @@ export interface Query {
   pcmp?: 'gt' | 'lt';
   /** Target slots only: from the same graveyard as the first target. */
   one?: boolean;
+  /** Matches at least one of these as well. */
+  any?: Query[];
+  /** Total power and toughness. */
+  sizemin?: number; sizemax?: number;
+  /** Shares a creature type (or a colour, a card type) with the source. */
+  kin?: 'type' | 'color' | 'card';
+  /** Exactly these permanents. */
+  id?: string[];
+  /** Suspected; the source and the creature it is paired with; not paired. */
+  susp?: boolean; pair?: boolean; unpaired?: boolean;
 }
 export type QueryKind = `q:${string}`;
 
@@ -133,6 +145,8 @@ export type Amt =
   | { n: 'greatest' | 'total'; of: 'power' | 'toughness' | 'mv' | 'counters'; q: QueryKind }
   /** How many different names, powers or colours matching permanents have. */
   | { n: 'distinct'; of: 'name' | 'power' | 'color' | 'mv'; q: QueryKind }
+  /** Mana spent on the spell the event is about. */
+  | { n: 'castMana' }
   | { n: 'devotion'; c: Color[] } | { n: 'domain' } | { n: 'party' }
   /** Card types among cards in your graveyard. */
   | { n: 'cardTypes' }
@@ -240,6 +254,10 @@ export type Cond =
   /** The source card is in its owner's graveyard. */
   | { k: 'inGraveyard' }
   /** The remembered card is still in this zone. */
+  /** You have the city's blessing or an enduring story; the source is paired. */
+  | { k: 'honor'; name: string } | { k: 'paired' }
+  /** That object is the source itself. */
+  | { k: 'isSource'; of: AmtObject }
   | { k: 'memIn'; zone: 'library' | 'exile' | 'hand' | 'graveyard' | 'aside' }
   /** A remembered card shares a creature type with the source. */
   | { k: 'sharesType' }
@@ -395,6 +413,7 @@ export type Effect =
   /** Choose a colour, type...; "$color" and the like in the effects then stand for it. */
   | { kind: 'nameChoice'; what: EntryChoice; effects: Effect[] }
   | ZoneEffect
+  | R2Effect
   /** Top cards of your library onto the battlefield face down (cloak: with ward {2}; dread: one of the top two). */
   | { kind: 'manifest'; count: number; cloak?: boolean; dread?: boolean; /** Attach the source to it. */ attach?: boolean; per?: Amt }
   /** Cast a card now: `id`, or the source card. Free without `cost`. If it is not cast it goes to `else`. */
@@ -462,6 +481,8 @@ export interface CopyExcept {
   /** Replace the colours / creature types. */
   colors?: Color[]; onlySubtypes?: string[];
   nonlegendary?: boolean;
+  /** Has no mana cost. */
+  noCost?: boolean;
   /** Enters with this many +1/+1 counters. */
   counters?: number;
 }
@@ -513,6 +534,46 @@ export type ZoneEffect =
   | { kind: 'venture'; undercity?: boolean }
   | { kind: 'enterRoom'; dungeon: string; room: number }
   | { kind: 'initiative' };
+
+/** Keyword actions and choices of r2-amounts.ts. */
+export type R2Effect =
+  /** You may sacrifice a creature. */
+  | { kind: 'exploit' }
+  /** Say that something with a name was done (by the source, or by the player with 'none'), for abilities that watch for it. */
+  | { kind: 'keywordDone'; name: string; of?: 'none' }
+  /** The city's blessing or an enduring story, if it is earned now. */
+  | { kind: 'gainHonor'; name: string }
+  /** You may pair the source with another unpaired creature (or with the one the event is about). */
+  | { kind: 'pairUp'; other?: 'subject' }
+  | { kind: 'enlistTap' }
+  | { kind: 'suspect'; target: PermanentEffectTarget; off?: boolean }
+  | { kind: 'earthbend'; target: PermanentEffectTarget; count: number; per?: Amt }
+  | { kind: 'empowerJace'; count: number; per?: Amt }
+  /** Mana that does not empty until the combat phase or the turn ends. */
+  | { kind: 'combatMana'; mana: Color2[]; per?: Amt; until: 'endCombat' | 'turn' }
+  /** Abilities about the target that go off later ("when that creature dies this turn"); their `who` (or `other`, when it is `q:{"id":[]}`) becomes that permanent. */
+  | { kind: 'watchFor'; target: PermanentEffectTarget; triggers: TriggerDef[]; until?: 'endOfTurn' | 'yourNextTurn'; text: string }
+  /** Exile it; its owner may cast it for {2} while it stays exiled. */
+  | { kind: 'airbend'; target: PermanentEffectTarget }
+  | { kind: 'phaseOut'; target: PermanentEffectTarget }
+  /** Used by the engine: one draw that may be replaced by dredging. */
+  | { kind: 'dredgeDraw'; id: PlayerId; step?: boolean }
+  | { kind: 'endTurn' }
+  /** Sacrifice any number (with `power`, at least that much total power, or nothing happens). */
+  | { kind: 'sacrificeAnyNumber'; q: QueryKind; player?: EffectTarget; max?: number; power?: number; prompt: string; then?: Effect[]; otherwise?: Effect[] }
+  /** Choose permanents (this does not target); they are remembered. */
+  | { kind: 'chooseFromSide'; q: QueryKind; who?: EffectTarget; side?: EffectTarget; min?: number; max?: number; random?: boolean; prompt: string }
+  /** Each of those players keeps this many matching permanents and sacrifices the rest. */
+  | { kind: 'keepSome'; q: QueryKind; player: EffectTarget; count: number; per?: Amt };
+
+export type R2Op =
+  | { op: 'entry'; what: EntryChoice; perm: string }
+  | { op: 'exploit' } | { op: 'pairUp' } | { op: 'enlist' } | { op: 'pickMem' }
+  | { op: 'empower'; n: number }
+  | { op: 'dredge'; ids: string[]; step?: boolean }
+  | { op: 'sacMany'; then: Effect[]; otherwise: Effect[]; power?: number }
+  | { op: 'keep'; ids: string[] };
+
 export type TriggerEvent =
   | 'enters' | 'dies' | 'leaves' | 'toGraveyard' | 'attacks' | 'attacksAlone' | 'youAttack' | 'blocks' | 'becomesBlocked'
   | 'combatDamagePlayer' | 'damagePlayer' | 'dealtDamage' | 'upkeep' | 'endStep' | 'beginCombat'
@@ -532,7 +593,9 @@ export type TriggerEvent =
   /** Goes off whenever `when` is true and it is not already waiting to resolve. */
   | 'state'
   | 'explored' | 'coinWon'
-  | 'turnedUp';
+  | 'turnedUp'
+  /** A keyword action named by `action`: 'exploit', 'enlist', 'earthbend'... */
+  | 'keywordAction';
 
 export interface AbilityMode { text: string; targets?: TargetKind[]; effects: Effect[] }
 
@@ -582,6 +645,10 @@ export interface TriggerDef {
   nth?: number;
   /** `youAttack`: how many creatures it takes, counted as attackers are declared. */
   attackers?: { min: number; max?: number };
+  /** For `keywordAction`: which one. */
+  action?: string;
+  /** For `leaves`: only when it goes to one of these zones. */
+  dest?: ('graveyard' | 'exile' | 'hand' | 'library')[];
   /** Saga chapters this is the ability of. */
   chapters?: number[];
   text?: string;
@@ -611,7 +678,9 @@ export type StaticEffect =
   | RuleStatic
   | ReplaceStatic
   /** Activated abilities of matching permanents cost less generic mana, but at least `min` mana. */
-  | { kind: 'abilityLess'; q: QueryKind; n: number; min: number; equip?: boolean; if?: Cond };
+  | { kind: 'abilityLess'; q: QueryKind; n: number; min: number; equip?: boolean; if?: Cond }
+  /** Your triggered abilities trigger an additional time: those of permanents matching `src`, for these events, caused by something matching `ev`. */
+  | { kind: 'extraTrigger'; src?: QueryKind; ev?: QueryKind; on?: TriggerEvent[]; n?: number; if?: Cond };
 
 /** Changes what permanents are or which abilities they have (see layers.ts). */
 export interface ChangeStatic {
@@ -677,7 +746,9 @@ export type EntryChoice =
   | { c: 'type' } | { c: 'land' }
   | { c: 'word'; list: string[] }
   | { c: 'payLife'; n: number }
-  | { c: 'reveal'; q: QueryKind };
+  | { c: 'reveal'; q: QueryKind }
+  /** Sacrifice any number; reveal any number; the opponent may add counters; a counter for not blocking; the first chapter. */
+  | { c: 'devour'; q: QueryKind; n: number; square?: boolean } | { c: 'amplify'; n: number } | { c: 'tribute'; n: number } | { c: 'unleash' } | { c: 'readAhead'; last: number };
 
 export interface AbilityCost {
   mana?: string;
@@ -956,6 +1027,11 @@ export interface CardDef {
   exileInstead?: boolean;
   /** Further counters it enters with. */
   moreCounters?: { name?: string; count: number; per?: Amt; if?: Cond }[];
+  /** Cost for casting it as the first card drawn in a turn; cards milled to return it from the graveyard instead of drawing. */
+  miracle?: string;
+  dredge?: number;
+  /** Other costs of ward (a mana cost is `ward`). */
+  wardPay?: Payment[];
   /** May (or with `must` does) enter as a copy of a permanent matching the query. */
   cloneOf?: { q: QueryKind; except?: CopyExcept; must?: boolean };
 }
@@ -1062,6 +1138,10 @@ export interface Permanent {
   faceDown?: 'morph' | 'manifest';
   /** Sacrificed at the next cleanup step. */
   brief?: boolean;
+  /** The creature it is paired with (soulbond). */
+  paired?: string;
+  /** On the holder of a delayed ability: the permanent it is about. */
+  watches?: string;
 }
 
 export interface PlayerState {
@@ -1084,10 +1164,16 @@ export interface PlayerState {
   experience?: number;
   prevent?: number;
   /** Exiled cards this player may play. */
-  playable?: { id: string; until: number; only?: number; free?: boolean; anyMana?: boolean; exileAfter?: boolean; castOnly?: boolean }[];
+  playable?: { id: string; until: number; only?: number; free?: boolean; anyMana?: boolean; exileAfter?: boolean; castOnly?: boolean; /** Mana paid instead of the mana cost. */ cost?: string }[];
   /** The dungeon this player is in and the room reached. */
   dungeon?: { id: string; room: number };
   dungeonsDone?: number;
+  /** The city's blessing ('blessing'), an enduring story ('story'). */
+  honors?: string[];
+  /** Mana in the pool that lasts beyond the current step. */
+  manaKept?: { c: Color2; until: 'endCombat' | 'turn' }[];
+  /** Permanents phased out while this player controlled them; `with` is the one that took them along. */
+  phased?: { perm: Permanent; with: string }[];
   /** Exiled cards waiting to be cast. Foretold ones are face down. */
   aside?: Record<string, AsideCard>;
 }
@@ -1205,7 +1291,8 @@ export type ChoiceEffect =
   /** A choice as a permanent enters (`perm`), or one inside a resolving effect. */
   | { kind: 'entry'; player: PlayerId; what: EntryChoice; values: string[]; perm?: string; effects?: Effect[] }
   | { kind: 'counterUnlessPay'; player: PlayerId; spellId: string; amount: number; cost: string }
-  | { kind: 'zone'; player: PlayerId; e: ZoneEffect; op: ZoneOp };
+  | { kind: 'zone'; player: PlayerId; e: ZoneEffect; op: ZoneOp }
+  | { kind: 'r2'; player: PlayerId; op: R2Op };
 
 /** What is being decided in a zone effect's choice. `good`: taking more is good for the chooser. */
 export type ZoneOp =
@@ -1334,13 +1421,15 @@ export interface GameState {
   lastCast?: Partial<Record<PlayerId, number>>;
   /** Definitions of permanents changed by continuous effects or choices (see layers.ts). Never mutated, only replaced. */
   derived?: Record<string, CardDef>;
+  /** The turn ends as soon as the current effect is done. */
+  turnEnding?: boolean;
   /** Choices still to be made for permanents that just entered. */
   entering?: { perm: string; what: EntryChoice }[];
   clock?: number;
   /** Cards exiled with a permanent, for its abilities that refer to them. */
   linked?: Record<string, string[]>;
   /** Things that happened this turn. */
-  turnFacts?: { counts?: Record<string, number>; discarded?: string[]; hit?: Partial<Record<PlayerId, string[]>>; died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[]; tally?: Record<string, number>; hurtBy?: Record<string, string[]>; spells?: Partial<Record<PlayerId, string[]>>; playedFrom?: string[] };
+  turnFacts?: { drewFirst?: PlayerId[]; counts?: Record<string, number>; discarded?: string[]; hit?: Partial<Record<PlayerId, string[]>>; died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[]; tally?: Record<string, number>; hurtBy?: Record<string, string[]>; spells?: Partial<Record<PlayerId, string[]>>; playedFrom?: string[] };
 }
 
 export interface GameConfig {
@@ -1388,6 +1477,7 @@ export type GameEvent =
   | { type: 'dieRolled'; player: PlayerId; sides: number; result: number }
   | { type: 'voted'; player: PlayerId; option: string }
   | { type: 'explored'; player: PlayerId; permanentId: string }
+  | { type: 'keywordAction'; player: PlayerId; name: string; permanentId?: string; other?: string; amount?: number }
   | { type: 'spellCopied'; player: PlayerId; card: string; stackId: string }
   | { type: 'dungeonRoom'; player: PlayerId; dungeon: string; room: string }
   | { type: 'scryed'; player: PlayerId; count: number; surveil?: boolean }

@@ -1,0 +1,552 @@
+// Keyword actions and other rules that belong to no larger family: exploit, enlist, soulbond, devour, tribute, amplify,
+// ascend, suspect, earthbend, airbend, phasing, miracle, dredge, split second, abilities that watch one permanent, and
+// "triggers an additional time". Everything here is plain state; nothing is stored while no such card is in play.
+import type {
+  AfterEffect, CardDef, ChoiceEffect, Color2, Effect, EffectCtx, EntryChoice, GameEvent, GameState, Permanent, PlayerId, Query, R2Effect, R2Op, TriggerDef, TriggerEvent,
+} from './types.js';
+import { checkCond, defOf, effectivePower, effectiveToughness, evalAmt, findPermanent, hasKeyword, opponentOf, parseQuery, permMatches, permsMatching } from './core.js';
+import { putCounters } from './amounts.js';
+import {
+  drawCards, movePermToZone, putCardOntoBattlefield, refs, requestChoice, resolvePermanentTargets, resolvePlayerTargets, sacrificePermanent, setPool, tapPerm,
+} from './effects.js';
+import { CREATURE_TYPES } from './creature-types.js';
+import { refreshDerived } from './layers.js';
+import { endAnimation } from './walkers.js';
+import { graveyardOf } from './replace.js';
+import { nextRandom } from './rng.js';
+
+const PLAYERS = ['p1', 'p2'] as const;
+export const R2_EFFECTS = [
+  'exploit', 'keywordDone', 'gainHonor', 'pairUp', 'enlistTap', 'suspect', 'earthbend', 'empowerJace', 'combatMana', 'watchFor', 'airbend', 'phaseOut', 'dredgeDraw', 'endTurn', 'sacrificeAnyNumber',
+  'chooseFromSide', 'keepSome',
+] as const;
+export const isR2Effect = (e: Effect): e is R2Effect => (R2_EFFECTS as readonly string[]).includes(e.kind);
+
+const isCreature = (state: GameState, p: Permanent): boolean => defOf(state, p.id).cardTypes.includes('creature');
+const nameOf = (state: GameState, id: string | undefined): string => (id && state.cardOf[id] ? defOf(state, id).name : 'It');
+
+/** Something with a name was done: exploiting, enlisting, bending... */
+export function keywordEvent(events: GameEvent[], player: PlayerId, name: string, permanentId?: string, other?: string, amount?: number): void {
+  events.push({ type: 'keywordAction', player, name, ...(permanentId ? { permanentId } : {}), ...(other ? { other } : {}), ...(amount !== undefined ? { amount } : {}) });
+}
+
+// ---------------------------------------------------------------------------
+// Soulbond
+// ---------------------------------------------------------------------------
+
+/** The creature this one is paired with, as long as one player controls both. */
+export function partnerOf(state: GameState, perm: Permanent): Permanent | undefined {
+  if (!perm.paired) return undefined;
+  const other = findPermanent(state, perm.paired)?.perm;
+  return other && other.paired === perm.id && other.controller === perm.controller && isCreature(state, other) && isCreature(state, perm) ? other : undefined;
+}
+
+/** Fields of a query this file adds. */
+export function r2PermMatch(state: GameState, perm: Permanent, q: Query, player: PlayerId, sourceId: string | undefined, printed: boolean): boolean {
+  if (q.any && !q.any.some((x) => permMatches(state, perm, x, player, sourceId, printed))) return false;
+  if (q.sizemin !== undefined || q.sizemax !== undefined) {
+    const n = effectivePower(state, perm) + effectiveToughness(state, perm);
+    if (n < (q.sizemin ?? -Infinity) || n > (q.sizemax ?? Infinity)) return false;
+  }
+  if (q.kin) {
+    const from = sourceId && state.cardOf[sourceId] ? defOf(state, sourceId) : undefined;
+    if (!from || !related(from, defOf(state, perm.id), q.kin)) return false;
+  }
+  if (q.id && !q.id.includes(perm.id)) return false;
+  if (q.susp && !perm.marks?.suspected) return false;
+  if (q.pair) {
+    const me = sourceId ? findPermanent(state, sourceId)?.perm : undefined;
+    const other = me && partnerOf(state, me);
+    if (!other || (perm.id !== me.id && perm.id !== other.id)) return false;
+  }
+  if (q.unpaired && partnerOf(state, perm)) return false;
+  return true;
+}
+
+function related(a: CardDef, b: CardDef, how: 'type' | 'color' | 'card'): boolean {
+  if (how === 'color') return a.colors.some((c) => b.colors.includes(c));
+  if (how === 'card') return a.cardTypes.some((t) => b.cardTypes.includes(t));
+  const kinds = (d: CardDef): Set<string> => new Set(d.subtypes.filter((s) => CREATURE_TYPES.includes(s)));
+  const x = kinds(a), y = kinds(b), ax = a.keywords.includes('changeling'), bx = b.keywords.includes('changeling');
+  return (ax && (bx || y.size > 0)) || (bx && x.size > 0) || [...x].some((s) => y.has(s));
+}
+
+// ---------------------------------------------------------------------------
+// Choices as a permanent enters
+// ---------------------------------------------------------------------------
+
+type R2Entry = Extract<EntryChoice, { c: 'devour' | 'amplify' | 'tribute' | 'unleash' | 'readAhead' }>;
+export const isR2Entry = (w: EntryChoice): w is R2Entry => ['devour', 'amplify', 'tribute', 'unleash', 'readAhead'].includes(w.c);
+
+/** Ask (or settle at once) one of these choices. True while an answer is awaited. */
+export function askR2Entry(state: GameState, perm: Permanent, what: R2Entry, events: GameEvent[]): boolean {
+  const me = perm.controller;
+  const name = nameOf(state, perm.id);
+  const ask = (player: PlayerId, opts: Omit<Parameters<typeof requestChoice>[2], 'resume' | 'player'>): true => {
+    requestChoice(state, events, { ...opts, player, resume: { effect: { kind: 'r2', player, op: { op: 'entry', what, perm: perm.id } }, ctx: { controller: me, sourceId: perm.id, targets: [] }, remaining: [], after: 'none' } });
+    return true;
+  };
+  switch (what.c) {
+    case 'devour': {
+      const ids = permsMatching(state, what.q, me, perm.id).filter((x) => x.controller === me && x.id !== perm.id).map((x) => x.id);
+      return ids.length > 0 && ask(me, { kind: 'cards', purpose: 'devour', zone: 'battlefield', prompt: `${name}: sacrifice any number of these. It enters with ${what.n} +1/+1 counters for each.`, candidates: refs(state, ids), min: 0, max: ids.length });
+    }
+    case 'amplify': {
+      const own = defOf(state, perm.id);
+      const kinds = own.subtypes;
+      const ids = state.players[me].hand.filter((id) => { const d = defOf(state, id); return d.cardTypes.includes('creature') && (d.keywords.includes('changeling') || own.keywords.includes('changeling') || d.subtypes.some((s) => kinds.includes(s))); });
+      return ids.length > 0 && ask(me, { kind: 'cards', purpose: 'amplify', zone: 'hand', prompt: `${name}: reveal any number of these cards. It enters with ${what.n} +1/+1 counters for each.`, candidates: refs(state, ids), min: 0, max: ids.length });
+    }
+    case 'tribute': return ask(opponentOf(me), { kind: 'yesNo', purpose: 'tribute', prompt: `Tribute: put ${what.n} +1/+1 counters on ${name}? If you don't, its ability triggers.` });
+    case 'unleash': return ask(me, { kind: 'yesNo', purpose: 'unleash', prompt: `Unleash: have ${name} enter with a +1/+1 counter? It can't block as long as it has one.` });
+    case 'readAhead': return ask(me, { kind: 'option', purpose: 'readAhead', prompt: `${name}: choose the chapter to start with. Earlier chapters are skipped.`, options: Array.from({ length: what.last }, (_, i) => `Chapter ${i + 1}`) });
+  }
+}
+
+function resolveR2Entry(state: GameState, perm: Permanent, what: R2Entry, answer: Answer, events: GameEvent[]): void {
+  switch (what.c) {
+    case 'devour': {
+      const gone = answer.selected.map((id) => findPermanent(state, id)?.perm).filter((x): x is Permanent => !!x);
+      for (const x of gone) sacrificePermanent(state, x, events);
+      if (gone.length) (perm.counters ??= {}).devoured = gone.length;
+      putCounters(state, perm, '+1', gone.length * (what.square ? gone.length : what.n), events);
+      return;
+    }
+    case 'amplify':
+      if (answer.selected.length) events.push({ type: 'cardsRevealed', player: perm.controller, cards: answer.selected.map((id) => state.cardOf[id] ?? id) });
+      putCounters(state, perm, '+1', answer.selected.length * what.n, events);
+      return;
+    case 'tribute':
+      if (answer.yes) { putCounters(state, perm, '+1', what.n, events); (perm.counters ??= {}).tribute = 1; }
+      return;
+    case 'unleash':
+      if (answer.yes) putCounters(state, perm, '+1', 1, events);
+      return;
+    case 'readAhead': {
+      const n = answer.option + 1;
+      (perm.counters ??= {}).lore = n;
+      events.push({ type: 'countReached', player: perm.controller, permanentId: perm.id, card: defOf(state, perm.id).id, name: 'lore', from: n - 1, to: n });
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Effects
+// ---------------------------------------------------------------------------
+
+const JACE: CardDef = {
+  id: 'token:Jace', name: 'Jace Token', manaCost: null, manaValue: 0, colors: ['U'], typeLine: 'Token Planeswalker - Jace', cardTypes: ['planeswalker'], supertypes: [], subtypes: ['Jace'],
+  keywords: [], oracleText: '−1: Surveil 1.\n−3: Draw a card.', isToken: true, tokenColors: ['U'], loyalty: 0,
+  activated: [
+    { name: '−1: Surveil 1', cost: { loyalty: -1 }, sorcery: true, effects: [{ kind: 'scry', player: 'you', count: 1, surveil: true }] },
+    { name: '−3: Draw a card', cost: { loyalty: -3 }, sorcery: true, effects: [{ kind: 'draw', player: 'you', count: 1 }] },
+  ],
+};
+
+interface Answer { selected: string[]; yes: boolean; option: number }
+
+/** An emblem-like holder for an ability that watches one permanent ("when that creature dies this turn"). */
+function watch(state: GameState, player: PlayerId, perm: Permanent, e: Extract<R2Effect, { kind: 'watchFor' }>, from: string | undefined): void {
+  const cardId = `watch:${perm.id}:${from ? state.cardOf[from] : ''}:${e.text}`;
+  const q = `q:${JSON.stringify({ id: [perm.id] })}` as const;
+  const src = from ? state.cardDefs[state.cardOf[from] ?? ''] : undefined;
+  state.cardDefs[cardId] ??= {
+    id: cardId, name: src?.name ?? 'Effect', manaCost: null, manaValue: 0, colors: src?.colors ?? [], typeLine: 'Effect', cardTypes: [], supertypes: [], subtypes: [], keywords: [], oracleText: e.text, isToken: true,
+    ...(src ? { art: src.art ?? src.id } : {}), triggers: e.triggers.map((t): TriggerDef => (t.other === 'q:{"id":[]}' ? { ...t, other: q } : { ...t, who: q })),
+  };
+  const id = `k${state.nextInstance++}`;
+  state.cardOf[id] = cardId;
+  (state.players[player].emblems ??= []).push({
+    id, owner: player, controller: player, tapped: false, summoningSick: false, enteredTurn: state.turn, damage: 0, plus1Counters: 0, attachments: [], watches: perm.id,
+    ...(e.until ? { lasting: { card: cardId, until: e.until === 'endOfTurn' ? 'endOfTurn' : player } } : {}),
+  });
+}
+
+/** Watchers whose permanent has left are done. */
+export function dropWatchers(state: GameState): void {
+  for (const p of PLAYERS) {
+    const ps = state.players[p];
+    if (!ps.emblems?.some((x) => x.watches)) continue;
+    ps.emblems = ps.emblems.filter((x) => !x.watches || findPermanent(state, x.watches));
+    if (!ps.emblems.length) delete ps.emblems;
+  }
+}
+
+export function runR2Effect(state: GameState, ctx: EffectCtx, e: R2Effect, remaining: Effect[], after: AfterEffect, events: GameEvent[]): Effect[] | null {
+  const me = ctx.controller;
+  const targets = (t: string): Permanent[] => resolvePermanentTargets(state, ctx, t);
+  const ask = (player: PlayerId, op: R2Op, opts: Omit<Parameters<typeof requestChoice>[2], 'resume' | 'player'>): null => {
+    requestChoice(state, events, { ...opts, player, resume: { effect: { kind: 'r2', player, op }, ctx, remaining, after } });
+    return null;
+  };
+  switch (e.kind) {
+    case 'exploit': {
+      const ids = state.players[me].battlefield.filter((x) => isCreature(state, x)).map((x) => x.id);
+      if (!ids.length) return [];
+      return ask(me, { op: 'exploit' }, { kind: 'cards', purpose: 'exploit', zone: 'battlefield', prompt: `Exploit: you may sacrifice a creature.`, candidates: refs(state, ids), min: 0, max: 1 });
+    }
+    case 'keywordDone':
+      keywordEvent(events, me, e.name, e.of === 'none' ? undefined : ctx.sourceId, undefined, ctx.amount);
+      return [];
+    case 'gainHonor':
+      checkHonors(state, me, [e.name]);
+      return [];
+    case 'pairUp': {
+      const self = ctx.sourceId ? findPermanent(state, ctx.sourceId)?.perm : undefined;
+      if (!self || self.controller !== me || !isCreature(state, self) || partnerOf(state, self)) return [];
+      const free = state.players[me].battlefield.filter((x) => x.id !== self.id && isCreature(state, x) && !partnerOf(state, x) && (!e.other || x.id === ctx.subject));
+      if (!free.length) return [];
+      return ask(me, { op: 'pairUp' }, { kind: 'cards', purpose: 'pairUp', zone: 'battlefield', prompt: `Soulbond: you may pair ${nameOf(state, self.id)} with another unpaired creature.`, candidates: refs(state, free.map((x) => x.id)), min: 0, max: 1 });
+    }
+    case 'enlistTap': {
+      const ids = state.players[me].battlefield.filter((x) => x.id !== ctx.sourceId && isCreature(state, x) && !x.tapped && !state.combat?.attackers.includes(x.id) && (!x.summoningSick || hasKeyword(state, x, 'haste'))).map((x) => x.id);
+      if (!ids.length) return [];
+      return ask(me, { op: 'enlist' }, { kind: 'cards', purpose: 'enlist', zone: 'battlefield', prompt: `Enlist: you may tap a nonattacking creature to add its power to ${nameOf(state, ctx.sourceId)}'s until end of turn.`, candidates: refs(state, ids), min: 0, max: 1 });
+    }
+    case 'suspect':
+      for (const perm of targets(e.target)) {
+        if (e.off) { if (perm.marks?.suspected) delete perm.marks.suspected; } else if (isCreature(state, perm)) (perm.marks ??= {}).suspected = 1;
+      }
+      return [];
+    case 'earthbend': {
+      const n = Math.max(0, e.count * evalAmt(state, e.per, ctx));
+      for (const perm of targets(e.target)) {
+        return [
+          { kind: 'animate', target: e.target, power: 0, toughness: 0, keywords: ['haste'], duration: 'permanent' },
+          { kind: 'addCounters', target: e.target, count: n },
+          { kind: 'watchFor', target: e.target, text: `When ${nameOf(state, perm.id)} dies or is exiled, return it to the battlefield tapped.`, triggers: [{ on: 'leaves', dest: ['graveyard', 'exile'], effects: [{ kind: 'place', what: 'subject', to: 'battlefield', how: { tapped: true } }], text: 'Return it to the battlefield tapped' }] },
+          { kind: 'keywordDone', name: 'earthbend', of: 'none' },
+        ];
+      }
+      return [];
+    }
+    case 'empowerJace': {
+      const n = Math.max(0, e.count * evalAmt(state, e.per, ctx));
+      const own = (): Permanent[] => state.players[me].battlefield.filter((x) => x.isToken && defOf(state, x.id).subtypes.includes('Jace'));
+      if (!own().length) {
+        state.cardDefs[JACE.id] ??= JACE;
+        const id = `k${state.nextInstance++}`;
+        state.cardOf[id] = JACE.id;
+        putCardOntoBattlefield(state, id, me, { events, reason: 'token' });
+        events.push({ type: 'tokenCreated', player: me, permanentId: id, card: JACE.id });
+      }
+      const all = own();
+      if (all.length > 1) return ask(me, { op: 'empower', n }, { kind: 'cards', purpose: 'empower', zone: 'battlefield', prompt: `Empower: choose a Jace token to get ${n} loyalty counters.`, candidates: refs(state, all.map((x) => x.id)), min: 1, max: 1 });
+      if (all[0]) putCounters(state, all[0], 'loyalty', n, events);
+      keywordEvent(events, me, 'empower');
+      return [];
+    }
+    case 'combatMana': {
+      const n = Math.max(0, evalAmt(state, e.per, ctx));
+      const units: Color2[] = Array.from({ length: n }, () => e.mana).flat();
+      if (!units.length) return [];
+      const ps = state.players[me];
+      setPool(state, me, [...(ps.mana ?? []), ...units]);
+      (ps.manaKept ??= []).push(...units.map((c) => ({ c, until: e.until })));
+      return [];
+    }
+    case 'watchFor':
+      for (const perm of targets(e.target)) watch(state, me, perm, e, ctx.sourceId ?? ctx.card);
+      return [];
+    case 'airbend': {
+      let any = false;
+      for (const perm of targets(e.target)) {
+        const moved = movePermToZone(state, perm.id, 'exile', events, { reason: 'exile' });
+        any = true;
+        if (moved && !moved.wasToken && moved.to === 'exile') (state.players[moved.owner].playable ??= []).push({ id: perm.id, until: 1e9, castOnly: true, cost: '{2}' });
+      }
+      if (any) keywordEvent(events, me, 'airbend');
+      return [];
+    }
+    case 'phaseOut':
+      for (const perm of targets(e.target)) phaseOut(state, perm);
+      return [];
+    case 'dredgeDraw': {
+      const p = e.id;
+      const ways = dredgers(state, p);
+      if (!ways.length) { drawCards(state, p, 1, events, e.step); return []; }
+      return ask(p, { op: 'dredge', ids: ways, ...(e.step ? { step: true } : {}) }, {
+        kind: 'option', purpose: 'dredge', prompt: 'You would draw a card.', options: ['Draw a card', ...ways.map((id) => `Dredge ${defOf(state, id).dredge}: mill ${defOf(state, id).dredge} and return ${nameOf(state, id)} to hand`)],
+      });
+    }
+    case 'endTurn':
+      for (const item of state.stack.splice(0)) {
+        if (item.kind !== 'spell' || item.copy) continue;
+        state.players[item.owner ?? item.controller].exile.push(item.card);
+        events.push({ type: 'cardsMoved', player: item.owner ?? item.controller, cards: [state.cardOf[item.card] ?? item.card], from: 'stack', to: 'exile', count: 1 });
+      }
+      // The spell that says so is exiled as well.
+      if (ctx.card) for (const p of PLAYERS) {
+        const at = state.players[p].graveyard.indexOf(ctx.card);
+        if (at >= 0) { state.players[p].graveyard.splice(at, 1); state.players[p].exile.push(ctx.card); }
+      }
+      delete state.triggerQueue;
+      state.turnEnding = true;
+      return [];
+    case 'sacrificeAnyNumber': {
+      const p = resolvePlayerTargets(state, ctx, e.player ?? 'you')[0];
+      if (!p) return [];
+      const ids = permsMatching(state, e.q, p, ctx.sourceId).filter((x) => x.controller === p).map((x) => x.id);
+      const max = Math.min(ids.length, e.max ?? ids.length);
+      ctx.paid = [];
+      if (!max) return e.otherwise ?? [];
+      return ask(p, { op: 'sacMany', then: e.then ?? [], otherwise: e.otherwise ?? [], ...(e.power !== undefined ? { power: e.power } : {}) }, { kind: 'cards', purpose: 'sacMany', zone: 'battlefield', prompt: e.prompt, candidates: refs(state, ids), min: 0, max });
+    }
+    case 'chooseFromSide': {
+      const who = resolvePlayerTargets(state, ctx, e.who ?? 'you')[0];
+      if (!who) return [];
+      const ids = permsMatching(state, e.q, me, ctx.sourceId).filter((x) => !e.side || resolvePlayerTargets(state, ctx, e.side).includes(x.controller)).map((x) => x.id);
+      ctx.mem = [];
+      if (!ids.length) return [];
+      const max = Math.min(ids.length, e.max ?? 1), min = Math.min(ids.length, e.min ?? max);
+      if (e.random) { ctx.mem = [ids[Math.floor(nextRandom(state) * ids.length)]!]; return []; }
+      if (ids.length === min) { ctx.mem = ids; return []; }
+      return ask(who, { op: 'pickMem' }, { kind: 'cards', purpose: 'pick', zone: 'battlefield', prompt: e.prompt, candidates: refs(state, ids), min, max });
+    }
+    case 'keepSome': {
+      const p = resolvePlayerTargets(state, ctx, e.player)[0];
+      if (!p) return [];
+      const rest = resolvePlayerTargets(state, ctx, e.player).slice(1).map((x): Effect => ({ ...e, player: x === me ? 'you' : 'opponent' }));
+      const ids = permsMatching(state, e.q, me, ctx.sourceId).filter((x) => x.controller === p).map((x) => x.id);
+      const n = Math.max(0, e.count * evalAmt(state, e.per, ctx));
+      if (ids.length <= n) return rest;
+      if (n === 0) { for (const id of ids) { const x = findPermanent(state, id)?.perm; if (x) sacrificePermanent(state, x, events); } return rest; }
+      remaining.unshift(...rest);
+      return ask(p, { op: 'keep', ids }, { kind: 'cards', purpose: 'keep', zone: 'battlefield', prompt: `Choose ${n} to keep; you sacrifice the rest.`, candidates: refs(state, ids), min: n, max: n });
+    }
+  }
+}
+
+/** Take in an answer; returns effects to run before the rest. */
+export function answerR2Choice(state: GameState, ctx: EffectCtx, effect: ChoiceEffect, action: { selected?: string[]; yes?: boolean; option?: number }, events: GameEvent[]): Effect[] {
+  if (effect.kind !== 'r2') return [];
+  const answer: Answer = { selected: action.selected ?? [], yes: action.yes === true, option: action.option ?? 0 };
+  const { op } = effect;
+  const perm = (id: string | undefined): Permanent | undefined => (id ? findPermanent(state, id)?.perm : undefined);
+  switch (op.op) {
+    case 'entry': {
+      const x = perm(op.perm);
+      if (x && isR2Entry(op.what)) resolveR2Entry(state, x, op.what, answer, events);
+      return [];
+    }
+    case 'exploit': {
+      const x = perm(answer.selected[0]);
+      if (!x) return [];
+      ctx.paid = [x.id];
+      sacrificePermanent(state, x, events);
+      keywordEvent(events, ctx.controller, 'exploit', ctx.sourceId, x.id);
+      return [];
+    }
+    case 'pairUp': {
+      const self = perm(ctx.sourceId), x = perm(answer.selected[0]);
+      if (!self || !x) return [];
+      self.paired = x.id;
+      x.paired = self.id;
+      refreshDerived(state);
+      keywordEvent(events, ctx.controller, 'pair', self.id, x.id);
+      return [];
+    }
+    case 'enlist': {
+      const self = perm(ctx.sourceId), x = perm(answer.selected[0]);
+      if (!x) return [];
+      const n = Math.max(0, effectivePower(state, x));
+      tapPerm(state, x, events);
+      if (self) (self.modifiers ??= []).push({ power: n, toughness: 0, expires: 'endOfTurn' });
+      keywordEvent(events, ctx.controller, 'enlist', ctx.sourceId, x.id);
+      return [];
+    }
+    case 'empower': {
+      const x = perm(answer.selected[0]);
+      if (x) putCounters(state, x, 'loyalty', op.n, events);
+      keywordEvent(events, ctx.controller, 'empower');
+      return [];
+    }
+    case 'dredge': {
+      const id = op.ids[answer.option - 1];
+      const ps = state.players[effect.player];
+      const n = id ? defOf(state, id).dredge ?? 0 : 0;
+      if (!id || !ps.graveyard.includes(id) || ps.library.length < n) { drawCards(state, effect.player, 1, events, op.step); return []; }
+      const milled = ps.library.splice(0, n);
+      for (const c of milled) graveyardOf(state, effect.player, c).push(c);
+      events.push({ type: 'cardsMoved', player: effect.player, cards: milled.map((c) => state.cardOf[c] ?? c), from: 'library', to: 'graveyard', count: milled.length });
+      ps.graveyard.splice(ps.graveyard.indexOf(id), 1);
+      ps.hand.push(id);
+      events.push({ type: 'cardsMoved', player: effect.player, cards: [state.cardOf[id] ?? id], from: 'graveyard', to: 'hand', count: 1 });
+      return [];
+    }
+    case 'sacMany': {
+      const gone = answer.selected.map(perm).filter((x): x is Permanent => !!x);
+      if (op.power !== undefined && gone.reduce((n, x) => n + Math.max(0, effectivePower(state, x)), 0) < op.power) return op.otherwise;
+      if (!gone.length) return op.otherwise;
+      ctx.paid = gone.map((x) => x.id);
+      for (const x of gone) sacrificePermanent(state, x, events);
+      return op.then;
+    }
+    case 'pickMem':
+      ctx.mem = answer.selected;
+      return [];
+    case 'keep':
+      for (const id of op.ids) if (!answer.selected.includes(id)) { const x = perm(id); if (x) sacrificePermanent(state, x, events); }
+      return [];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Ascend and storied
+// ---------------------------------------------------------------------------
+
+const EARNED: Record<string, (state: GameState, p: PlayerId) => boolean> = {
+  blessing: (state, p) => state.players[p].battlefield.length >= 10,
+  story: (state, p) => state.players[p].battlefield.filter((x) => { const d = defOf(state, x.id); return d.cardTypes.includes('artifact') || d.supertypes.includes('legendary') || d.subtypes.includes('Saga'); }).length >= 3,
+};
+
+function checkHonors(state: GameState, p: PlayerId, names: readonly string[]): boolean {
+  let got = false;
+  for (const name of names) if (!state.players[p].honors?.includes(name) && EARNED[name]?.(state, p)) { (state.players[p].honors ??= []).push(name); got = true; }
+  return got;
+}
+
+/** Part of the state-based checks: permanents with ascend or storied give their designation as soon as it is earned. */
+export function r2StateChecks(state: GameState): boolean {
+  let changed = false;
+  for (const p of PLAYERS) {
+    const names = new Set<string>();
+    for (const x of state.players[p].battlefield) { const k = defOf(state, x.id).keywords; if (k.includes('ascend')) names.add('blessing'); if (k.includes('storied')) names.add('story'); }
+    if (names.size && checkHonors(state, p, [...names])) changed = true;
+  }
+  if (changed) refreshDerived(state);
+  return changed;
+}
+
+// ---------------------------------------------------------------------------
+// Mana that lasts, split second, extra triggers, miracle, dredge
+// ---------------------------------------------------------------------------
+
+/** Empty the mana pools as a step ends, except mana that lasts longer. `leaving`: the step that ends. */
+export function emptyPools(state: GameState, leaving: string): void {
+  for (const p of PLAYERS) {
+    const ps = state.players[p];
+    const pool = ps.mana ?? [];
+    delete ps.mana;
+    if (!ps.manaKept) continue;
+    const kept: { c: Color2; until: 'endCombat' | 'turn' }[] = [];
+    const left = [...pool];
+    for (const m of ps.manaKept) {
+      const at = left.indexOf(m.c);
+      if (at < 0) continue;
+      left.splice(at, 1);
+      if (m.until === 'endCombat' && (leaving === 'endCombat' || leaving === 'main2' || leaving === 'end')) continue;
+      kept.push(m);
+    }
+    if (kept.length) { ps.mana = kept.map((m) => m.c); ps.manaKept = kept; } else delete ps.manaKept;
+  }
+}
+
+/** A spell with split second is waiting to resolve: nothing but mana abilities may be used. */
+export const splitSecond = (state: GameState): boolean => state.stack.some((x) => x.kind === 'spell' && defOf(state, x.card).keywords.includes('splitSecond'));
+
+/** How many more times this triggered ability triggers. */
+export function extraTimes(state: GameState, source: Permanent, on: TriggerEvent, subject: string | undefined): number {
+  let n = 0;
+  for (const p of PLAYERS) for (const x of state.players[p].battlefield) for (const st of defOf(state, x.id).static ?? []) {
+    if (st.kind !== 'extraTrigger' || p !== source.controller || (st.on && !st.on.includes(on)) || !checkCond(state, st.if, { controller: p, sourceId: x.id, targets: [] })) continue;
+    if (st.src && !permMatches(state, source, parseQuery(st.src), p, x.id)) continue;
+    if (st.ev) {
+      const what = subject ? findPermanent(state, subject)?.perm ?? state.left?.[subject]?.perm : undefined;
+      if (!what || !permMatches(state, what, parseQuery(st.ev), p, x.id)) continue;
+    }
+    n += st.n ?? 1;
+  }
+  return n;
+}
+
+/** The first card a player draws each turn may have miracle. Called as cards are drawn. */
+export function noteFirstDraw(state: GameState, player: PlayerId, drawn: readonly string[]): void {
+  if (!drawn.length || state.phase !== 'play') return;
+  const facts = (state.turnFacts ??= {});
+  if (facts.drewFirst?.includes(player)) return;
+  (facts.drewFirst ??= []).push(player);
+  const id = drawn[0]!;
+  const cost = defOf(state, id).miracle;
+  if (cost === undefined) return;
+  (state.triggerQueue ??= []).push({ controller: player, source: id, text: `Miracle ${cost}`, targets: [], chosen: [], effects: [{ kind: 'castNow', id, cost }] });
+}
+
+function dredgers(state: GameState, p: PlayerId): string[] {
+  const ps = state.players[p];
+  return ps.graveyard.filter((id) => { const n = defOf(state, id).dredge; return n !== undefined && ps.library.length >= n; });
+}
+
+/** Draws by this player that could be replaced by dredging, one at a time; null when there is nothing to ask. */
+export function dredgeDraws(state: GameState, p: PlayerId, count: number, step = false): Effect[] | null {
+  if (count <= 0 || !state.players[p].graveyard.some((id) => defOf(state, id).dredge !== undefined) || !dredgers(state, p).length) return null;
+  return Array.from({ length: Math.min(count, 60) }, () => ({ kind: 'dredgeDraw', id: p, ...(step ? { step: true } : {}) }));
+}
+
+// ---------------------------------------------------------------------------
+// Phasing
+// ---------------------------------------------------------------------------
+
+/** Take a permanent (with everything attached to it) out of the game until its controller's next untap step. */
+export function phaseOut(state: GameState, perm: Permanent): void {
+  const group: Permanent[] = [];
+  const grab = (x: Permanent): void => {
+    if (group.includes(x)) return;
+    group.push(x);
+    for (const id of x.attachments) { const a = findPermanent(state, id)?.perm; if (a) grab(a); }
+  };
+  grab(perm);
+  const owner = perm.controller;
+  if (perm.attachedTo) {
+    // On its own it stays attached to the same object; that object no longer sees it.
+    const host = findPermanent(state, perm.attachedTo)?.perm;
+    if (host) host.attachments = host.attachments.filter((x) => x !== perm.id);
+  }
+  for (const x of group) {
+    const list = state.players[x.controller].battlefield;
+    list.splice(list.indexOf(x), 1);
+    if (state.combat) { state.combat.attackers = state.combat.attackers.filter((id) => id !== x.id); delete state.combat.blocks[x.id]; }
+  }
+  (state.players[owner].phased ??= []).push(...group.map((x) => ({ perm: x, with: perm.id })));
+  refreshDerived(state);
+}
+
+/** As the untap step begins: phased-out permanents return, and those with phasing phase out. */
+export function phasingStep(state: GameState, player: PlayerId): void {
+  const back = state.players[player].phased;
+  const leaving = state.players[player].battlefield.filter((x) => hasKeyword(state, x, 'phasing'));
+  if (!back && !leaving.length) return;
+  delete state.players[player].phased;
+  for (const x of leaving) if (findPermanent(state, x.id)) phaseOut(state, x);
+  for (const { perm } of back ?? []) {
+    if (perm.modifiers) { perm.modifiers = perm.modifiers.filter((m) => m.expires !== 'endOfTurn'); if (!perm.modifiers.length) delete perm.modifiers; }
+    delete perm.changes;
+    delete perm.regen;
+    delete perm.prevent;
+    perm.damage = 0;
+    delete perm.deathtouchDamage;
+    if (perm.controlReturnsTo) { perm.controller = perm.controlReturnsTo; delete perm.controlReturnsTo; }
+    if (perm.lasting?.until === 'endOfTurn') delete perm.lasting;
+    endAnimation(state, perm);
+    state.players[perm.controller].battlefield.push(perm);
+  }
+  for (const { perm } of back ?? []) if (perm.attachedTo) {
+    const host = findPermanent(state, perm.attachedTo)?.perm;
+    if (!host) delete perm.attachedTo;
+    else if (!host.attachments.includes(perm.id)) host.attachments.push(perm.id);
+  }
+  refreshDerived(state);
+}
+
+/** How much mana was spent on a spell, which may have left the stack. */
+export function manaOfSpell(state: GameState, card: string | undefined): number {
+  const item = card ? state.stack.find((x) => x.kind === 'spell' && x.card === card) ?? state.goneSpells?.[card] : undefined;
+  return item?.spent?.length ?? 0;
+}
+
+/** Conditions this file adds. */
+export function r2Cond(state: GameState, c: { k: 'honor'; name: string } | { k: 'paired' }, controller: PlayerId, sourceId: string | undefined): boolean {
+  if (c.k === 'honor') return !!state.players[controller].honors?.includes(c.name);
+  const me = sourceId ? findPermanent(state, sourceId)?.perm : undefined;
+  return !!me && !!partnerOf(state, me);
+}

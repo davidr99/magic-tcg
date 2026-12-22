@@ -11,6 +11,7 @@ import {
 import { attackTargetsError, loyaltyBlockReason, loyaltyOf, sorceryOnly } from './walkers.js';
 import { castWays, craftMaterials, faceDef, hasCastFaces, isSpecialAction, landFaces, otherCastable, timingAllows, type CastWay } from './multipart.js';
 import { countersOn } from './amounts.js';
+import { splitSecond } from './r2-amounts.js';
 import { blockCap, blockFloor, paramBlockReason } from './blocking.js';
 import { attackTax, castForbidden, castWithFlash, hasRule, paramQuery, paramsOf } from './rules.js';
 
@@ -247,7 +248,7 @@ export function inHandOrPlayable(state: GameState, player: PlayerId, id: string)
 }
 
 /** Where `player` may play or cast this card from, and on what terms (flashback aside). */
-export interface PlaySource { zone: 'hand' | 'exile' | 'graveyard' | 'library'; owner: PlayerId; free?: boolean; anyMana?: boolean; exileAfter?: boolean; castOnly?: boolean; via?: string; only?: number }
+export interface PlaySource { zone: 'hand' | 'exile' | 'graveyard' | 'library'; owner: PlayerId; free?: boolean; cost?: string; anyMana?: boolean; exileAfter?: boolean; castOnly?: boolean; via?: string; only?: number }
 export function playSource(state: GameState, player: PlayerId, id: string): PlaySource | null {
   const ps = state.players[player];
   const zone = ps.hand.includes(id) ? 'hand' : ps.graveyard.includes(id) ? 'graveyard' : ps.library[0] === id ? 'library' : null;
@@ -256,7 +257,7 @@ export function playSource(state: GameState, player: PlayerId, id: string): Play
     if (!entry) return ps.exile.includes(id) && castsSelf(state, player, id, 'exile') ? { zone: 'exile', owner: player, castOnly: true } : null;
     const owner = (['p1', 'p2'] as const).find((p) => state.players[p].exile.includes(id));
     if (!owner) return null;
-    return { zone: 'exile', owner, ...(entry.free ? { free: true } : {}), ...(entry.anyMana ? { anyMana: true } : {}), ...(entry.exileAfter ? { exileAfter: true } : {}), ...(entry.castOnly ? { castOnly: true } : {}), ...(entry.only !== undefined ? { only: entry.only } : {}) };
+    return { zone: 'exile', owner, ...(entry.free ? { free: true } : {}), ...(entry.cost !== undefined ? { cost: entry.cost } : {}), ...(entry.anyMana ? { anyMana: true } : {}), ...(entry.exileAfter ? { exileAfter: true } : {}), ...(entry.castOnly ? { castOnly: true } : {}), ...(entry.only !== undefined ? { only: entry.only } : {}) };
   }
   const from = zone === 'library' ? 'top' : zone;
   for (const { st, id: via } of playFromStatics(state, player)) {
@@ -298,7 +299,7 @@ export function castBlockReason(state: GameState, player: PlayerId, instanceId: 
   if (!inHand && !(def.cast?.flashback && state.players[player].graveyard.includes(instanceId)) && !castSources(state, player).includes(instanceId)) return 'That card is not in your hand';
   if (def.cardTypes.includes('land') && !def.cast?.morph) return 'Lands are played, not cast';
   if (requirePriority && state.priority !== player) return 'You do not have priority';
-  const stopped = castForbidden(state, player, def);
+  const stopped = castForbidden(state, player, def) ?? (splitSecond(state) ? 'A spell with split second is waiting to resolve' : null);
   if (stopped) return stopped;
   if (def.cast?.ways || def.cast?.morph) {
     // Each way of casting has its own timing.
@@ -368,6 +369,7 @@ export function activationBlockReason(state: GameState, player: PlayerId, permId
     if (ability.onceEver && perm.usedModes?.includes(-1 - idx)) return 'You can only activate this once';
   }
   if (requirePriority && state.priority !== player) return 'You do not have priority';
+  if (splitSecond(state) && !isManaAbility(ability)) return 'A spell with split second is waiting to resolve';
   if (sorceryOnly(state, player, permId, ability)) {
     if (state.activePlayer !== player) return 'You can only activate this during your own main phase';
     if (state.step !== 'main1' && state.step !== 'main2') return 'You can only activate this during your main phase';

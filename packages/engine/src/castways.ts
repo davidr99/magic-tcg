@@ -348,6 +348,7 @@ function settledCost(state: GameState, player: PlayerId, id: string, def: CardDe
   const source = usualSource(state, player, id, v, forced);
   // Free casting does not combine with another way to pay.
   if (source?.free && !v.way && !(v.kicked && !def.cast?.kicker) && !hasX(def.manaCost)) mana = bill(def, v, { cost: '' }).mana;
+  if (source?.cost !== undefined && !v.way) mana = bill(def, v, { cost: source.cost }).mana;
   let cost = adjustCost(state, player, id, costWithX(mana, v.x ?? 0), way ? changed(def, way) : def, paidNames(def, v));
   // Mana of any type may be spent on it; or it is free, though not on top of another way to pay.
   if (source?.anyMana) cost = cost.replace(/\{(?!X|\d)[^}]+\}/g, '{1}');

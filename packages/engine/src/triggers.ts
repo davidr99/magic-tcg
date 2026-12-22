@@ -13,6 +13,7 @@ import { asItWas } from './multipart.js';
 import { isCrime, momentOf, noteFacts } from './turn-facts.js';
 import { lastDef } from './layers.js';
 import { paramsOf } from './rules.js';
+import { dropWatchers, extraTimes } from './r2-amounts.js';
 
 /** How far each event list has been read. */
 const cursors = new WeakMap<GameEvent[], number>();
@@ -38,6 +39,8 @@ interface Occurrence {
   what?: string;
   /** How a spell was cast. */
   how?: { kicked?: boolean; graveyard?: boolean; notHand?: boolean };
+  /** Where it went. */
+  to?: 'graveyard' | 'exile' | 'hand' | 'library';
   /** Damage: noncombat, and who controls its source. */
   noncombat?: boolean;
   by?: PlayerId;
@@ -77,7 +80,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
   switch (e.type) {
     case 'permanentEntered': return [{ on: 'enters', subject: e.permanentId, player: e.player }];
     case 'permanentLeft': {
-      const out: Occurrence[] = [{ on: 'leaves', subject: e.permanentId, player: e.controller }];
+      const out: Occurrence[] = [{ on: 'leaves', subject: e.permanentId, player: e.controller, to: e.to }];
       if (e.to === 'graveyard') {
         out.push({ on: 'toGraveyard', subject: e.permanentId, player: e.controller });
         if ((state.left?.[e.permanentId]?.creature ?? defOf(state, e.permanentId).cardTypes.includes('creature')) || defOf(state, e.permanentId).cardTypes.includes('planeswalker')) out.push({ on: 'dies', subject: e.permanentId, player: e.controller });
@@ -192,6 +195,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
       return e.full ? [door, { ...door, nth: 3 }] : [door];
     }
     case 'explored': return [{ on: 'explored', subject: e.permanentId, player: e.player }];
+    case 'keywordAction': return [{ on: 'keywordAction', what: e.name, player: e.player, ...(e.permanentId ? { subject: e.permanentId } : {}), ...(e.other ? { other: e.other } : {}), ...(e.amount !== undefined ? { amount: e.amount } : {}) }];
     case 'coinFlipped': return e.won ? [{ on: 'coinWon', player: e.player }] : [];
     case 'spellCopied': return [{ on: 'cast', copied: true, subject: state.stack.find((x) => x.id === e.stackId)?.card, player: e.player, ...(state.cardDefs[e.card] ? { card: state.cardDefs[e.card]! } : {}) }];
     case 'turnedFaceUp': return [{ on: 'turnedUp', subject: e.permanentId, player: e.player }];
@@ -210,6 +214,11 @@ const CARD_EVENTS: TriggerEvent[] = ['cast', 'discard', 'cycle', 'gyLeave'];
 
 function matches(state: GameState, t: TriggerDef, source: Permanent, o: Occurrence): boolean {
   if (t.on !== o.on || (t.nth !== undefined && t.nth !== o.nth)) return false;
+  if (t.on === 'keywordAction') {
+    if (t.action !== o.what) return false;
+    if (!t.who) return !t.player || t.player === 'any' || (o.player === source.controller) === (t.player === 'you');
+  }
+  if (t.dest && !t.dest.includes(o.to!)) return false;
   if (o.walker && !t.walkers) return false;
   if (o.copied && !t.copies) return false;
   if (t.atPlayer && o.subject && state.combat?.targets?.[o.subject]) return false;
@@ -326,7 +335,7 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
             if (uses[`t${first}`]) continue;
             uses[`t${first}`] = 1;
           }
-          queue(state, {
+          for (let n = extraTimes(state, src, t.on, o.subject); n >= 0; n--) queue(state, {
             controller: src.controller, source: src.id, text: t.text ?? `${def.name} trigger`, targets: t.targets ?? [], chosen: [], effects: t.effects,
             ...(t.if ? { if: t.if } : {}), ...(t.upTo ? { upTo: true } : {}), ...(t.modes ? { modes: t.modes } : {}), ...(t.choose ? { choose: t.choose } : {}),
             ...(t.exert ? { exert: true, modes: [{ text: `Exert ${def.name}: ${t.text ?? ''}`, ...(t.targets ? { targets: t.targets } : {}), effects: t.effects }, { text: 'Do not exert it', effects: [] }] } : {}),
@@ -337,6 +346,7 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
     }
   }
   queueStateTriggers(state);
+  if (leftAt.size) dropWatchers(state);
 }
 
 /** "When you control no Islands, ...": goes off when true, unless it is already waiting to resolve. */
@@ -511,6 +521,10 @@ export function triggerWard(state: GameState, item: StackItem): void {
     const perm = findPermanent(state, id)?.perm;
     if (!perm || perm.controller === item.controller) continue;
     const def = defOf(state, id);
+    for (const pay of def.wardPay ?? []) queue(state, {
+      controller: perm.controller, source: id, text: 'Ward', targets: [], chosen: [item.id], subjectPlayer: item.controller,
+      effects: [{ kind: 'unless', who: 'triggerPlayer', pay, prompt: `Ward of ${def.name}: pay, or your spell or ability is countered?`, effects: [{ kind: 'counterSpell', target: 'chosen0' }] }],
+    });
     for (const cost of [...(def.ward ? [def.ward] : []), ...paramsOf(keywordsOf(state, perm), 'ward')]) queue(state, {
       controller: perm.controller, source: id, text: `Ward ${cost}`, targets: [], chosen: [item.id],
       effects: [{ kind: 'counterUnlessPay', target: 'chosen0', amount: 0, cost }],

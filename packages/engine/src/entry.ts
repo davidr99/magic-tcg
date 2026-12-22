@@ -5,6 +5,7 @@ import { CREATURE_TYPES } from './creature-types.js';
 import { loseLife, requestChoice } from './effects.js';
 import { refreshDerived, substitute } from './layers.js';
 import { hasRule } from './rules.js';
+import { askR2Entry, isR2Entry } from './r2-amounts.js';
 
 const capital = (s: string): string => s[0]!.toUpperCase() + s.slice(1);
 
@@ -31,6 +32,7 @@ export function askEntering(state: GameState, events: GameEvent[]): boolean {
     if (!perm) continue;
     const player = perm.controller;
     const name = defOf(state, id).name;
+    if (isR2Entry(what)) { if (askR2Entry(state, perm, what, events)) return true; continue; }
     const resume = (values: string[]) => ({ effect: { kind: 'entry' as const, player, what, values, perm: id }, ctx: { controller: player, sourceId: id, targets: [] }, remaining: [], after: 'none' as const });
     if (what.c === 'payLife') {
       if (state.players[player].life < what.n || hasRule(state, player, 'lifeLocked')) { perm.tapped = true; continue; }
@@ -66,7 +68,7 @@ export function resolveEntry(state: GameState, e: Extract<ChoiceEffect, { kind: 
   } else if (e.what.c === 'reveal') {
     if (yes && value) events.push({ type: 'cardsRevealed', player: e.player, cards: [state.cardOf[value] ?? value] });
     else perm.tapped = true;
-  } else if (value !== undefined) {
+  } else if (value !== undefined && !isR2Entry(e.what)) {
     perm.chosen = { ...perm.chosen, [KEY[e.what.c]]: value };
     refreshDerived(state);
     events.push({ type: 'entryChosen', player: e.player, card: state.cardOf[perm.id] ?? '', value: describeChosen(e.what.c, value) });
@@ -79,7 +81,8 @@ export function describeChosen(c: string, value: string): string {
 
 /** The effects of a "choose a colour" effect once the choice is known. */
 export function withChoice(e: Extract<ChoiceEffect, { kind: 'entry' }>, value: string): Effect[] {
-  const { c } = e.what;
-  if (c === 'payLife' || c === 'reveal') return [];
-  return JSON.parse(substitute(JSON.stringify(e.effects ?? []), { [KEY[c]]: value })) as Effect[];
+  const what = e.what;
+  const { c } = what;
+  if (c === 'payLife' || c === 'reveal' || isR2Entry(what)) return [];
+  return JSON.parse(substitute(JSON.stringify(e.effects ?? []), { [KEY[what.c as keyof typeof KEY]]: value })) as Effect[];
 }

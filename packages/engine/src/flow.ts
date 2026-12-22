@@ -19,6 +19,7 @@ import { advanceSagas, leaveStack, passDayAndNight, sacrificeFinishedSagas } fro
 import { caresAbout, collectTriggers, flushTriggers, hasUpkeepTriggers } from './triggers.js';
 import { applyLegendRule, endUntilNextTurn, isWalker } from './walkers.js';
 import { bump, markMoment } from './turn-facts.js';
+import { dredgeDraws, emptyPools, phasingStep } from './r2-amounts.js';
 
 function emit(events: GameEvent[], e: GameEvent): void {
   events.push(e);
@@ -77,6 +78,14 @@ export function settle(state: GameState, events: GameEvent[]): void {
     collectTriggers(state, events);
     if (state.phase !== 'play' || state.pending) return;
     if (applyLegendRule(state, events)) return;
+    if (state.turnEnding) {
+      delete state.turnEnding;
+      delete state.triggerQueue;
+      state.combat = null;
+      state.step = 'end';
+      cleanupStep(state, events);
+      continue;
+    }
     if (state.priority && flushTriggers(state, events)) continue;
     if (sacrificeFinishedSagas(state, events)) continue;
     if (state.step === 'combatDamage' && state.stack.length === 0) {
@@ -104,8 +113,7 @@ export function advanceStep(state: GameState, events: GameEvent[]): void {
   const prev = state.step;
   const active = state.activePlayer;
   // Unspent mana empties as each step ends.
-  delete state.players.p1.mana;
-  delete state.players.p2.mana;
+  emptyPools(state, prev);
   switch (prev) {
     case 'upkeep':
       drawAndBeginMain(state, events);
@@ -214,6 +222,7 @@ export function beginNextTurn(state: GameState, events: GameEvent[]): void {
   const ps = state.players[p];
   endUntilNextTurn(state, p);
   const untapped: GameEvent[] = [];
+  phasingStep(state, p);
   for (const perm of ps.battlefield) {
     if (perm.stunned) delete perm.stunned;
     else if (!hasKeyword(state, perm, 'doesntUntap')) untapPerm(state, perm, untapped);
@@ -247,6 +256,13 @@ function drawAndBeginMain(state: GameState, events: GameEvent[]): void {
   state.priority = p;
   // The first player skips their draw on turn 1.
   if (!(state.turn === 1 && p === state.firstPlayer) && !hasRule(state, p, 'skipDraw')) {
+    const dredge = dredgeDraws(state, p, 1, true);
+    if (dredge) {
+      state.step = 'draw';
+      emit(events, { type: 'stepChanged', player: p, step: 'draw', turn: state.turn });
+      runEffects(state, { controller: p, targets: [] }, dredge, 'none', events);
+      return;
+    }
     drawCards(state, p, 1, events, true);
   }
   // The draw step only stops the game when something triggers in it.
