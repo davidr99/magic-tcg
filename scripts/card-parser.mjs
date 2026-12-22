@@ -272,7 +272,7 @@ export function makeParser(subtypes) {
 
   /** "two target creatures" / "up to three target lands": the clause applies to each. */
   function multi(text, env) {
-    const m = text.match(/^(.*?)\b(up to )?(two|three) (other )?target (.+?)(?= (?:each )?(?:gets?|gains?|to their|to its|can't|until|from|on|onto)\b|$)(.*)$/);
+    const m = text.match(/^(.*?)\b(up to |one or )?(two|three) (other )?target (.+?)(?= (?:each )?(?:gets?|gains?|to their|to its|can't|until|from|on|onto)\b|$)(.*)$/);
     if (!m || env.targets.length || env.upTo || /\btarget\b/.test(m[1] + m[6])) return null;
     const n = num(m[3]);
     const gy = m[6].match(/^ from (your|a single|graveyards|a) ?graveyard/);
@@ -287,7 +287,7 @@ export function makeParser(subtypes) {
       if (!effs || one.targets.length !== 1 || !one.targets[0].startsWith('q:')) return null;
       out.push(...JSON.parse(JSON.stringify(effs).replaceAll('chosen0', `chosen${i}`)));
       const kind = JSON.parse(one.targets[0].slice(2));
-      env.targets.push(query({ ...kind, ...(m[4] ? { oth: true } : {}), ...(i ? { diff: true } : {}), ...(m[2] ? { opt: true } : {}) }));
+      env.targets.push(query({ ...kind, ...(m[4] ? { oth: true } : {}), ...(i ? { diff: true } : {}), ...(m[2] && (i || m[2] === 'up to ') ? { opt: true } : {}) }));
     }
     env.it = undefined;
     env.itKind = undefined;

@@ -59,7 +59,7 @@ type Stage = (typeof STAGES)[number];
 
 function inStage(st: ChangeStatic, stage: Stage): boolean {
   switch (stage) {
-    case 'types': return !!(st.types || st.addTypes || st.notTypes || st.subs || st.addSubs || st.everyCreatureType);
+    case 'types': return !!(st.types || st.addTypes || st.notTypes || st.subs || st.addSubs || st.addSups || st.everyCreatureType);
     case 'colors': return !!(st.colors || st.addColors);
     case 'abilities': return !!(st.lose || st.mana || st.activated || st.triggers || st.statics);
     case 'size': return st.power !== undefined || st.toughness !== undefined;
@@ -144,6 +144,7 @@ function applyStage(def: CardDef, { st, stamp }: Op, stage: Stage, perm: Permane
       def.subtypes = union(def.subtypes, st.addSubs);
       for (const x of st.addSubs) if (BASIC_MANA[x] && def.cardTypes.includes('land')) addMana(def, [BASIC_MANA[x]!]);
     }
+    if (st.addSups) def.supertypes = union(def.supertypes, st.addSups);
     if (st.everyCreatureType) def.keywords = union(def.keywords, ['changeling']);
     if (def.cardTypes.includes('creature')) { def.power ??= 0; def.toughness ??= 0; }
     def.typeLine = `${[...def.supertypes, ...def.cardTypes].map(cap).join(' ')}${def.subtypes.length ? ` — ${def.subtypes.join(' ')}` : ''}`;

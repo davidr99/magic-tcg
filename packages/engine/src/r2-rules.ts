@@ -1,7 +1,7 @@
 // Combat, untapping, control, phasing and turn structure beyond the basics: control and other changes that last as long as
 // something holds, goad, extra blocks, bands, extra and skipped phases, phasing, and Auras on players.
 import type {
-  ChangeStatic, Cond, Effect, EffectCtx, EffectTarget, GameEvent, GameState, Keyword, Modifier, PendingChoice, PermanentEffectTarget, Permanent, PlayerId, Query, QueryKind, Side, Step,
+  ChangeStatic, Color, Cond, Effect, EffectCtx, EffectTarget, GameEvent, GameState, Keyword, Modifier, PendingChoice, PermanentEffectTarget, Permanent, PlayerId, Query, QueryKind, Side, Step,
 } from './types.js';
 import {
   canPayMana, cardInZoneMatches, defOf, effectivePower, effectiveToughness, evalAmt, findPermanent, hasKeyword, hasSubtype, infoAbout, isCreaturePerm, isQuery,
@@ -20,10 +20,10 @@ import { possibleAttackers } from './legal.js';
 
 /**
  * What a lasting effect depends on: `by` controls the source, the source is on the battlefield, is tapped (and controlled),
- * is attached to it; it is enchanted; `by` controls it.
+ * is attached to it; it is enchanted; `by` controls it; this combat phase goes on.
  */
 export interface Hold { source: string; how: HoldHow; by?: PlayerId }
-export type HoldHow = 'controlled' | 'here' | 'tapped' | 'controlledTapped' | 'attached' | 'enchanted' | 'theirs';
+export type HoldHow = 'controlled' | 'here' | 'tapped' | 'controlledTapped' | 'attached' | 'enchanted' | 'theirs' | 'combat';
 
 export type RulesEffect =
   /** `to` (default you) gains control, for good, for a while, or for as long as `how` holds. */
@@ -31,6 +31,10 @@ export type RulesEffect =
   /** Each player gains control of the matching permanents they own. */
   | { kind: 'ownersControl'; q: QueryKind }
   | { kind: 'exchangeControl'; a: PermanentEffectTarget; b: PermanentEffectTarget }
+  /** Each player gains control of all matching permanents the other controls, until end of turn. */
+  | { kind: 'swapSides'; q: QueryKind }
+  /** Life becomes the starting life total. */
+  | { kind: 'startingLife'; player: EffectTarget }
   /** Changes that last for as long as `how` holds. */
   | { kind: 'whileHeld'; target: PermanentEffectTarget; how: HoldHow; power?: number; toughness?: number; keywords: Keyword[] } & Side
   /** Becomes something else for good, or for as long as `how` holds. */
@@ -71,6 +75,10 @@ export type RulesCond =
   /** This is the first combat phase of the turn. */
   | { k: 'inCombat' } | { k: 'afterBlocks' } | { k: 'firstCombat' }
   | { k: 'isMonarch'; who: 'opp' | 'host' }
+  /** No colour is more common among all permanents than this one. */
+  | { k: 'commonColor'; c: Color }
+  /** This is an extra turn. */
+  | { k: 'extraTurn' }
   /** The source was blocked this turn. */
   | { k: 'wasBlocked' }
   /** You (or with 'host' what this is attached to) are controlled by the player: "as long as you control enchanted creature". */
@@ -171,6 +179,8 @@ export function rulesPermMatch(state: GameState, perm: Permanent, q: Query, play
   if (q.atPl && (!state.combat?.attackers.includes(perm.id) || state.combat.targets?.[perm.id])) return false;
   if (q.lastAtk !== undefined && (!!perm.lastAttack && perm.lastAttack === state.lastTurnOf?.[perm.controller]) !== q.lastAtk) return false;
   if (q.susp && !perm.counters?.suspected) return false;
+  if (q.commonCol && !defOf(state, perm.id).colors.some((c) => commonColors(state).includes(c))) return false;
+  if (q.sameHost && (!perm.attachedTo || perm.attachedTo !== permOrLeft(state, sourceId)?.attachedTo)) return false;
   if (q.auraBy && !perm.attachments.some((id) => { const x = findPermanent(state, id)?.perm; return !!x && x.controller === player && hasSubtype(defOf(state, id), 'Aura'); })) return false;
   if (q.ptEq && effectivePower(state, perm) !== effectiveToughness(state, perm)) return false;
   if (q.cmpA) {
@@ -201,6 +211,15 @@ export function hostPlayer(state: GameState, sourceId: string | undefined): Play
   return at ? permOrLeft(state, at)?.controller : undefined;
 }
 
+const COMBAT: readonly Step[] = ['beginCombat', 'declareAttackers', 'declareBlockers', 'combatDamage', 'endCombat'];
+
+/** The most common colour among all permanents, or all that are tied for it. */
+export function commonColors(state: GameState): Color[] {
+  const n = (['W', 'U', 'B', 'R', 'G'] as const).map((c) => [c, [...state.players.p1.battlefield, ...state.players.p2.battlefield].filter((x) => defOf(state, x.id).colors.includes(c)).length] as const);
+  const most = Math.max(...n.map(([, x]) => x));
+  return most > 0 ? n.filter(([, x]) => x === most).map(([c]) => c) : [];
+}
+
 export function rulesCond(state: GameState, c: Cond, ctx: Partial<EffectCtx> & { controller: PlayerId }): boolean | undefined {
   const me = permOrLeft(state, ctx.sourceId);
   switch (c.k) {
@@ -211,9 +230,11 @@ export function rulesCond(state: GameState, c: Cond, ctx: Partial<EffectCtx> & {
     }
     case 'dungeonDone': return !!state.players[ctx.controller].dungeonsDone;
     case 'overStartLife': return state.players[ctx.controller].life >= (state.startLife ?? 20) + c.by;
-    case 'inCombat': return ['beginCombat', 'declareAttackers', 'declareBlockers', 'combatDamage', 'endCombat'].includes(state.step);
+    case 'inCombat': return COMBAT.includes(state.step);
     case 'afterBlocks': return !!state.combat?.blocksDeclared;
     case 'firstCombat': return (state.combats ?? 0) <= 1;
+    case 'commonColor': return commonColors(state).includes(c.c);
+    case 'extraTurn': return !!state.extraTurnNow;
     case 'isMonarch': return state.monarch !== undefined && state.monarch === (c.who === 'opp' ? opponentOf(ctx.controller) : hostPlayer(state, ctx.sourceId));
     case 'wasBlocked': return !!state.duels?.some(([, a]) => a === ctx.sourceId);
     case 'hostIs': return hostPlayer(state, ctx.sourceId) === (c.who === 'you' ? ctx.controller : opponentOf(ctx.controller));
@@ -236,6 +257,7 @@ export function stillHeld(state: GameState, hold: Hold, perm: Permanent): boolea
     case 'attached': return source?.attachedTo === perm.id;
     case 'enchanted': return perm.attachments.some((id) => hasSubtype(defOf(state, id), 'Aura'));
     case 'theirs': return perm.controller === hold.by;
+    case 'combat': return COMBAT.includes(state.step);
   }
 }
 const holdFor = (ctx: EffectCtx, how: HoldHow): Hold => ({ source: ctx.sourceId ?? '', how, by: ctx.controller });
@@ -356,7 +378,9 @@ export function endTurnPhased(state: GameState): void {
 export function nextPlayer(state: GameState, events: GameEvent[]): PlayerId {
   let from = state.activePlayer;
   for (let i = 0; i < 50; i++) {
-    const p = state.extraTurns?.shift() ?? opponentOf(from);
+    const extra = state.extraTurns?.shift();
+    const p = extra ?? opponentOf(from);
+    if (extra) state.extraTurnNow = true; else delete state.extraTurnNow;
     const skips = state.players[p].skips;
     if (!skips?.turn) return p;
     skips.turn--;
@@ -698,6 +722,18 @@ export function applyRulesEffect(state: GameState, ctx: EffectCtx, e: Effect, ev
       refreshDerived(state);
       break;
     }
+    case 'swapSides': {
+      const both = (['p1', 'p2'] as const).map((p) => [opponentOf(p), permsMatching(state, bindRefs(e.q, ctx), ctx.controller, ctx.sourceId).filter((x) => x.controller === p)] as const);
+      for (const [to, list] of both) for (const perm of list) takeControl(state, ctx, perm, to, { until: 'endOfTurn' }, events);
+      refreshDerived(state);
+      break;
+    }
+    case 'startingLife':
+      for (const p of resolvePlayerTargets(state, ctx, e.player)) {
+        const diff = (state.startLife ?? 20) - state.players[p].life;
+        if (diff > 0) gainLife(state, p, diff, events); else if (diff < 0) loseLife(state, p, -diff, events);
+      }
+      break;
     case 'swapSizes': {
       const b = targets(e.of)[0];
       if (!b) break;

@@ -906,7 +906,7 @@ function applyImmediateEffect(
       break;
     case 'emblem': {
       const from = ctx.sourceId ?? ctx.card;
-      for (const p of resolvePlayerTargets(state, ctx, e.player ?? 'you')) createEmblem(state, p, from ? defOf(state, from) : undefined, e, events);
+      for (const p of resolvePlayerTargets(state, ctx, e.player ?? 'you')) createEmblem(state, p, from ? defOf(state, from) : undefined, ctx.x === undefined ? e : JSON.parse(JSON.stringify(e).replaceAll('{"n":"x"}', `{"n":"const","v":${ctx.x}}`)) as typeof e, events);
       break;
     }
     case 'loseGame': {
@@ -1252,10 +1252,11 @@ export function runEffects(
       case 'asPlayer':
         ctx = { ...ctx };
         if (e.player) ctx.subjectPlayer = e.player; else delete ctx.subjectPlayer;
+        if (e.be) ctx.controller = e.be;
         break;
       case 'forPlayers': {
-        const list = resolvePlayerTargets(state, ctx, e.who).flatMap((p): Effect[] => [{ kind: 'asPlayer', player: p }, ...e.effects]);
-        return runEffects(state, ctx, [...list, { kind: 'asPlayer', ...(ctx.subjectPlayer ? { player: ctx.subjectPlayer } : {}) }, ...remaining], after, events, stackKind);
+        const list = resolvePlayerTargets(state, ctx, e.who).flatMap((p): Effect[] => [{ kind: 'asPlayer', player: p, ...(e.act ? { be: p } : {}) }, ...e.effects]);
+        return runEffects(state, ctx, [...list, { kind: 'asPlayer', ...(ctx.subjectPlayer ? { player: ctx.subjectPlayer } : {}), ...(e.act ? { be: ctx.controller } : {}) }, ...remaining], after, events, stackKind);
       }
       case 'choose': {
         const player = resolvePlayerTargets(state, ctx, e.who ?? 'you')[0];
@@ -1371,7 +1372,7 @@ export function runEffects(
 }
 
 const PICK: Record<PickAct, [string, string]> = {
-  hand: ['Return', ' to hand'], tap: ['Tap', ''], untap: ['Untap', ''], exile: ['Exile', ''], counter: ['Put a +1/+1 counter on', ''], destroy: ['Destroy', ''], bury: ['Destroy', ''],
+  hand: ['Return', ' to hand'], tap: ['Tap', ''], untap: ['Untap', ''], exile: ['Exile', ''], counter: ['Put a +1/+1 counter on', ''], destroy: ['Destroy', ''], bury: ['Destroy', ''], note: ['Choose', ''],
 };
 
 function pickPrompt(act: PickAct | undefined, n: number, upTo: boolean): string {
@@ -1391,6 +1392,7 @@ function actOnPick(state: GameState, ctx: EffectCtx, perm: Permanent, act: PickA
     case 'exile': movePermToZone(state, perm.id, 'exile', events, { reason: 'exile' }); break;
     case 'tap': tapPerm(state, perm, events); break;
     case 'untap': untapPerm(state, perm, events); break;
+    case 'note': ctx.mem = [perm.id]; break;
     case 'counter': putCounters(state, perm, '+1', 1, events); break;
     case 'bury': applyImmediateEffect(state, { ...ctx, targets: [perm.id] }, { kind: 'destroy', target: 'chosen0', noRegen: true }, events, 'ability'); break;
     case 'destroy': applyImmediateEffect(state, { ...ctx, targets: [perm.id] }, { kind: 'destroy', target: 'chosen0' }, events, 'ability'); break;

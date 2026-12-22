@@ -121,6 +121,8 @@ export interface Query {
   auraBy?: boolean; ptEq?: boolean; cmpA?: { of: 'mv' | 'power' | 'toughness'; is: '<' | '<=' | '='; a: Amt }; extreme?: 'leastPower' | 'mostPower' | 'leastMv' | 'mostMv';
   /** Compared only with its controller's other permanents; suspected. */
   extremeOwn?: boolean; susp?: boolean;
+  /** Shares a colour with the most common colour (or one tied for it) among all permanents; attached to the same thing as the source. */
+  commonCol?: boolean; sameHost?: boolean;
   /** Controlled (or with false: not controlled) by the player this is attached to, or who controls what it is attached to. */
   ctlHost?: boolean;
   /** How it stands to another object: '@self', '@host', or an id ('@chosen0' and the like are filled in as an effect happens). */
@@ -348,9 +350,9 @@ export type Effect =
   /** `who` may pay; `effects` happen if they do not, `then` if they do. */
   | { kind: 'unless'; who: EffectTarget; pay: Payment; prompt: string; effects: Effect[]; then?: Effect[] }
   /** Do the effects once for each of these players in turn order, as the player the event is about. */
-  | { kind: 'forPlayers'; who: 'eachPlayer' | 'eachOpponent'; effects: Effect[] }
+  | { kind: 'forPlayers'; who: EffectTarget; effects: Effect[]; /** That player does all of it: they are "you" in the effects. */ act?: boolean }
   /** Used by forPlayers: change (or restore) the player the event is about. */
-  | { kind: 'asPlayer'; player?: PlayerId }
+  | { kind: 'asPlayer'; player?: PlayerId; be?: PlayerId }
   /** A choice made as the effect happens. */
   | { kind: 'choose'; who?: EffectTarget; prompt: string; options: { text: string; effects: Effect[]; if?: Cond }[] }
   /** "When you do, ...": a triggered ability of its own, with targets chosen as it goes on the stack. */
@@ -440,7 +442,7 @@ export type Effect =
   | { kind: 'noop' };
 
 /** What a chosen permanent is made to do by `edict`. */
-export type PickAct = 'hand' | 'tap' | 'untap' | 'exile' | 'counter' | 'destroy' | 'bury';
+export type PickAct = 'hand' | 'tap' | 'untap' | 'exile' | 'counter' | 'destroy' | 'bury' | 'note';
 
 /** When a delayed effect happens: the next end step (default), any upkeep, your next upkeep, the end of combat, your next end step. */
 export type DelayedAt = 'upkeep' | 'yourUpkeep' | 'endCombat' | 'yourEnd' | 'combat' | 'nextTurnEnd';
@@ -648,6 +650,7 @@ export interface ChangeStatic {
   types?: CardType[]; addTypes?: CardType[]; notTypes?: CardType[];
   subs?: string[]; addSubs?: string[]; everyCreatureType?: boolean;
   colors?: Color[]; addColors?: Color[];
+  addSups?: string[];
   /** Loses all abilities, or just these keywords; with `forever` it can't have them at all. */
   lose?: 'all' | Keyword[]; forever?: boolean;
   /** Base power and toughness; `per` multiplies them. */
@@ -1405,6 +1408,8 @@ export interface GameState {
   monarch?: PlayerId;
   /** Extra turns to take, next first. */
   extraTurns?: PlayerId[];
+  /** The current turn is one of those. */
+  extraTurnNow?: boolean;
   /** Last known information about permanents that left this turn. */
   left?: Record<string, { perm: Permanent; creature?: boolean; card?: string; def?: CardDef; linked?: string[] } & KnownInfo>;
   day?: 'day' | 'night';
