@@ -119,6 +119,8 @@ export function world(def: CardDef): GameState {
       s.combat ??= { attackers: [], blocks: {}, blocksDeclared: true, damageDone: true } as unknown as NonNullable<GameState['combat']>;
       s.combat.attackers.push(q.ctl === 'opp' ? theirs : mine);
       s.combat.blocks[theirs] = mine;
+      // "Attacking equipped creature".
+      if (q.atk && q.eqp) for (const [p, host] of [['p1', mine], ['p2', theirs]] as const) s.players[p].battlefield.find((x) => x.id === host)!.attachments.push(board(s, p, { ...matching({ t: ['artifact'] }), subtypes: ['Equipment'] }, { attachedTo: host }));
       const attacker = board(s, 'p2', matching(q), { tapped: q.tap === true });
       s.combat.blocks[board(s, 'p1', matching(q))] = attacker;
       if (q.atk && q.ctl === 'opp') s.combat.attackers.push(attacker);

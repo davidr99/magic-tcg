@@ -548,6 +548,16 @@ describe('Equipment that finds its bearer, and crews', () => {
     expect(crews([])).toBe(0);
     expect(crews(['Kotori, Pilot Prodigy'])).toBeGreaterThan(0);
   });
+  it('Item Shopkeep only helps an attacker that is equipped', () => {
+    const menacing = (armed: boolean): boolean => {
+      let s = freshGame({ ...base, p1Board: ['Item Shopkeep', 'Grizzly Bears', 'Bonesplitter'] });
+      if (armed) wear(s, 'Bonesplitter', 'Grizzly Bears');
+      s = attack(s, [boardCard(s, 'p1', 'Grizzly Bears').id]);
+      return hasKeyword(s, boardCard(s, 'p1', 'Grizzly Bears'), 'menace');
+    };
+    expect(menacing(true)).toBe(true);
+    expect(menacing(false)).toBe(false);
+  });
   it('Autarch Mammoth makes an Elephant on arrival', () => {
     let s = freshGame({ ...base, p1Hand: ['Autarch Mammoth'], p1Board: n(6, 'Forest') });
     s = cast(s, 'Autarch Mammoth');
