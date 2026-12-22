@@ -48,6 +48,8 @@ describe('card menu', () => {
       const s = freshGame({ p1Board: [def.id, 'Grizzly Bears', 'Forest', 'Bonesplitter'], p2Board: ['Grizzly Bears', 'Bonesplitter'], p1Graveyard: ['Grizzly Bears'] });
       const perm = s.players.p1.battlefield[0]!;
       perm.counters = { loyalty: 12 };
+      // "Target tapped creature" (Nahiri, Storm of Stone).
+      s.players.p2.battlefield[0]!.tapped = true;
       const actions = actionsFor(getLegalActions(s, 'p1'), perm.id);
       const labels = waysOf(actions).map((w) => wayLabel(w.actions[0]!, def));
       const got = reachable(actions);

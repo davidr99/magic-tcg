@@ -525,6 +525,47 @@ describe('cards taken from the opponent', () => {
   });
 });
 
+describe('Equipment that finds its bearer, and crews', () => {
+  it('U.S.Agent arrives with the shield on his arm', () => {
+    let s = freshGame({ ...base, p1Hand: ['U.S.Agent, John Walker'], p1Board: n(4, 'Plains') });
+    s = cast(s, 'U.S.Agent, John Walker');
+    expect(size(s, boardCard(s, 'p1', 'U.S.Agent, John Walker'))).toBe('4/4');
+  });
+  it('Fulgent Distraction taps two creatures and strips their Equipment only', () => {
+    let s = freshGame({ ...base, p1Hand: ['Fulgent Distraction'], p1Board: [...n(3, 'Plains'), 'Grizzly Bears', 'Bonesplitter'], p2Board: ['Hill Giant'] });
+    const bear = wear(s, 'Bonesplitter', 'Grizzly Bears').id;
+    const giant = boardCard(s, 'p2', 'Hill Giant').id;
+    s = cast(s, 'Fulgent Distraction', (a) => [bear, giant].every((x) => JSON.stringify(a.targets).includes(x)));
+    expect(boardCard(s, 'p1', 'Bonesplitter').attachedTo).toBeUndefined();
+    expect([boardCard(s, 'p1', 'Grizzly Bears'), boardCard(s, 'p2', 'Hill Giant')].map((x) => x.tapped)).toEqual([true, true]);
+  });
+  it('Kotori lets any Vehicle be crewed by power 2', () => {
+    const crews = (extra: string[]): number => {
+      const s = freshGame({ ...base, p1Board: ['Adrestia', 'Consulate Dreadnought', 'Grizzly Bears', ...extra] });
+      const v = boardCard(s, 'p1', 'Consulate Dreadnought').id;
+      return uses(s, v).length;
+    };
+    expect(crews([])).toBe(0);
+    expect(crews(['Kotori, Pilot Prodigy'])).toBeGreaterThan(0);
+  });
+  it('Autarch Mammoth makes an Elephant on arrival', () => {
+    let s = freshGame({ ...base, p1Hand: ['Autarch Mammoth'], p1Board: n(6, 'Forest') });
+    s = cast(s, 'Autarch Mammoth');
+    expect(field(s, 'p1').filter((x) => /Elephant/.test(x))).toHaveLength(1);
+  });
+  it('power-up with hybrid mana costs less only in the turn of arrival', () => {
+    const brawn = (fresh: boolean): boolean => {
+      const s = freshGame({ ...base, p1Hand: ['Mountain'], p1Board: ['Brawn, Amadeus Cho', ...n(3, 'Mountain')] });
+      const b = boardCard(s, 'p1', 'Brawn, Amadeus Cho');
+      b.enteredTurn = fresh ? s.turn : s.turn - 1;
+      refreshDerived(s);
+      return uses(s, b.id).length > 0;
+    };
+    expect(brawn(true)).toBe(true);
+    expect(brawn(false)).toBe(false);
+  });
+});
+
 describe('definitions stay honest', () => {
   it('an ability that counts its resolutions also notes them', () => {
     for (const c of ALL_CARDS) {

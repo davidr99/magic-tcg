@@ -99,6 +99,9 @@ function landForPip(pip: string): string {
   if (pip === 'B') return 'Swamp';
   if (pip === 'R') return 'Mountain';
   if (pip === 'G') return 'Forest';
+  if (pip === 'S') return 'Snow-Covered Forest';
+  // {2/W}: the coloured half is enough.
+  if (/^2\/[WUBRG]$/.test(pip)) return landForPip(pip[2]!);
   return 'Wastes';
 }
 
