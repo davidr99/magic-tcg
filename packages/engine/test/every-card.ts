@@ -53,7 +53,18 @@ function matching(q: Query): CardDef {
   } as CardDef;
 }
 
-const queriesOf = (def: CardDef): Query[] => [...new Set([...JSON.stringify(def).matchAll(/"(q:\{.*?\})"(?=[,}\]])/g)].map((m) => JSON.parse(`"${m[1]}"`) as string))].map((k) => parseQuery(k as `q:${string}`));
+/** Every query in it, nested ones included; one that offers alternatives counts as one query for each. */
+const queriesOf = (def: unknown): Query[] => {
+  const seen = new Set<string>();
+  const walk = (x: unknown): void => {
+    if (typeof x === 'string') { if (x.startsWith('q:{') && !seen.has(x)) { seen.add(x); walk(parseQuery(x as `q:${string}`)); } } else if (x && typeof x === 'object') for (const v of Object.values(x)) walk(v);
+  };
+  walk(def);
+  const spread = (q: Query): Query[] => (q.or ? q.or.flatMap((o) => spread({ ...q, or: undefined, ...o })) : [q]);
+  // Something with nothing at all fits "at most" any number.
+  const small = (q: Query): Query => (q.cmpA ? { ...q, ...(q.cmpA.of === 'mv' ? { mvmin: 0, mvmax: 0 } : q.cmpA.of === 'power' ? { pmin: 0, pmax: 0 } : { tmin: 1, tmax: 1 }) } : q);
+  return [...seen].flatMap((k) => spread(parseQuery(k as `q:${string}`))).map(small);
+};
 
 /** A mid-game board with something for everything the card mentions. */
 export function world(def: CardDef): GameState {
@@ -107,6 +118,18 @@ export function world(def: CardDef): GameState {
       s.players[p].battlefield.find((x) => x.id === host)!.attachments.push(on);
     }
     if (q.def || q.opposing) s.combat ??= { attackers: [s.players.p1.battlefield[0]!.id], blocks: {}, blocksDeclared: true, damageDone: true } as unknown as NonNullable<GameState['combat']>;
+    // Attackers that were or weren't blocked, creatures that fought earlier this turn, and suspected ones.
+    if (q.blkd !== undefined) for (const p of ['p1', 'p2'] as const) {
+      s.combat ??= { attackers: [], blocks: {}, blocksDeclared: true, damageDone: true } as unknown as NonNullable<GameState['combat']>;
+      const id = board(s, p, matching(q));
+      s.combat.attackers.push(id);
+      if (q.blkd) s.combat.blocks[s.players[p === 'p1' ? 'p2' : 'p1'].battlefield[0]!.id] = id;
+    }
+    if (q.foughtNow) for (const p of ['p1', 'p2'] as const) {
+      const id = board(s, p, matching(q), { attackedTurn: s.turn });
+      (s.duels ??= []).push([id, id]);
+    }
+    if (q.susp) for (const p of ['p1', 'p2'] as const) for (let i = 0; i < 2; i++) board(s, p, matching(q), { counters: { suspected: 1 } });
     if (q.atk || q.blk) {
       // Something is fighting: attack with our match, blocked by theirs.
       const mine = board(s, 'p1', matching(q), { tapped: q.tap === true, ...(q.tok ? { isToken: true } : {}), plus1Counters: q.ctr ? 2 : 0 });
@@ -119,12 +142,26 @@ export function world(def: CardDef): GameState {
       if (q.atk && q.ctl === 'opp') s.combat.attackers.push(attacker);
     }
   }
+  // "Attacking alone" wants no other attacker.
+  const lone = queriesOf(def).find((q) => q.solo);
+  if (lone) s.combat = { attackers: [board(s, 'p1', matching(lone), { tapped: true })], blocks: {}, blocksDeclared: true, damageDone: true } as unknown as NonNullable<GameState['combat']>;
   // Costs paid with certain cards from the hand or graveyard.
   for (const c of [def.cast?.additional, ...(def.activated ?? []).map((a) => a.cost)]) {
     for (let i = 0; i < 3; i++) if (c?.discardQ) s.players.p1.hand.push(put(s, matching(parseQuery(c.discardQ))));
     for (let i = 0; i < (c?.exileGy?.count ?? 0); i++) s.players.p1.graveyard.push(put(s, matching(parseQuery(c!.exileGy!.q ?? 'q:{}'))));
   }
   return s;
+}
+
+/** Put a permanent in a fight with whatever this part of the card says it is blocking or blocked by. */
+function engage(s: GameState, id: string, part: unknown): void {
+  for (const q of queriesOf(part)) for (const r of q.rel ?? []) {
+    if (!['blocking', 'blockedBy', 'foughtWith'].includes(r.is) || (r.to !== '@self' && r.to !== '@host')) continue;
+    const it = r.to === '@host' ? s.players.p1.battlefield.find((x) => x.id === id)?.attachedTo ?? id : id;
+    const other = board(s, 'p2', matching(q));
+    s.combat = r.is === 'blockedBy' ? { attackers: [other], blocks: { [it]: other }, blocksDeclared: true, damageDone: true } as unknown as NonNullable<GameState['combat']>
+      : { attackers: [it], blocks: { [other]: it }, blocksDeclared: true, damageDone: true } as unknown as NonNullable<GameState['combat']>;
+  }
 }
 
 function apply(s: GameState, p: PlayerId, action: Action): GameState {
@@ -176,10 +213,10 @@ function wake(s: GameState): GameState {
 
 const isSpell = (def: CardDef): boolean => def.cardTypes.some((t) => t === 'instant' || t === 'sorcery');
 
-function setTurn(s: GameState, def: CardDef, wantsStack: boolean): GameState {
+function setTurn(s: GameState, def: CardDef, wantsStack: boolean, part: unknown = def): GameState {
   if (!wantsStack) return s;
   // Give a counterspell something to counter: the opponent casts a matching spell on their own turn.
-  const q = queriesOf(def).find((x) => x.z === 'stack');
+  const q = [...queriesOf(part), ...queriesOf(def)].find((x) => x.z === 'stack');
   // (Or we do, when it has to be our own.)
   const caster: PlayerId = q?.ctl === 'you' ? 'p1' : 'p2';
   s.activePlayer = caster;
@@ -325,7 +362,8 @@ export function exercise(def: CardDef): string[] {
       s.combat!.attackers.push(id);
       for (const x of s.players.p2.battlefield) if (s.cardDefs[s.cardOf[x.id]!]!.cardTypes.includes('creature')) s.combat!.blocks[x.id] = id;
     }
-    s = setTurn(s, def, wantsStack(ab.sorcery || ab.cost.loyalty !== undefined ? ab.targets : ab));
+    engage(s, id, ab);
+    s = setTurn(s, def, wantsStack(ab.sorcery || ab.cost.loyalty !== undefined ? ab.targets : ab), ab);
     let acts = getLegalActions(s, 'p1').filter((a) => a.type === 'activateAbility' && a.permanent === id && a.ability === idx);
     if (acts.length === 0 && zone) for (const m of moments(def)) {
       const other = put(m, def);
@@ -353,6 +391,7 @@ export function exercise(def: CardDef): string[] {
       s = setTurn(s, def, wantsStack(st.activated));
       const has = s.players.p1.battlefield.filter((x) => s.derived?.[x.id]?.activated?.some((a) => st.activated!.some((b) => b.name === a.name)));
       if (has.length === 0) { if (st.if) return; throw new Error('nothing has it'); }
+      engage(s, has[0]!.id, st.activated);
       const act = getLegalActions(s, 'p1').find((a) => a.type === 'activateAbility' && has.some((x) => x.id === a.permanent) && st.activated!.some((b) => b.name === s.derived![a.permanent]!.activated![a.ability]!.name));
       if (!act) {
         const why = activationBlockReason(s, 'p1', has[0]!.id, s.derived![has[0]!.id]!.activated!.findIndex((a) => a.name === st.activated![0]!.name));
@@ -379,13 +418,14 @@ export function exercise(def: CardDef): string[] {
     }
     if (t.on === 'cast') subject = VANILLA_ID(s);
     const part = t.modes ? { ...t.modes[mode]! } : t;
-    s = setTurn(s, def, wantsStack(part.targets));
+    engage(s, id, part.targets);
+    s = setTurn(s, def, wantsStack(part.targets), part);
     s.triggerQueue = [{ controller: 'p1', source: id, text: 'test', targets: part.targets ?? [], chosen: [], effects: part.effects, subject, subjectPlayer: 'p2', amount: 2, ...(t.upTo ? { upTo: true } : {}) }];
     const events: GameEvent[] = [];
     flushTriggers(s, events);
     void other;
     // Choosing no modes at all does nothing.
-    if (t.modes && !part.effects.length) return;
+    if ((t.modes || t.exert) && !part.effects.length) return;
     if (!s.pending && s.stack.length === 0) throw new Error('found no targets');
     settleAll(s, yes);
   }); });

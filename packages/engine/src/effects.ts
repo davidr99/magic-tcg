@@ -847,10 +847,7 @@ function applyImmediateEffect(
       (state.delayed ??= []).push({ controller: ctx.controller, source: ctx.sourceId ?? ctx.card ?? '', effects: e.effects, targets: [...ctx.targets], ...(e.at ? { at: e.at } : {}), ...(e.at === 'nextTurnEnd' ? { turn: state.turn } : {}), ...(ctx.subject ? { subject: ctx.subject } : {}), ...(ctx.mem?.length ? { mem: [...ctx.mem] } : {}), ...(ctx.subjectPlayer ? { subjectPlayer: ctx.subjectPlayer } : {}) });
       break;
     case 'removeFromCombat':
-      if (state.combat) for (const perm of resolvePermanentTargets(state, ctx, e.target)) {
-        state.combat.attackers = state.combat.attackers.filter((x) => x !== perm.id);
-        delete state.combat.blocks[perm.id];
-      }
+      for (const perm of resolvePermanentTargets(state, ctx, e.target)) leaveCombat(state, perm.id);
       break;
     case 'skipUntap':
       for (const perm of resolvePermanentTargets(state, ctx, e.target)) perm.stunned = true;
@@ -1742,7 +1739,7 @@ export function checkStateBasedActions(state: GameState, events: GameEvent[]): v
     if (state.combat) {
       const fights = (id: string): boolean => { const perm = findPermanent(state, id)?.perm; return !perm || isCreaturePerm(state, perm); };
       if (!state.combat.attackers.every(fights)) state.combat.attackers = state.combat.attackers.filter(fights);
-      for (const id of Object.keys(state.combat.blocks)) if (!fights(blockerOf(id))) delete state.combat.blocks[id];
+      for (const id of Object.keys(state.combat.blocks)) if (!fights(blockerOf(id))) leaveCombat(state, blockerOf(id));
     }
     // Player loss conditions.
     const lost: PlayerId[] = [];

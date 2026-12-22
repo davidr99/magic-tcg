@@ -193,6 +193,8 @@ function testCast(def: CardDef): void {
   }
   s = doAction(s, 'p1', acts[0]!);
   s = resolveAll(s);
+  // "You lose the game" is meant to end it.
+  if (s.phase === 'ended' && s.endReason === 'effect' && def.spellEffects?.some((e) => e.kind === 'loseGame')) return;
   if (s.phase === 'ended') throw new Error(`game ended unexpectedly while resolving (${s.endReason})`);
   const isPermanent = def.cardTypes.includes('creature') || def.cardTypes.includes('artifact') || def.cardTypes.includes('enchantment');
   if (isPermanent) {

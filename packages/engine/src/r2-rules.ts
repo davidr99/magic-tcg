@@ -501,7 +501,12 @@ export const staysTapped = (state: GameState, id: string): boolean => !!state.un
 export function leaveCombat(state: GameState, id: string): void {
   if (!state.combat) return;
   state.combat.attackers = state.combat.attackers.filter((x) => x !== id);
-  for (const key of Object.keys(state.combat.blocks)) if (blockerOf(key) === id) delete state.combat.blocks[key];
+  for (const key of Object.keys(state.combat.blocks)) if (blockerOf(key) === id) {
+    // What it was blocking stays blocked.
+    const by = state.combat.blocks[key]!;
+    if (!state.combat.forced?.includes(by)) (state.combat.forced ??= []).push(by);
+    delete state.combat.blocks[key];
+  }
 }
 
 /** How many attackers it may block. */

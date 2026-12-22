@@ -370,3 +370,50 @@ describe('"as long as" and lasting changes', () => {
     expect([casts(s, 'Murder', 'p2').some((a) => a.targets?.[0] === n), casts(s, 'Pacifism', 'p2').some((a) => a.targets?.[0] === n)]).toEqual([true, false]);
   });
 });
+
+describe('words bound to the right object', () => {
+  it('Spreading Plague destroys the other creatures that share a colour with the new one', () => {
+    let s = game({ p1Hand: ['Grizzly Bears'], p1Board: ['Spreading Plague', 'Elvish Visionary', ...many(2, 'Forest')], p2Board: ['Craw Wurm', 'Walking Corpse'] });
+    s = cast(s, 'Grizzly Bears');
+    expect([on(s, 'p1', 'Grizzly Bears'), on(s, 'p1', 'Elvish Visionary'), on(s, 'p2', 'Craw Wurm'), on(s, 'p2', 'Walking Corpse')]).toEqual([true, false, false, true]);
+  });
+  it('Structural Collapse takes an artifact and a land', () => {
+    let s = game({ p1Hand: ['Structural Collapse'], p1Board: many(6, 'Mountain'), p2Board: ['Ornithopter', 'Forest', 'Island'] });
+    s = cast(s, 'Structural Collapse', ['p2']);
+    expect([on(s, 'p2', 'Ornithopter'), s.players.p2.battlefield.length, s.players.p2.life]).toEqual([false, 1, 18]);
+  });
+  it('Crown of Vigor helps the enchanted creature and those of its types, not the rest', () => {
+    let s = game({ p1Board: ['Llanowar Elves', 'Elvish Visionary', 'Grizzly Bears', 'Crown of Vigor'] }, [['Crown of Vigor', 'Llanowar Elves']]);
+    s = use(s, 'Crown of Vigor');
+    expect(['Llanowar Elves', 'Elvish Visionary', 'Grizzly Bears'].map((n) => size(s, boardCard(s, 'p1', n)))).toEqual(['2/2', '2/2', '2/2']);
+  });
+  it('Giant Turtle cannot attack two turns running', () => {
+    let s = attack(toAttack(game({ p1Board: ['Giant Turtle', 'Grizzly Bears'] })), ['Giant Turtle']);
+    s = toAttack(turnOf(turnOf(s, 'p2'), 'p1'));
+    const id = boardCard(s, 'p1', 'Giant Turtle').id;
+    expectRejected(s, 'p1', { type: 'declareAttackers', attackers: [id] });
+    s = toAttack(turnOf(turnOf(s, 'p2'), 'p1'));
+    expect(attack(s, ['Giant Turtle']).players.p2.life).toBeLessThan(20);
+  });
+  it('Fight to the Death destroys the blockers and what they blocked', () => {
+    let s = attack(toAttack(game({ p1Board: ['Craw Wurm', 'Grizzly Bears', 'Mountain', 'Plains'], p1Hand: ['Fight to the Death'], p2Board: ['Walking Corpse'] })), ['Craw Wurm', 'Grizzly Bears']);
+    s = toBlock(s);
+    s = play(s, 'p2', { type: 'declareBlockers', blocks: { [boardCard(s, 'p2', 'Walking Corpse').id]: boardCard(s, 'p1', 'Craw Wurm').id } }).state;
+    s = until(s, (x) => x.priority === 'p1');
+    s = cast(s, 'Fight to the Death');
+    expect([on(s, 'p1', 'Craw Wurm'), on(s, 'p1', 'Grizzly Bears'), on(s, 'p2', 'Walking Corpse')]).toEqual([false, true, false]);
+  });
+  it('creatures tougher than they are strong hit with their toughness', () => {
+    let s = attack(toAttack(game({ p1Board: ['Bedrock Tortoise', 'Grizzly Bears'] })), ['Bedrock Tortoise', 'Grizzly Bears']);
+    s = until(s, (x) => x.step === 'main2');
+    expect(s.players.p2.life).toBe(12);
+  });
+  it('an attacker stays blocked when its blocker is taken out of combat', () => {
+    let s = attack(toAttack(game({ p1Board: ['Craw Wurm', 'Labyrinth of Skophos', ...many(4, 'Mountain')], p2Board: ['Walking Corpse'] })), ['Craw Wurm']);
+    s = toBlock(s);
+    const corpse = boardCard(s, 'p2', 'Walking Corpse').id;
+    s = until(play(s, 'p2', { type: 'declareBlockers', blocks: { [corpse]: boardCard(s, 'p1', 'Craw Wurm').id } }).state, (x) => x.priority === 'p1');
+    s = until(use(s, 'Labyrinth of Skophos', [corpse]), (x) => x.step === 'main2');
+    expect([on(s, 'p2', 'Walking Corpse'), s.players.p2.life]).toEqual([true, 20]);
+  });
+});
