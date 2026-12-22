@@ -148,7 +148,7 @@ export function describeEvent(e: GameEvent, ctx: LogCtx): { text: string; kind: 
     case 'lifeLost':
       return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'lose')} ${e.amount} life (${e.total}).`, kind: e.player === ctx.me ? 'bad' : 'good' };
     case 'damageDealt': {
-      const src = e.source ? permName(ctx, e.source) : null;
+      const src = e.source ? permName(ctx, e.source) : e.card ? cardName(e.card) : null;
       const tgt = permName(ctx, e.target);
       const subject = src ? `${src} deals` : 'Something deals';
       return { text: `${subject} ${e.amount} damage to ${tgt === 'You' ? 'you' : tgt}.`, kind: 'damage' };

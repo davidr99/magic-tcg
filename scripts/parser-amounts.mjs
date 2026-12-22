@@ -126,7 +126,7 @@ export function amountsParser(h) {
     const s = text.trim();
     if (/^(?:~|this)$/.test(s)) return env.permanent || isStatic(env) ? 'self' : null;
     if (/^(?:enchanted|equipped) (?:creature|permanent|artifact|land)$/.test(s)) return env.permanent || isStatic(env) ? 'attachedTo' : null;
-    if (/^(?:it|that creature|that permanent|the creature)$/.test(s)) return isStatic(env) ? 'self' : env.itKind === 'perm' && /^(?:self|subject|attachedTo|chosen[012])$/.test(env.it ?? '') ? env.it : null;
+    if (/^(?:it|that creature|that permanent|the creature)$/.test(s)) return isStatic(env) ? 'self' : env.itKind === 'perm' && (s === 'it' || env.it !== 'self' || env.selfToo) && /^(?:self|subject|attachedTo|chosen[012])$/.test(env.it ?? '') ? env.it : null;
     if (/^target /.test(s) && env.targets) { const o = h.obj(s, env, { group: false }); return /^chosen[012]$/.test(o ?? '') ? o : null; }
     return null;
   }
@@ -209,7 +209,7 @@ export function amountsParser(h) {
     if (/^half your starting life total$/.test(s)) return { n: 'const', v: 10 };
     if (/^your starting life total$/.test(s)) return { n: 'const', v: 20 };
     if ((m = s.match(/^your devotion to (white|blue|black|red|green)(?: and (white|blue|black|red|green))?$/))) return { n: 'devotion', c: [m[1], m[2]].filter(Boolean).map((c) => COLORS[c]) };
-    if ((m = s.match(/^the (?:sacrificed|tapped) (?:creature|permanent|artifact|land)'s (power|toughness|mana value)$/))) return env.paidOne && (!/^the tapped/.test(s) || env.paidOne === 'tap') ? { n: 'paid', of: m[1] === 'mana value' ? 'mv' : m[1] } : null;
+    if ((m = s.match(/^the (?:sacrificed|tapped) (?:creature|permanent|artifact|land)'s (power|toughness|mana value)$/))) { env.it = 'paid'; return env.paidOne && (!/^the tapped/.test(s) || env.paidOne === 'tap') ? { n: 'paid', of: m[1] === 'mana value' ? 'mv' : m[1] } : null; }
     if ((m = s.match(/^(?:that spell's|its) mana value$/)) && env.on === 'cast') return { n: 'mv', of: 'subject' };
     if ((m = s.match(/^(.+?)(?:'s) (power|toughness|mana value)$/)) || (m = s.match(/^(its) (power|toughness|mana value)$/))) {
       const o = objectOf(m[1] === 'its' ? 'it' : m[1], env);

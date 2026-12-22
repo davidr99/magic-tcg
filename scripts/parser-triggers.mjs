@@ -655,6 +655,7 @@ export function makeTriggers(h) {
       const pay = payment(m[1], env);
       if (pay) {
         if (pay.sacSelf) { if (m[2] === 'if') env.selfGone = true; const e2 = m[2] === 'if' ? h.effects(m[3], env) : reflex(m[3], { ...env, selfGone: true }); return e2 && [{ kind: 'unless', who: 'you', pay, prompt: cap(m[1], env), effects: [], then: e2 }]; }
+        if (pay.sac?.count === 1) env.paidOne = 'sac';
         const more = m[2] === 'when' ? reflex(m[3], env) : h.effects(m[3], env);
         return more && [{ kind: 'unless', who: 'you', pay, prompt: cap(`${m[1]}: ${m[3]}`, env), effects: [], then: more }];
       }

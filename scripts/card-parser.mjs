@@ -139,7 +139,9 @@ export function makeParser(subtypes) {
     { const x = fixed.amount(s, env); if (x) return x; }
     if ((m = s.match(/^the number of (.+)$/))) { const q = noun(m[1]); return q && !q.oth ? { n: 'count', q: query(q) } : q ? { n: 'count', q: query(q) } : null; }
     if ((m = s.match(/^(~'s|its|that creature's) (power|toughness|mana value)$/))) {
-      const of = m[1] === "~'s" ? 'self' : env.it;
+      const that = m[1] === "that creature's";
+      const of = m[1] === "~'s" ? 'self' : that ? thatOne(env) : env.it;
+      if (env.paidOne === 'sac' && m[1] !== "~'s" && (that ? !of : of === 'paid')) return { n: 'paid', of: m[2] === 'mana value' ? 'mv' : m[2] };
       if (!of || (of !== 'self' && of !== 'subject' && !/^chosen[01]$/.test(of))) return null;
       if (of === 'self' && !env.permanent) return null;
       return { n: m[2] === 'mana value' ? 'mv' : m[2], of };
@@ -181,11 +183,14 @@ export function makeParser(subtypes) {
   }
 
   /** An object phrase: a new target, a reference to an earlier one, or a group. */
+  /** What "that creature" is: never the card itself, unless its own arrival is what happened. */
+  const thatOne = (env) => (env.it !== 'self' || env.selfToo ? env.it : env.evIt === 'subject' ? 'subject' : null);
+
   function obj(text, env, { group = true } = {}) {
     const s = text.trim();
     let m;
     if (/^(?:~|this)$/.test(s)) { if (!env.permanent) return null; env.it = 'self'; env.itKind = 'perm'; return 'self'; }
-    if (/^(?:it|that creature|that permanent|that artifact|that land|the creature)$/.test(s)) return env.itKind === 'perm' ? env.it : null;
+    if (/^(?:it|that creature|that permanent|that artifact|that land|the creature)$/.test(s)) return env.itKind === 'perm' ? (s === 'it' ? env.it : thatOne(env)) : null;
     if (/^(?:them|they|those creatures|those permanents|those tokens|the tokens|that token|the token|those lands)$/.test(s) && env.it === 'mem') return env.itKind === 'perm' ? 'mem' : null;
     if (/^(?:enchanted|equipped) (?:creature|permanent|land|artifact)$/.test(s)) { if (!env.permanent) return null; env.it = 'attachedTo'; env.itKind = 'perm'; return 'attachedTo'; }
     if ((m = s.match(/^up to one (other |another )?target (.+)$/)) && (!env.trigger || env.targets.length)) {
@@ -293,6 +298,11 @@ export function makeParser(subtypes) {
 
   /** One clause. Returns effects or null; may add targets to env. */
   function clause(text, env) {
+    // "That card", or "it" after making several tokens, is what was spoken of before the tokens.
+    if (env.made && env.it === 'mem' && (/\bthat card\b/.test(text) || (env.made.many && /\bit\b/.test(text) && !/\b(?:they|them|those)\b/.test(text)))) {
+      env.it = env.made.it;
+      env.itKind = env.made.itKind;
+    }
     const key = failKey('c', text, env);
     if (failed.has(key)) return null;
     const before = snapshot(env);
@@ -346,7 +356,7 @@ export function makeParser(subtypes) {
       const inner = { ...env, hasX: true, targets: [...env.targets] };
       const effs = clause(m[1], inner);
       if (!effs) return null;
-      const per = amount(m[2], { ...inner, it: env.it ?? inner.it, hasX: false });
+      const per = amount(m[2], { ...inner, it: env.it ?? inner.it, ...(inner.targets.length > env.targets.length && ((/^that creature's/.test(m[2]) && !/^(?:subject|chosen)/.test(env.it ?? '')) || (/^its /.test(m[2]) && /^(?:up to one )?(?:other |another )?target /.test(m[1]))) ? { it: inner.it } : {}), hasX: false });
       if (!per || !JSON.stringify(effs).includes('{"n":"x"}')) return null;
       Object.assign(env, inner, { hasX: env.hasX });
       return JSON.parse(JSON.stringify(effs).replaceAll('{"n":"x"}', JSON.stringify(per)));
@@ -743,9 +753,7 @@ export function makeParser(subtypes) {
     if ((m = s.match(/^(.*?)(exile the top (?:\w+ cards|card) of your library)\. (?:until (end of turn|the end of your next turn), you may play (?:that card|those cards|them|it)|you may play (?:that card|those cards|them|it) (this turn|until the end of your next turn|until end of turn))$/))) {
       const e2 = { ...env, impulse: /next/.test(m[3] ?? m[4]) ? 'next' : 'turn' };
       const body = effects(m[1] + m[2], e2);
-      if (!body) return null;
-      env.targets = e2.targets;
-      return body;
+      if (body && JSON.stringify(body).includes('"kind":"impulse"')) { env.targets = e2.targets; return body; }
     }
     if ((m = s.match(/^you may (sacrifice (?:an?|another) .+?|pay \d+ life|pay (?:\{e\})+)\. (?:if|when) you do, (.+)$/))) {
       const life = m[1].match(/^pay (\d+) life$/);
@@ -811,7 +819,7 @@ export function makeParser(subtypes) {
       if (walkers.follow(line, prev)) continue;
       if (prev?.kind === 'copyToken') {
         if (/^(?:that token|it|the token) gains haste$/.test(line)) { prev.haste = true; continue; }
-        if (/^(?:exile|sacrifice) (?:that token|it|the token|those tokens|them) at the beginning of the next end step$/.test(line)) { prev.exileAtEnd = true; continue; }
+        if (/^(?:exile|sacrifice) (?:that token|it|the token|those tokens|them) at the beginning of the next end step$/.test(line)) { if (/^sac/.test(line)) prev.atEnd = 'sacrifice'; else prev.exileAtEnd = true; continue; }
       }
       if (/^if that spell is countered this way, exile it instead of putting it into its owner's graveyard$/.test(line)) { if (prev?.kind !== 'counterSpell') return null; prev.exile = true; continue; }
       if (/^(?:it|that creature|that permanent) doesn't untap during its controller's next untap step$/.test(line)) { if (prev?.kind !== 'tap' || !/^chosen/.test(prev.target)) return null; prev.stun = true; continue; }
@@ -914,7 +922,7 @@ export function makeParser(subtypes) {
     return {
       targets: [], trigger: true, permanent: !ev.onStack, ...(ev.onStack ? { onStack: true } : {}), it: ev.it, itKind: ev.it ? 'perm' : undefined, cardName: base.cardName, quotes: base.quotes, equipment: base.equipment, vehicle: base.vehicle, hasX: base.hasX && (ev.on === 'enters' || !!ev.onStack) && ev.who === 'self',
       eventPlayer: ev.eventPlayer, eventAmount: ev.eventAmount, selfGone: ev.selfGone || ev.left, subjectGone: ev.subjectGone, pair: ev.pair, ...(ev.spell && ev.on === 'cast' ? { it: 'subject', itKind: 'spell' } : {}), ...ev.env, hostGone: ev.who === 'attachedTo' && ev.on === 'dies',
-      on: ev.on, left: ev.left, subjectMine: /"ctl":"you"/.test(ev.who ?? ''),
+      on: ev.on, evIt: ev.it, selfToo: ev.selfToo, left: ev.left, subjectMine: /"ctl":"you"/.test(ev.who ?? ''),
     };
   }
 
@@ -934,6 +942,8 @@ export function makeParser(subtypes) {
       if (/defending player/.test(body) && evs.some((ev) => ev.on !== 'youAttack' && ev.who !== 'self' && !(ev.who === 'attachedTo' && base.equipment) && !/"ctl":"you"/.test(ev.who ?? ''))) return null;
       let text = body.slice(at + 2);
       const out = [];
+      // "Whenever ~ or another creature enters": here "that creature" may be the card itself.
+      if (evs.some((ev) => ev.who !== 'self')) for (const ev of evs) if (ev.who === 'self') ev.selfToo = true;
       for (const ev of evs) {
         let cond;
         let t = tx.body(text, ev);
@@ -1444,9 +1454,23 @@ export function makeParser(subtypes) {
     if (!fixed.sound(def)) return null;
     if (!zones.linkUp(def, spell)) return null;
     def.keywords = [...new Set(def.keywords)];
+    noteTokens(def);
     def.autoConverted = true;
     void ctlFix;
     return def;
+  }
+
+  /** Tokens that a later part of the same text speaks of are remembered as they are made. */
+  function noteTokens(x) {
+    if (!x || typeof x !== 'object') return;
+    if (Array.isArray(x)) x.forEach((e, i) => {
+      if (e?.kind !== 'createTokens' && e?.kind !== 'namedToken') return;
+      for (const later of x.slice(i + 1)) {
+        if (/"(?:target|of|a|b|to|source)":"mem"|"n":"mem"/.test(JSON.stringify(later))) { e.note = true; break; }
+        if (['gather', 'gatherUntil', 'take', 'copyToken', 'manifest', 'createTokens', 'namedToken', 'recall', 'drawReveal'].includes(later?.kind)) break;
+      }
+    });
+    Object.values(x).forEach(noteTokens);
   }
 
   /** Convert text written inside another card, such as the abilities of a token. */

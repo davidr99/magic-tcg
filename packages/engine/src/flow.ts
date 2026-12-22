@@ -3,7 +3,7 @@ import { castFacts, splitPaid } from './castways.js';
 import type { GameEvent, GameState, Permanent, PlayerId, StackItem, Step, TargetKind } from './types.js';
 import {
   canAttackNow, defOf, effectiveToughness, findPermanent, hasKeyword, isCreatureCard,
-  isLegalTarget, keywordsOf, opponentOf,
+  isLegalTarget, keywordsOf, opponentOf, reading,
 } from './core.js';
 import {
   checkStateBasedActions, cleanupDiscard, clearEndOfTurnEffects, damagePermanent, damagePlayer, drawCards, endGame,
@@ -30,6 +30,9 @@ function emit(events: GameEvent[], e: GameEvent): void {
 
 /** True when the priority holder has nothing meaningful to decide and may be auto-passed. */
 export function shouldAutoPass(state: GameState, p: PlayerId): boolean {
+  return reading(state, () => shouldAutoPassNow(state, p));
+}
+function shouldAutoPassNow(state: GameState, p: PlayerId): boolean {
   if (state.phase !== 'play' || state.priority !== p) return false;
   const isActive = p === state.activePlayer;
   const instants = hasInstantActions(state, p);

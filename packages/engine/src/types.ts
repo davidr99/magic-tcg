@@ -298,8 +298,8 @@ export type Effect =
   | { kind: 'loseLife'; player: EffectTarget; amount: number; per?: Amt }
   | { kind: 'mill'; player: EffectTarget; count: number; per?: Amt; exile?: boolean }
   | { kind: 'scry'; player: EffectTarget; count: number; per?: Amt; surveil?: boolean }
-  | { kind: 'createTokens'; attachSource?: boolean; count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[]; artifact?: boolean; enchantment?: boolean; tapped?: boolean; attacking?: boolean; per?: Amt; forPlayer?: EffectTarget; abilities?: TokenAbilities; text?: string; hasteNow?: boolean; atEnd?: 'sacrifice' | 'exile'; endAt?: DelayedAt; perPower?: Amt; legendary?: boolean }
-  | { kind: 'namedToken'; name: 'Treasure' | 'Food' | 'Clue' | 'Blood' | 'Gold' | 'Map' | 'Lander' | 'Junk' | 'Mutagen'; count: number; tapped?: boolean; per?: Amt; forPlayer?: EffectTarget }
+  | { kind: 'createTokens'; /** Later effects speak of these tokens ('mem'). */ note?: boolean; attachSource?: boolean; count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[]; artifact?: boolean; enchantment?: boolean; tapped?: boolean; attacking?: boolean; per?: Amt; forPlayer?: EffectTarget; abilities?: TokenAbilities; text?: string; hasteNow?: boolean; atEnd?: 'sacrifice' | 'exile'; endAt?: DelayedAt; perPower?: Amt; legendary?: boolean }
+  | { kind: 'namedToken'; name: 'Treasure' | 'Food' | 'Clue' | 'Blood' | 'Gold' | 'Map' | 'Lander' | 'Junk' | 'Mutagen'; count: number; note?: boolean; tapped?: boolean; per?: Amt; forPlayer?: EffectTarget }
   | { kind: 'searchLand'; count: number; tapped: boolean; oneToHand?: boolean }
   | { kind: 'search'; q: QueryKind; count: number; to: 'hand' | 'battlefield' | 'top'; tapped?: boolean }
   /** `reveal`: everyone sees all of them, or just the cards taken. */
@@ -376,7 +376,7 @@ export type Effect =
   /** Until end of turn it has another colour, base size or set of abilities; see layers.ts. */
   | { kind: 'change'; target: PermanentEffectTarget; change: Omit<ChangeStatic, 'kind' | 'to' | 'if' | 'per'> }
   | { kind: 'animate'; target: PermanentEffectTarget; power?: number; toughness?: number; keywords?: Keyword[]; subtypes?: string[]; colors?: Color[]; artifact?: boolean; duration?: 'yourNextTurn' | 'permanent'; lasting?: boolean }
-  | { kind: 'copyToken'; of: PermanentEffectTarget; count: number; haste?: boolean; exileAtEnd?: boolean; tapped?: boolean; except?: CopyExcept; attacking?: boolean; per?: Amt }
+  | { kind: 'copyToken'; of: PermanentEffectTarget; count: number; haste?: boolean; exileAtEnd?: boolean; atEnd?: 'sacrifice'; tapped?: boolean; except?: CopyExcept; attacking?: boolean; per?: Amt }
   /** You choose a matching card from that player's hand. */
   | { kind: 'handPick'; player: EffectTarget; q?: QueryKind; exile?: boolean }
   | { kind: 'extraTurn'; player?: EffectTarget }
@@ -1158,6 +1158,8 @@ export interface QueuedTrigger {
   amount?: number;
   chapter?: boolean;
   mem?: string[];
+  /** Ids of what was sacrificed for it. */
+  paid?: string[];
   spell?: StackItem;
 }
 
@@ -1402,7 +1404,7 @@ export type GameEvent =
   | { type: 'permanentAttached'; card: string; permanentId: string; target: string }
   | { type: 'lifeGained'; player: PlayerId; amount: number; total: number }
   | { type: 'lifeLost'; player: PlayerId; amount: number; total: number }
-  | { type: 'damageDealt'; target: string; source: string | null; amount: number; kind: DamageKind; controller?: PlayerId; poison?: boolean }
+  | { type: 'damageDealt'; target: string; source: string | null; /** The spell that dealt it, when no permanent did. */ card?: string; amount: number; kind: DamageKind; controller?: PlayerId; poison?: boolean }
   | { type: 'creatureDestroyed'; permanentId: string; card: string; controller: PlayerId; reason: 'damage' | 'destroy' | 'toughness' | 'sacrifice' }
   | { type: 'attacked'; player: PlayerId; attackers: string[]; targets?: Record<string, string> }
   | { type: 'blocked'; player: PlayerId; blocks: Record<string, string> }

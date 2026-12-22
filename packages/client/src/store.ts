@@ -191,7 +191,7 @@ function processEvents(events: GameEvent[]): void {
       logCtx.permNames.set(e.stackId, cardName(e.card));
     }
     const d = describeEvent(e, logCtx);
-    if (d) lines.push(d);
+    if (d) lines.push({ ...d, text: d.text.charAt(0).toUpperCase() + d.text.slice(1) });
     switch (e.type) {
       case 'damageDealt':
         if (e.amount > 0 && e.target !== 'p1' && e.target !== 'p2') fx(e.target, `−${e.amount}`, 'damage');

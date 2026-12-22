@@ -838,7 +838,7 @@ export function runWayEffect(state: GameState, ctx: EffectCtx, e: WayEffect, rem
     case 'manifest': {
       if (e.dread) {
         const top = ps.library.slice(0, 2);
-        if (top.length < 2) { for (const id of ps.library.splice(0, top.length)) putFaceDown(state, me, id, e.cloak, events, e.attach ? ctx.sourceId : undefined); return []; }
+        if (top.length < 2) { ctx.mem = ps.library.splice(0, top.length).map((id) => putFaceDown(state, me, id, e.cloak, events, e.attach ? ctx.sourceId : undefined).id); return []; }
         requestChoice(state, events, {
           player: me, kind: 'cards', purpose: 'manifestDread', zone: 'library', prompt: 'Choose the card to put onto the battlefield face down; the other goes to your graveyard.',
           candidates: top.map((id) => ({ instanceId: id, cardId: state.cardOf[id]! })), min: 1, max: 1,
@@ -847,7 +847,7 @@ export function runWayEffect(state: GameState, ctx: EffectCtx, e: WayEffect, rem
         return null;
       }
       const n = Math.min(ps.library.length, e.count * (e.per ? evalAmt(state, e.per, ctx) : 1));
-      for (const id of ps.library.splice(0, n)) putFaceDown(state, me, id, e.cloak, events, e.attach ? ctx.sourceId : undefined);
+      ctx.mem = ps.library.splice(0, n).map((id) => putFaceDown(state, me, id, e.cloak, events, e.attach ? ctx.sourceId : undefined).id);
       return [];
     }
     case 'cascade': {
@@ -1004,7 +1004,7 @@ export function answerWayChoice(state: GameState, ctx: EffectCtx, effect: Choice
     const top = ps.library.splice(0, 2);
     const pick = answer.selected![0]!;
     const other = top.find((id) => id !== pick)!;
-    putFaceDown(state, effect.player, pick, effect.cloak, events, effect.attach ? ctx.sourceId : undefined);
+    ctx.mem = [putFaceDown(state, effect.player, pick, effect.cloak, events, effect.attach ? ctx.sourceId : undefined).id];
     graveyardOf(state, effect.player, other).push(other);
     events.push({ type: 'cardsMoved', player: effect.player, cards: [state.cardOf[other]!], from: 'library', to: 'graveyard', count: 1 });
   } else if (effect.kind === 'castNow') {

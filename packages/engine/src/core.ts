@@ -1,6 +1,7 @@
 // Core rules helpers shared by the action handlers, effect interpreter and views.
 import { blocksDone, wayAmount, wayCond } from './castways.js';
 import type {
+  StaticEffect,
   Amt, CardDef, CardType, Color, Color2, Cond, EffectCtx, EffectTarget, GameState, Keyword, KnownInfo, ManaColor, ManaProduction, Permanent, PlayerId, Query, TargetKind,
 } from './types.js';
 import { abilityHolders, namedCounters } from './walkers.js';
@@ -477,19 +478,45 @@ export function perContext<T extends { sourceId?: string }>(to: string, per: Amt
   return other ? { ...ctx, sourceId: perm.id } : ctx;
 }
 
+// While something only reads the state, what each permanent gets from the others is worked out once.
+let read: { state: GameState; bonus: Map<Permanent, StaticBonus>; keywords: Map<Permanent, Set<Keyword>>; sources: { source: Permanent; list: StaticEffect[] }[] | null } | null = null;
+/** Runs `fn`, which must not change `state` in any way. */
+export function reading<T>(state: GameState, fn: () => T): T {
+  if (read?.state === state) return fn();
+  const outer = read;
+  read = { state, bonus: new Map(), keywords: new Map(), sources: null };
+  try { return fn(); } finally { read = outer; }
+}
+/** Everything on the battlefield (or in a command zone) with static abilities. */
+function staticSources(state: GameState): { source: Permanent; list: StaticEffect[] }[] {
+  const here = read?.state === state ? read : null;
+  if (here?.sources) return here.sources;
+  const out: { source: Permanent; list: StaticEffect[] }[] = [];
+  for (const p of ['p1', 'p2'] as const) for (const source of abilityHolders(state, p)) {
+    const list = defOf(state, source.id).static;
+    if (list) out.push({ source, list });
+  }
+  if (here) here.sources = out;
+  return out;
+}
+
 /** Bonuses granted to `perm` by auras and anthem-style static abilities on the battlefield. */
 export function staticBonuses(state: GameState, perm: Permanent): StaticBonus {
+  if (read?.state !== state || nested) return freshBonuses(state, perm);
+  let out = read.bonus.get(perm);
+  if (!out) read.bonus.set(perm, out = freshBonuses(state, perm));
+  return out;
+}
+function freshBonuses(state: GameState, perm: Permanent): StaticBonus {
   const out: StaticBonus = { power: 0, toughness: 0, keywords: [], cantAttackOrBlock: false };
   const def = defOf(state, perm.id);
   const add = (keywords: Keyword[], source: Permanent): void => {
     if (def.lostAt === undefined && !def.lost) out.keywords.push(...keywords);
     else for (const k of keywords) if (keepsKeyword(def, k, source.stamp ?? 0)) out.keywords.push(k);
   };
-  for (const p of ['p1', 'p2'] as const) {
-    for (const source of abilityHolders(state, p)) {
-      const sdef = defOf(state, source.id);
-      if (!sdef.static) continue;
-      for (const st of sdef.static) {
+  {
+    for (const { source, list } of staticSources(state)) {
+      for (const st of list) {
         if (st.kind === 'attachedPump' || st.kind === 'attachedCantAttackOrBlock') {
           if (source.attachedTo !== perm.id) continue;
           if (st.kind === 'attachedPump') {
@@ -552,7 +579,13 @@ function rawToughness(state: GameState, perm: Permanent, def: CardDef): number {
   return t;
 }
 
-export function keywordsOf(state: GameState, perm: Permanent): Set<Keyword> {
+export function keywordsOf(state: GameState, perm: Permanent): ReadonlySet<Keyword> {
+  if (read?.state !== state || nested) return freshKeywords(state, perm);
+  let out = read.keywords.get(perm);
+  if (!out) read.keywords.set(perm, out = freshKeywords(state, perm));
+  return out;
+}
+function freshKeywords(state: GameState, perm: Permanent): Set<Keyword> {
   const def = defOf(state, perm.id);
   const out = new Set<Keyword>(def.keywords);
   const lost = def.lostAt !== undefined || !!def.lost;

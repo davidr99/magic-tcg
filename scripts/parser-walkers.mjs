@@ -218,6 +218,13 @@ export function makeWalkerRules(api) {
   /** Remember a group so that "those creatures" can mean it, when doing the first thing leaves its members the same. */
   function remember(text, effs, env) {
     delete env.groupText;
+    // After "create a ... token", "it" is the token.
+    const last = effs.at(-1);
+    if (['createTokens', 'namedToken'].includes(last?.kind) && (!last.forPlayer || last.forPlayer === 'you') && !last.attachSource) {
+      env.made = { it: env.it, itKind: env.itKind, many: last.count !== 1 || !!last.per };
+      env.it = 'mem';
+      env.itKind = 'perm';
+    }
     const e = effs.length === 1 ? effs[0] : null;
     if (!e || e.side || !['addCounters', 'untap', 'gainControl', 'pump'].includes(e.kind) || !String(e.target).startsWith('q:')) return effs;
     const m = text.match(/\b(?:each|all) (?:other )?[a-z]+(?: [a-z]+)??(?: you control| your opponents control)?(?= until|$| gets? | gains? )/);

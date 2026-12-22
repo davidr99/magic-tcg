@@ -763,7 +763,7 @@ export function makeZones(p) {
   /** Something that happens to the remembered objects at the next end step. */
   function later(verb, what, env) {
     const o = what === '~' ? (env.permanent ? 'self' : null) : env.itKind === 'perm' ? env.it : null;
-    if (!o || !/^(?:mem|self|chosen\d|subject)$/.test(o) || (verb === 'sacrifice' && o !== 'self' && o !== 'mem')) return null;
+    if (!o || !/^(?:mem|self|chosen\d|subject|attachedTo)$/.test(o) || (verb === 'sacrifice' && !['self', 'mem', 'attachedTo'].includes(o))) return null;
     if (verb === 'return') return [{ kind: 'delay', effects: [{ kind: 'returnToHand', target: o }] }];
     return [{ kind: 'delay', effects: [{ kind: verb, target: o }] }];
   }

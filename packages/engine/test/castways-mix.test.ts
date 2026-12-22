@@ -89,4 +89,15 @@ describe('ways of casting and other permissions', () => {
     const s = cast(freshGame({ p1Hand: ["Raphael's Technique", 'Fling'], p2Hand: ['Fling', 'Fling'], p1Board: many(6, 'Mountain'), p1Library: lib, p2Library: lib }), "Raphael's Technique", (a) => !a.way);
     expect([s.players.p1.hand.length, s.players.p2.hand.length, s.players.p1.graveyard.length, s.players.p2.graveyard.length]).toEqual([7, 7, 2, 2]);
   });
+
+  it('Wings of Hubris: the creature is sacrificed at end of turn, though the Equipment is long gone', () => {
+    let s = freshGame({ p1Board: ['Craw Wurm', 'Wings of Hubris'], p1Library: lib, p2Library: lib });
+    const [wurm, wings] = s.players.p1.battlefield;
+    wings!.attachedTo = wurm!.id;
+    wurm!.attachments.push(wings!.id);
+    s = settle(play(s, 'p1', getLegalActions(s, 'p1').find((a) => a.type === 'activateAbility' && a.permanent === wings!.id)!).state);
+    expect(s.players.p1.battlefield.map((x) => nameOf(s, x.id))).toEqual(['Craw Wurm']);
+    for (let i = 0; i < 40 && s.activePlayer === 'p1'; i++) s = s.pending || s.stack.length ? settle(s) : play(s, s.priority!, { type: 'pass' }).state;
+    expect(s.players.p1.battlefield.length).toBe(0);
+  });
 });

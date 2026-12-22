@@ -7,7 +7,7 @@ import type {
 import {
   MAX_HAND_SIZE, canPayMana, cardInZoneMatches, cardNameOf, checkCond, defOf, effectivePower, effectiveToughness, evalAmt,
   findPermanent, findStackItem, hasKeyword, infoAbout, isBasicLand, isQuery, isTokenId, keywordsOf, knownInfo, opponentOf,
-  manaSources, parseQuery, permsMatching, planMana, sumStatic,
+  manaSources, parseQuery, permsMatching, planMana, sumStatic, reading,
 } from './core.js';
 import {
   chooseEnteringFace, copiedFace, copyFaces, finishEntering, fromExileTransformed, leaveStack, mayTransformSelf, resetFace, returnTransformed,
@@ -160,7 +160,7 @@ export function damagePermanent(
     const kws = keywordsOf(state, src);
     if (kws.has('deathtouch')) perm.deathtouchDamage = true;
   }
-  emit(events, { type: 'damageDealt', target: perm.id, source: sourceId, amount, kind, ...(controller ? { controller } : {}) });
+  emit(events, { type: 'damageDealt', target: perm.id, source: sourceId, ...(!sourceId && by ? { card: by.id } : {}), amount, kind, ...(controller ? { controller } : {}) });
   if (src && controller) {
     const kws = keywordsOf(state, src);
     if (kws.has('lifelink') && amount > 0) gainLife(state, src.controller, amount, events);
@@ -193,7 +193,7 @@ export function damagePlayer(
   if (src && kind === 'combat' && state.initiative === target && src.controller !== target) (state.triggerQueue ??= []).push({ controller: src.controller, source: src.id, text: 'Take the initiative', targets: [], chosen: [], effects: [{ kind: 'initiative' }] });
   if (src && hasKeyword(state, src, 'infect')) state.players[target].poison = (state.players[target].poison ?? 0) + amount;
   else if (!hasRule(state, target, 'lifeLocked')) state.players[target].life -= lifeLossAmount(state, target, amount);
-  emit(events, { type: 'damageDealt', target, source: sourceId, amount, kind, ...(controller ? { controller } : {}), ...(src && hasKeyword(state, src, 'infect') ? { poison: true } : {}) });
+  emit(events, { type: 'damageDealt', target, source: sourceId, ...(!sourceId && by ? { card: by.id } : {}), amount, kind, ...(controller ? { controller } : {}), ...(src && hasKeyword(state, src, 'infect') ? { poison: true } : {}) });
   if (src && controller) {
     const kws = keywordsOf(state, src);
     if (kws.has('lifelink')) gainLife(state, src.controller, amount, events);
@@ -360,6 +360,8 @@ export function putCardOntoBattlefield(
 }
 
 /** Create a token permanent on the battlefield. */
+const tokenIds = (state: GameState): string[] => (['p1', 'p2'] as const).flatMap((p) => state.players[p].battlefield.filter((x) => x.isToken).map((x) => x.id));
+
 export function createToken(
   state: GameState, controller: PlayerId, spec: { count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[]; artifact?: boolean; enchantment?: boolean; tapped?: boolean; attacking?: boolean; abilities?: TokenAbilities; text?: string; atEnd?: 'sacrifice' | 'exile'; endAt?: DelayedAt; legendary?: boolean },
   events: GameEvent[],
@@ -697,6 +699,7 @@ function applyImmediateEffect(
     }
     case 'createTokens': {
       const firstToken = state.nextInstance;
+      const had = e.note ? tokenIds(state) : [];
       for (const p of resolvePlayerTargets(state, ctx, e.forPlayer ?? 'you')) {
         const size = e.perPower ? evalAmt(state, e.perPower, ctx) : 1;
         createToken(state, p, { ...e, power: e.power * size, toughness: e.toughness * size, count: times(state, ctx, e.count, e.per) }, events);
@@ -708,6 +711,7 @@ function applyImmediateEffect(
         const made = state.players[ctx.controller].battlefield.at(-1);
         if (me && made?.isToken) attachPermanent(state, me, made, events);
       }
+      if (e.note) ctx.mem = tokenIds(state).filter((id) => !had.includes(id));
       break;
     }
     case 'counterSpell': {
@@ -746,9 +750,12 @@ function applyImmediateEffect(
       emit(events, { type: 'cardsMoved', player: ctx.controller, cards: [state.cardOf[id] ?? id], from: 'graveyard', to: 'hand', count: 1 });
       break;
     }
-    case 'namedToken':
+    case 'namedToken': {
+      const had = e.note ? tokenIds(state) : [];
       for (const p of resolvePlayerTargets(state, ctx, e.forPlayer ?? 'you')) createNamedToken(state, p, e.name, times(state, ctx, e.count, e.per), !!e.tapped, events);
+      if (e.note) ctx.mem = tokenIds(state).filter((id) => !had.includes(id));
       break;
+    }
     case 'toLibrary': {
       for (const perm of resolvePermanentTargets(state, ctx, e.target)) {
         movePermToZone(state, perm.id, 'library', events, { reason: 'library', toTop: !!e.top });
@@ -809,7 +816,7 @@ function applyImmediateEffect(
     case 'reflex':
       (state.triggerQueue ??= []).push({
         controller: ctx.controller, source: ctx.sourceId ?? ctx.card ?? '', text: e.text, targets: e.targets ?? [], chosen: [], effects: e.effects, ...(e.upTo ? { upTo: true } : {}),
-        ...(ctx.subject ? { subject: ctx.subject } : {}), ...(ctx.subjectPlayer ? { subjectPlayer: ctx.subjectPlayer } : {}), ...(ctx.amount !== undefined ? { amount: ctx.amount } : {}), ...(ctx.mem?.length ? { mem: [...ctx.mem] } : {}),
+        ...(ctx.subject ? { subject: ctx.subject } : {}), ...(ctx.subjectPlayer ? { subjectPlayer: ctx.subjectPlayer } : {}), ...(ctx.amount !== undefined ? { amount: ctx.amount } : {}), ...(ctx.mem?.length ? { mem: [...ctx.mem] } : {}), ...(ctx.paid ? { paid: ctx.paid } : {}),
       });
       break;
     case 'delay':
@@ -1038,7 +1045,7 @@ export function copyToken(state: GameState, ctx: EffectCtx, controller: PlayerId
     if (e.attacking && state.combat && state.activePlayer === controller && !state.combat.damageDone) state.combat.attackers.push(inst);
     emit(events, { type: 'tokenCreated', player: controller, permanentId: perm.id, card: state.cardOf[inst]! });
     if (e.haste) (perm.modifiers ??= []).push({ power: 0, toughness: 0, keywords: ['haste'], expires: 'permanent' });
-    if (e.exileAtEnd) (state.delayed ??= []).push({ controller, source: perm.id, effects: [{ kind: 'exile', target: 'self' }], targets: [] });
+    if (e.exileAtEnd || e.atEnd) (state.delayed ??= []).push({ controller, source: perm.id, effects: [{ kind: e.atEnd ?? 'exile', target: 'self' }], targets: [] });
   }
 }
 
@@ -1402,6 +1409,7 @@ function makePayment(state: GameState, ctx: EffectCtx, player: PlayerId, pay: Pa
       const perm = findPermanent(state, id)?.perm;
       if (perm) actOnPick(state, ctx, perm, pay.sac ? undefined : pay.bounce ? 'hand' : 'tap', events);
     }
+    if (pay.sac) ctx.paid = [...selected];
     return true;
   }
   if (!yes) return false;
@@ -1715,9 +1723,17 @@ export function checkStateBasedActions(state: GameState, events: GameEvent[]): v
     let changed = false;
     const died: DiedInfo[] = [];
 
+    // Mostly nothing dies, which is quicker to find out in one look.
+    const dying = reading(state, () => (['p1', 'p2'] as const).some((p) => state.players[p].battlefield.some((perm) => {
+      const def = defOf(state, perm.id);
+      if (perm.markedDestroyed || (def.cardTypes.includes('planeswalker') && loyaltyOf(state, perm) <= 0)) return true;
+      if (!def.cardTypes.includes('creature')) return false;
+      const tough = effectiveToughness(state, perm);
+      return tough <= 0 || perm.damage >= tough || (!!perm.deathtouchDamage && perm.damage > 0);
+    })));
     // Creatures with lethal damage, toughness 0, or destroyed effects — and any other
     // permanent (land, artifact, enchantment) marked by a destroy effect.
-    for (const p of ['p1', 'p2'] as const) {
+    for (const p of dying ? ['p1', 'p2'] as const : []) {
       for (const perm of [...state.players[p].battlefield]) {
         if (!findPermanent(state, perm.id)) continue;
         const def = defOf(state, perm.id);

@@ -13,7 +13,7 @@ export {
   opponentOf, defOf, parseManaCost, manaValueOfCost, targetCandidates, isLegalTarget, targetLabel,
   effectivePower, effectiveToughness, keywordsOf, hasKeyword, canAttackNow, canBlockNow, findPermanent,
   canPayMana, findManaPayment, manaSources, isBasicLand, isInstantSpeed, ALL_COLORS, COLOR_NAMES,
-  costWithX, isQuery, parseQuery, permMatches, cardInZoneMatches, knownInfo,
+  costWithX, isQuery, parseQuery, permMatches, cardInZoneMatches, knownInfo, reading,
 } from './core.js';
 export {
   playSource, playableElsewhere, castBlockReason, playLandBlockReason, activationBlockReason, hasInstantActions, targetCombos, castTargetCombos,

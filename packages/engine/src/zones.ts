@@ -402,7 +402,7 @@ export function runZoneEffect(state: GameState, ctx: EffectCtx, e: ZoneEffect, r
       const good = p === from ? !['graveyard', 'discard', 'bottom', 'bottomRandom', 'exile', 'library'].includes(e.to) : !['hand', 'battlefield', 'top'].includes(e.to) || (e.to === 'battlefield' && p === ctx.controller);
       return ask(p, { op: 'take', good, from }, {
         kind: 'cards', purpose: 'take', zone,
-        prompt: `${others ? `You see ${names(state, pool)}. ` : ''}${max === 0 ? 'No card can be chosen.' : `Choose ${min === max ? plural(max, 'card') : `${min ? `${min} to ` : 'up to '}${max} card${max === 1 ? '' : 's'}`} to ${verb}${e.ordered && max > 1 ? ' (the first one you pick ends up on top)' : ''}.`}${e.totalMv !== undefined ? ` Their total mana value can be at most ${e.totalMv}.` : ''}`,
+        prompt: `${others ? `You see ${names(state, pool)}. ` : ''}${max === 0 ? (e.to === 'none' && !others ? `You see ${names(state, pool)}.` : e.to === 'none' ? '' : 'No card can be chosen.') : `Choose ${min === max ? plural(max, 'card') : `${min ? `${min} to ` : 'up to '}${max} card${max === 1 ? '' : 's'}`} to ${verb}${e.ordered && max > 1 ? ' (the first one you pick ends up on top)' : ''}.`}${e.totalMv !== undefined ? ` Their total mana value can be at most ${e.totalMv}.` : ''}`,
         ids: ok, min, max,
       });
     }

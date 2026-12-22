@@ -481,7 +481,7 @@ export function flushTriggers(state: GameState, events: GameEvent[]): boolean {
       abilityName: `${def.name}: ${t.text}`, effects: t.if ? [{ kind: 'cond', if: t.if, effects: t.effects }] : t.effects, targetKinds: t.targets,
       ...(t.subject ? { subject: t.subject } : {}), ...(t.subjectPlayer ? { subjectPlayer: t.subjectPlayer } : {}),
       ...(t.amount !== undefined ? { amount: t.amount } : {}), ...(t.chapter ? { chapter: true } : {}),
-      ...(def.transforms ? { turned: findPermanent(state, t.source)?.perm.turned ?? 0 } : {}), ...(t.mem ? { mem: t.mem } : {}), ...(t.spell ? { spell: t.spell, ...castFacts(t.spell) } : {}),
+      ...(def.transforms ? { turned: findPermanent(state, t.source)?.perm.turned ?? 0 } : {}), ...(t.mem ? { mem: t.mem } : {}), ...(t.paid ? { paid: t.paid } : {}), ...(t.spell ? { spell: t.spell, ...castFacts(t.spell) } : {}),
     };
     state.stack.push(item);
     state.chain = (state.chain ?? 0) + 1;

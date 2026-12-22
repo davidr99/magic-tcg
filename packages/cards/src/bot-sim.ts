@@ -1,7 +1,7 @@
 // Look-ahead for the computer opponent: try an option on a copy of the game, let everything resolve,
 // and compare the boards. Used for cards whose text the hand-written heuristics do not know.
 import {
-  applyAction, completeBlocks, defOf, effectivePower, effectiveToughness, keywordsOf, opponentOf, shuffle,
+  applyAction, completeBlocks, defOf, effectivePower, effectiveToughness, keywordsOf, opponentOf, reading, shuffle,
   type Action, type CardDef, type GameState, type PendingChoice, type Permanent, type PlayerId,
 } from '@magic-tcg/engine';
 import { emblemsValue, walkerValue } from './bot-walkers.js';
@@ -65,6 +65,9 @@ function sideValue(state: GameState, p: PlayerId, lasting: boolean): number {
 
 /** How good the position is for `player`; `lasting` ignores effects that end this turn. */
 export function evaluate(state: GameState, player: PlayerId, lasting: boolean): number {
+  return reading(state, () => evaluateNow(state, player, lasting));
+}
+function evaluateNow(state: GameState, player: PlayerId, lasting: boolean): number {
   if (state.phase === 'ended') return state.winner === player ? 1000 : state.winner ? -1000 : 0;
   return sideValue(state, player, lasting) - sideValue(state, opponentOf(player), lasting);
 }

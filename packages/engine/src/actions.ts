@@ -5,7 +5,7 @@ import type {
 } from './types.js';
 import {
   DECK_SIZE, DEFAULT_TURN_LIMIT, ENGINE_VERSION, MAX_COPIES, OPENING_HAND, STARTING_LIFE, defOf, findPermanent,
-  costWithX, isBasicLand, isCreatureCard, isQuery, keywordsOf, opponentOf, parseManaCost, parseQuery, opponentOf as other,
+  costWithX, isBasicLand, isCreatureCard, isQuery, keywordsOf, opponentOf, parseManaCost, parseQuery, opponentOf as other, reading,
 } from './core.js';
 import {
   beginNextTurn, doPass, finishCleanup, performDeclareAttackers, performDeclareBlockers, settle,
@@ -858,6 +858,9 @@ export function cardDefOf(state: GameState, instanceId: string): CardDef {
 
 /** Enumerate concrete legal actions for `player` (always includes concede while the game runs). */
 export function getLegalActions(state: GameState, player: PlayerId): Action[] {
+  return reading(state, () => getLegalActionsNow(state, player));
+}
+function getLegalActionsNow(state: GameState, player: PlayerId): Action[] {
   if (state.phase === 'ended') return [];
   const concede: Action = { type: 'concede' };
   if (state.pending) {

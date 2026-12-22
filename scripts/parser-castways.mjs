@@ -132,9 +132,12 @@ export function makeWays(tools) {
     return null;
   }
 
+  /** "That creature" is then what was put onto the battlefield face down. */
+  function faceDowns(env, effs) { env.it = 'mem'; env.itKind = 'perm'; return effs; }
+
   function wayClause(s, env) {
     let m;
-    if ((m = s.match(new RegExp(`^(manifest|cloak) the top (?:card|${N} cards) of your library$`)))) return [{ kind: 'manifest', count: m[2] ? num(m[2]) : 1, ...(m[1] === 'cloak' ? { cloak: true } : {}) }];
+    if ((m = s.match(new RegExp(`^(manifest|cloak) the top (?:card|${N} cards) of your library$`)))) return faceDowns(env, [{ kind: 'manifest', count: m[2] ? num(m[2]) : 1, ...(m[1] === 'cloak' ? { cloak: true } : {}) }]);
     if ((m = s.match(/^copy target (.*?spell)$/)) && !env.targets.length) {
       const q = noun(m[1], { zone: 'stack' });
       if (!q || !/^(?:instant|sorcery|instant or sorcery) spell(?: you control| you don't control)?$/.test(m[1])) return null;
@@ -142,9 +145,9 @@ export function makeWays(tools) {
       env.it = undefined;
       return [{ kind: 'copySpell', target: 'chosen0', retarget: true }];
     }
-    if (s === 'manifest dread, then attach ~ to that creature' && env.permanent) return [{ kind: 'manifest', count: 1, dread: true, attach: true }];
-    if (s === 'manifest dread') return [{ kind: 'manifest', count: 1, dread: true }];
-    if (s === 'manifest dread twice') return [{ kind: 'manifest', count: 1, dread: true }, { kind: 'manifest', count: 1, dread: true }];
+    if (s === 'manifest dread, then attach ~ to that creature' && env.permanent) return faceDowns(env, [{ kind: 'manifest', count: 1, dread: true, attach: true }]);
+    if (s === 'manifest dread') return faceDowns(env, [{ kind: 'manifest', count: 1, dread: true }]);
+    if (s === 'manifest dread twice') return faceDowns(env, [{ kind: 'manifest', count: 1, dread: true }, { kind: 'manifest', count: 1, dread: true }]);
     if ((m = s.match(/^discover (\d+)$/))) return [{ kind: 'cascade', discover: Number(m[1]) }];
     if (s === 'counter that spell' && env.itKind === 'spell' && env.it === 'chosen0') return [{ kind: 'counterSpell', target: 'chosen0' }];
     if (env.onStack && /^copy (?:it|this spell)$/.test(s)) return [{ kind: 'copySpell', target: 'this', retarget: true }];
