@@ -52,6 +52,7 @@ export function noteFacts(state: GameState, events: GameEvent[]): void {
       case 'lifeGained': bump(state, 'gained', e.player, e.amount); break;
       case 'lifeLost': bump(state, 'lost', e.player, e.amount); break;
       case 'damageDealt':
+        if (e.source && !state.turnFacts?.dealers?.includes(e.source)) ((state.turnFacts ??= {}).dealers ??= []).push(e.source);
         if (e.target === 'p1' || e.target === 'p2') {
           if (!e.poison) bump(state, 'lost', e.target, e.amount);
         } else if (e.source) {

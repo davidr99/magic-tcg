@@ -102,6 +102,7 @@ export function makeR2(h) {
     const text = [];
     for (const p of words.split(/,? and |, /)) {
       const plain = keywordList(p);
+      if (p.trim() === 'exploit') { (out.change.triggers ??= []).push({ on: 'enters', who: 'self', text: 'Exploit', effects: [{ kind: 'exploit' }] }); text.push('Exploit'); continue; }
       if (plain) { out.keywords.push(...plain); continue; }
       if (/["«]/.test(p)) return null;
       const f = fragment(p.trim());
@@ -116,6 +117,7 @@ export function makeR2(h) {
 
   function keyword(p, def, base) {
     let m;
+    if (extra.keyword(p, def, base)) return true;
     const fixed = (s) => new RegExp(`^${s}$`);
     if (p === 'ascend' || p === 'storied') {
       if (base.spell) { (base.pre ??= []).push({ kind: 'gainHonor', name: p === 'ascend' ? 'blessing' : 'story' }); return true; }
@@ -221,8 +223,9 @@ export function makeR2(h) {
   function wardCost(text) {
     let m;
     if ((m = text.match(/^pay (\d+) life$/))) return { life: Number(m[1]) };
-    if ((m = text.match(new RegExp(`^sacrifice (${N}) (.+)$`)))) { const q = noun(m[2]); return q ? { sac: { q: query(q), count: num(m[1]) } } : null; }
-    if ((m = text.match(new RegExp(`^discard (${N}) (.*?)cards?( at random)?$`)))) { const q = m[2] ? noun(`${m[2].trim()} card`, { zone: 'card' }) : null; return m[2] && !q ? null : { discard: { count: num(m[1]), ...(q ? { q: query(q) } : {}), ...(m[3] ? { random: true } : {}) } }; }
+    if ((m = text.match(/^waterbend (\{\d+\})$/))) return { mana: m[1], waterbend: true };
+    if ((m = text.match(new RegExp(`^sacrifice ${N} (.+)$`)))) { const q = noun(m[2]); return q ? { sac: { q: query(q), count: num(m[1]) } } : null; }
+    if ((m = text.match(new RegExp(`^discard ${N} (.*?)cards?( at random)?$`)))) { const q = m[2] ? noun(`${m[2].trim()} card`, { zone: 'card' }) : null; return m[2] && !q ? null : { discard: { count: num(m[1]), ...(q ? { q: query(q) } : {}), ...(m[3] ? { random: true } : {}) } }; }
     return null;
   }
 
@@ -383,6 +386,7 @@ export function makeR2(h) {
 
   function costPart(p, cost) {
     if (p === '{q}') { cost.untap = true; return true; }
+    { const w = p.match(/^waterbend (\{(?:\d+|x)\})$/); if (w && cost.mana === undefined) { cost.mana = up(w[1]); cost.waterbend = true; return true; } }
     return false;
   }
 
@@ -691,6 +695,7 @@ export function makeR2(h) {
   /** Corrections once every line has been read. False: not playable. */
   function finish(def, base, spellEffects) {
     if (base.pre && spellEffects) spellEffects.unshift(...base.pre);
+    if (!extra.finish(def, base)) return false;
     void each; void effects; void eventOf; void addTarget; void COLORS;
     return true;
   }

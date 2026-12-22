@@ -64,6 +64,8 @@ export function r2PermMatch(state: GameState, perm: Permanent, q: Query, player:
     const n = evalAmt(state, l.a, { controller: player, ...(sourceId ? { sourceId } : {}) }, printed), v = readValue(state, perm, l.of);
     if ((l.cmp !== 'min' && v > n) || (l.cmp !== 'max' && v < n)) return false;
   }
+  if (q.tox && !(defOf(state, perm.id).toxic ?? 0)) return false;
+  if (q.dealt && !state.turnFacts?.dealers?.includes(perm.id)) return false;
   if (q.allc !== undefined && (defOf(state, perm.id).colors.length === 5) !== q.allc) return false;
   if (q.uneven && effectivePower(state, perm) === effectiveToughness(state, perm)) return false;
   if (q.tough && effectiveToughness(state, perm) <= effectivePower(state, perm)) return false;
@@ -84,7 +86,8 @@ export function r2PermMatch(state: GameState, perm: Permanent, q: Query, player:
   return true;
 }
 
-function related(a: CardDef, b: CardDef, how: 'type' | 'color' | 'card'): boolean {
+function related(a: CardDef, b: CardDef, how: 'type' | 'color' | 'card' | 'name'): boolean {
+  if (how === 'name') return a.name === b.name;
   if (how === 'color') return a.colors.some((c) => b.colors.includes(c));
   if (how === 'card') return a.cardTypes.some((t) => b.cardTypes.includes(t));
   const kinds = (d: CardDef): Set<string> => new Set(d.subtypes.filter((s) => CREATURE_TYPES.includes(s)));
@@ -654,9 +657,10 @@ export function bindX(kinds: readonly TargetKind[], x: number | undefined): Targ
 export function bindLimits(state: GameState, ctx: EffectCtx, e: Effect): Effect {
   let out: Record<string, unknown> | null = null;
   for (const [key, v] of Object.entries(e)) {
-    if (typeof v !== 'string' || !isQuery(v) || !/"(?:lim|like|rest)"/.test(v)) continue;
-    const { lim, like, rest, ...q } = parseQuery(v);
-    if (rest) q.any = [...(q.any ?? []), { nid: ctx.mem ?? [] }];
+    if (typeof v !== 'string' || !isQuery(v) || !/"(?:lim|like|rest|besides)"/.test(v)) continue;
+    const { lim, like, rest, besides, ...q } = parseQuery(v);
+    if (rest) q.nid = [...(q.nid ?? []), ...(ctx.mem ?? [])];
+    if (besides) q.nid = [...(q.nid ?? []), objectId(state, ctx, besides) ?? ''];
     if (like) q.any = [likeness(state, ctx, like)];
     for (const l of lim ?? []) bound(q, l.of, l.cmp, evalAmt(state, l.a, ctx));
     (out ??= { ...e })[key] = `q:${JSON.stringify(q)}`;

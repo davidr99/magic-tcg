@@ -103,6 +103,12 @@ export function evalMore(state: GameState, a: Amt, ctx: Ctx, printed: boolean): 
   const val = (x: Amt): number => evalAmt(state, x, ctx, printed);
   switch (a.n) {
     case 'const': return a.v;
+    case 'pips': {
+      const cost = (id: string): number => ((lastDef(state, id).manaCost ?? '').match(/\{[^}]+\}/g) ?? []).filter((x) => x.includes(a.c)).length;
+      if (a.q) return permsMatching(state, a.q, ctx.controller, ctx.sourceId, printed).reduce((n, x) => n + cost(x.id), 0);
+      const id = a.of && objectId(state, ctx, a.of);
+      return id && state.cardOf[id] ? cost(id) : 0;
+    }
     case 'own': return val(a.a);
     case 'gap': return Math.abs(val(a.a) - val(a.b));
     case 'colorsOf': { const id = objectId(state, ctx, a.of); return id && state.cardOf[id] ? lastDef(state, id).colors.length : 0; }

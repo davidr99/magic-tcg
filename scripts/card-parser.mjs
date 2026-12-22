@@ -1196,7 +1196,7 @@ export function makeParser(subtypes) {
     if (/^(?:myriad|assist|friends forever|doctor's companion|~ can be your commander|choose a background|this ability can't be copied)$/.test(p)) return true;
     if ((m = p.match(/^buyback ((?:\{(?:\d+|[wubrg])\})+)$/)) && base.spell && !def.cast?.kicker) { Object.assign(def.cast ??= {}, { kicker: m[1].toUpperCase(), buyback: true }); return true; }
     if ((m = p.match(/^crew (\d+)$/)) && base.vehicle) { (def.activated ??= []).push({ name: 'Crew', cost: { crew: Number(m[1]) }, effects: [{ kind: 'animate', target: 'self' }] }); return true; }
-    if ((m = p.match(/^(evoke|dash|spectacle|blitz) ((?:\{(?:\d+|[wubrg])\})+)$/)) && !def.cast?.kicker && !def.cast?.alt && (m[1] === 'spectacle' || base.creature)) {
+    if ((m = p.match(/^(evoke|dash|spectacle|blitz) ((?:\{(?:\d+|[wubrg]|[wubrg]\/[wubrg])\})+)$/)) && !def.cast?.kicker && !def.cast?.alt && (m[1] === 'spectacle' || base.creature)) {
       const kicked = { k: 'kicked' };
       (def.cast ??= {}).alt = { name: m[1][0].toUpperCase() + m[1].slice(1), cost: m[2].toUpperCase(), ...(m[1] === 'spectacle' ? { if: { k: 'oppDamaged' } } : {}) };
       const quick = { kind: 'pump', target: 'self', power: 0, toughness: 0, keywords: ['haste'] };

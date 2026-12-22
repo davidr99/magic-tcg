@@ -701,7 +701,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       if (takes === null) return;
       const pay = takes ? [] : chosenPayment(state, player, action, cost, action.permanent, events);
       if (!pay) return;
-      if (paid.mana && !payManaCost(state, player, paid.mana, events, [...(cost.tap ? [action.permanent] : []), ...(cost.tapOther ? pay : []), ...(takes?.exclude ?? [])])) throw new ActionError('Not enough mana');
+      if (paid.mana && !payManaCost(state, player, paid.mana, events, [...(cost.tap ? [action.permanent] : []), ...(cost.tapOther ? pay : []), ...(takes?.exclude ?? [])], cost.waterbend ? 'waterbend' : undefined)) throw new ActionError('Not enough mana');
       if (cost.life) loseLife(state, player, cost.life, events);
       if (perm) payLoyalty(state, perm, ability, paid.x);
       if (perm && (ability.once || ability.times)) (perm.abilityUses ??= {})[`a${action.ability}`] = (perm.abilityUses[`a${action.ability}`] ?? 0) + 1;

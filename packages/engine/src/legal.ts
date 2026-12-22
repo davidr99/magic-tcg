@@ -144,7 +144,7 @@ export function modeSets(def: CardDef, kicked = false, extra: readonly string[] 
 }
 
 /** Values of X the player can pay for (at least 1). */
-function xValues(state: GameState, player: PlayerId, cost: string, exclude: readonly string[] = [], final: (c: string) => string = (c) => c, help?: 'convoke' | 'improvise'): number[] {
+function xValues(state: GameState, player: PlayerId, cost: string, exclude: readonly string[] = [], final: (c: string) => string = (c) => c, help?: 'convoke' | 'improvise' | 'waterbend'): number[] {
   const most = manaSources(state, player, exclude).reduce((n, src) => n + src.units.length, 0) + (state.players[player].mana?.length ?? 0);
   const out: number[] = [];
   for (let x = 1; x <= Math.min(most + (help ? 10 : 5), 30); x++) {
@@ -454,6 +454,7 @@ function abilityReduction(state: GameState, player: PlayerId, permId: string, ab
 export function abilityCosts(state: GameState, player: PlayerId, permId: string, ability: ActivatedAbility): { x?: number; mana: string }[] {
   const mana = abilityReduction(state, player, permId, ability);
   const exclude = ability.cost.tap ? [permId] : [];
+  const help = ability.cost.waterbend ? 'waterbend' : undefined;
   if (ability.cost.loyalty === 'X') {
     const perm = findPermanent(state, permId)?.perm;
     return Array.from({ length: (perm ? loyaltyOf(state, perm) : 0) + 1 }, (_, x) => ({ x, mana }));
@@ -462,8 +463,8 @@ export function abilityCosts(state: GameState, player: PlayerId, permId: string,
     if (!canPayMana(state, player, mana, exclude)) return [];
     return Array.from({ length: Math.min(30, countersOn(findPermanent(state, permId)?.perm, ability.cost.counterX)) }, (_, i) => ({ x: i + 1, mana }));
   }
-  if (hasX(mana)) return xValues(state, player, mana, exclude).map((x) => ({ x, mana: costWithX(mana, x) }));
-  return canPayMana(state, player, mana, exclude) ? [{ mana }] : [];
+  if (hasX(mana)) return xValues(state, player, mana, exclude, undefined, help).map((x) => ({ x, mana: costWithX(mana, x) }));
+  return canPayMana(state, player, mana, exclude, help) ? [{ mana }] : [];
 }
 
 /** Cards whose abilities or flashback may be usable by `player`, wherever they are. */

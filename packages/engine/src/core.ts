@@ -243,6 +243,7 @@ export function permMatches(state: GameState, perm: Permanent, q: Query, player:
   if (q.unb && !(blocksDone(state, player) && state.combat!.attackers.includes(perm.id) && !Object.values(state.combat!.blocks).includes(perm.id))) return false;
   const atk = !!state.combat?.attackers.includes(perm.id);
   const blk = !!state.combat && Object.prototype.hasOwnProperty.call(state.combat.blocks, perm.id);
+  if ((q.atk === false && atk) || (q.blk === false && blk)) return false;
   if (q.atk && q.blk) { if (!atk && !blk) return false; } else if (q.atk && !atk) return false; else if (q.blk && !blk) return false;
   if (!cardMatches(def, q)) return false;
   if (limitsOff(def, q)) return true;
@@ -472,6 +473,8 @@ export function checkCond(state: GameState, c: Cond | undefined, ctx: Partial<Ef
     }
     case 'objIs': {
       const id = c.of === 'self' ? ctx.sourceId : c.of === 'paid' ? ctx.paid?.[0] : c.of === 'subject' ? ctx.subject : c.of === 'mem' ? ctx.mem?.[0] : ctx.targets?.[Number(c.of.slice(6))];
+      const spell = id && state.stack.find((x) => x.id === id && x.kind === 'spell');
+      if (spell) return cardInZoneMatches(defOf(state, spell.card), parseQuery(c.q));
       if (!id || !state.cardOf[id]) return false;
       return cardInZoneMatches(c.of === 'mem' ? defOf(state, id) : lastDef(state, id), parseQuery(c.q));
     }
@@ -701,7 +704,7 @@ export interface ManaPlan {
  * Find a deterministic way to pay `cost` from unspent mana and untapped sources, or null. `exclude`
  * lists permanents that may not be tapped (e.g. the source of an ability with a {T} cost).
  */
-export function planMana(state: GameState, player: PlayerId, cost: string | null | undefined, exclude: readonly string[] = [], help?: 'convoke' | 'improvise'): ManaPlan | null {
+export function planMana(state: GameState, player: PlayerId, cost: string | null | undefined, exclude: readonly string[] = [], help?: 'convoke' | 'improvise' | 'waterbend'): ManaPlan | null {
   const parsed = parseManaCost(cost);
   if (!parsed.valid) return null;
   const pool = state.players[player].mana ?? [];
@@ -713,7 +716,7 @@ export function planMana(state: GameState, player: PlayerId, cost: string | null
     for (const perm of state.players[player].battlefield) {
       const def = defOf(state, perm.id);
       if (perm.tapped || exclude.includes(perm.id) || sources.some((x) => x.perm === perm)) continue;
-      if (!def.cardTypes.includes(help === 'convoke' ? 'creature' : 'artifact')) continue;
+      if (help === 'waterbend' ? !def.cardTypes.some((t) => t === 'creature' || t === 'artifact') : !def.cardTypes.includes(help === 'convoke' ? 'creature' : 'artifact')) continue;
       const colors: ManaColor[] = help === 'convoke' ? [...def.colors] : [];
       sources.push({ perm, colors, units: [colors], rank: 9 });
     }
@@ -822,7 +825,7 @@ export function addCosts(...costs: (string | null | undefined)[]): string {
   return costs.filter(Boolean).join('');
 }
 
-export function canPayMana(state: GameState, player: PlayerId, cost: string | null | undefined, exclude: readonly string[] = [], help?: 'convoke' | 'improvise'): boolean {
+export function canPayMana(state: GameState, player: PlayerId, cost: string | null | undefined, exclude: readonly string[] = [], help?: 'convoke' | 'improvise' | 'waterbend'): boolean {
   return planMana(state, player, cost, exclude, help) !== null;
 }
 

@@ -113,7 +113,7 @@ export interface Query {
   /** Total power and toughness. */
   sizemin?: number; sizemax?: number;
   /** Shares a creature type (or a colour, a card type) with the source. */
-  kin?: 'type' | 'color' | 'card';
+  kin?: 'type' | 'color' | 'card' | 'name';
   /** Limits read from the game as the effect happens (only in the effects of a spell or ability, not in its targets). */
   lim?: { of: 'power' | 'toughness' | 'mv'; cmp: 'max' | 'min' | 'eq'; a: Amt }[];
   /** Target slots only: a limit equal to the X that was paid; a slot that is used when X is more than this; interchangeable with the slot before it. */
@@ -127,6 +127,10 @@ export interface Query {
   peak?: { of: 'power' | 'toughness' | 'mv'; how: 'max' | 'min' };
   /** Is (or is not) all five colours; power and toughness differ; toughness is greater than power; base power. */
   allc?: boolean; uneven?: boolean; tough?: boolean; bpow?: number;
+  /** Not that object, in the effects of a spell or ability ("each other creature" after a target). */
+  besides?: AmtObject;
+  /** Has toxic; dealt damage this turn; is goaded... as a flag. */
+  tox?: boolean; dealt?: boolean;
   /** Attached to something like this. */
   hostq?: Query;
   /** Dealt damage to by the source this turn. */
@@ -168,6 +172,8 @@ export type Amt =
   | { n: 'castMana' }
   /** How many colours an object has; `a` read for each permanent a static ability affects ('self' is that permanent). */
   | { n: 'colorsOf'; of: AmtObject } | { n: 'own'; a: Amt }
+  /** Mana symbols of a colour in the mana costs of an object, or of all matching permanents. */
+  | { n: 'pips'; c: Color; of?: AmtObject; q?: QueryKind }
   /** The difference between two amounts. */
   | { n: 'gap'; a: Amt; b: Amt }
   | { n: 'devotion'; c: Color[] } | { n: 'domain' } | { n: 'party' }
@@ -308,7 +314,7 @@ export interface TargetSpec {
 }
 
 export type EffectTarget =
-  | 'you' | 'chosen0' | 'chosen1' | 'chosen2' | 'chosen3' | 'chosen4' | 'chosen5' | 'self' | 'triggerCreature'
+  | 'you' | 'chosen0' | 'chosen1' | 'chosen2' | 'chosen3' | 'chosen4' | 'chosen5' | 'chosen6' | 'chosen7' | 'self' | 'triggerCreature'
   | 'opponent' | 'eachOpponent' | 'eachPlayer' | 'triggerPlayer'
   | 'controllerOf0' | 'controllerOf1' | 'controllerOfSubject'
   /** Owners, where that may be another player. */
@@ -322,7 +328,7 @@ export type EffectTarget =
 export interface Side { side?: EffectTarget }
 
 export type PermanentEffectTarget =
-  | 'chosen0' | 'chosen1' | 'chosen2' | 'chosen3' | 'chosen4' | 'chosen5' | 'self' | 'triggerCreature'
+  | 'chosen0' | 'chosen1' | 'chosen2' | 'chosen3' | 'chosen4' | 'chosen5' | 'chosen6' | 'chosen7' | 'self' | 'triggerCreature'
   | 'allCreatures' | 'allOtherCreatures' | 'eachCreature' | 'opponentsCreatures' | 'creaturesYouControl' | 'otherCreaturesYouControl'
   | 'allArtifacts' | 'allEnchantments' | 'allNonlandPermanents' | 'subject' | 'attachedTo' | 'mem' | QueryKind;
 
@@ -470,6 +476,8 @@ export type DelayedAt = 'upkeep' | 'yourUpkeep' | 'endCombat' | 'yourEnd';
 /** Something a player may do or pay while an effect resolves. Exactly one field is set. */
 export interface Payment {
   mana?: string;
+  /** With `mana`: artifacts and creatures may be tapped to help. */
+  waterbend?: boolean;
   life?: number;
   energy?: number;
   sacSelf?: boolean;
@@ -846,6 +854,8 @@ export interface AbilityCost {
   take?: CostTake[];
   /** Pay X life. */
   lifeX?: boolean;
+  /** Artifacts and creatures may be tapped to help pay the generic mana. */
+  waterbend?: boolean;
 }
 
 /** Cards or permanents of yours that pay for something. `behold`: on the battlefield or in hand. */
@@ -1483,7 +1493,7 @@ export interface GameState {
   /** Cards exiled with a permanent, for its abilities that refer to them. */
   linked?: Record<string, string[]>;
   /** Things that happened this turn. */
-  turnFacts?: { drewFirst?: PlayerId[]; counts?: Record<string, number>; uses?: Record<string, number>; discarded?: string[]; hit?: Partial<Record<PlayerId, string[]>>; died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[]; tally?: Record<string, number>; hurtBy?: Record<string, string[]>; spells?: Partial<Record<PlayerId, string[]>>; playedFrom?: string[] };
+  turnFacts?: { drewFirst?: PlayerId[]; counts?: Record<string, number>; uses?: Record<string, number>; dealers?: string[]; discarded?: string[]; hit?: Partial<Record<PlayerId, string[]>>; died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[]; tally?: Record<string, number>; hurtBy?: Record<string, string[]>; spells?: Partial<Record<PlayerId, string[]>>; playedFrom?: string[] };
 }
 
 export interface GameConfig {

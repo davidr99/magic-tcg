@@ -36,7 +36,7 @@ function emit(events: GameEvent[], e: GameEvent): void {
 // Mana payment
 // ---------------------------------------------------------------------------
 
-export function payManaCost(state: GameState, player: PlayerId, cost: string, events: GameEvent[], exclude: readonly string[] = [], help?: 'convoke' | 'improvise'): boolean {
+export function payManaCost(state: GameState, player: PlayerId, cost: string, events: GameEvent[], exclude: readonly string[] = [], help?: 'convoke' | 'improvise' | 'waterbend'): boolean {
   const real = new Set(manaSources(state, player, exclude).map((x) => x.perm.id));
   const plan = planMana(state, player, cost, exclude, help);
   if (!plan) return false;
@@ -500,7 +500,9 @@ export function resolvePlayerTargets(state: GameState, ctx: EffectCtx, target: E
     case 'chosen2':
     case 'chosen3':
     case 'chosen4':
-    case 'chosen5': {
+    case 'chosen5':
+    case 'chosen6':
+    case 'chosen7': {
       const ref = targetAt(ctx, Number(target.slice(6)));
       return ref === 'p1' || ref === 'p2' ? [ref] : [];
     }
@@ -521,7 +523,7 @@ export function resolvePermanentTargets(state: GameState, ctx: EffectCtx, target
   switch (target) {
     case 'chosen0': add(targetAt(ctx, 0)); break;
     case 'chosen1': add(targetAt(ctx, 1)); break;
-    case 'chosen2': case 'chosen3': case 'chosen4': case 'chosen5': add(targetAt(ctx, Number(target.slice(6)))); break;
+    case 'chosen2': case 'chosen3': case 'chosen4': case 'chosen5': case 'chosen6': case 'chosen7': add(targetAt(ctx, Number(target.slice(6)))); break;
     case 'self':
     case 'triggerCreature':
       add(ctx.sourceId);
@@ -602,7 +604,7 @@ function applyImmediateEffect(
       };
       const toPlayer = (p: PlayerId): void => damagePlayer(state, p, amount, source, ctx.controller, stackKind, events, by);
       const t = e.target;
-      if (t === 'chosen0' || t === 'chosen1' || t === 'chosen2' || t === 'chosen3' || t === 'chosen4' || t === 'chosen5') {
+      if (t === 'chosen0' || t === 'chosen1' || t === 'chosen2' || t === 'chosen3' || t === 'chosen4' || t === 'chosen5' || t === 'chosen6' || t === 'chosen7') {
         const ref = targetAt(ctx, Number(t.slice(6)));
         if (ref === 'p1' || ref === 'p2') toPlayer(ref);
         else resolvePermanentTargets(state, ctx, t).forEach(toPerm);
@@ -1414,7 +1416,7 @@ function actOnPick(state: GameState, ctx: EffectCtx, perm: Permanent, act: PickA
 function paymentChoice(state: GameState, ctx: EffectCtx, player: PlayerId, pay: Payment): Pick<PendingChoice, 'kind' | 'zone' | 'candidates' | 'min' | 'max'> | null {
   const ps = state.players[player];
   const pick = (ids: string[], n: number, zone: PendingChoice['zone']) => (ids.length < n ? null : { kind: 'cards' as const, zone, candidates: refs(state, ids), min: 0, max: n });
-  if (pay.mana !== undefined) return canPayMana(state, player, pay.mana) ? { kind: 'yesNo' } : null;
+  if (pay.mana !== undefined) return canPayMana(state, player, pay.mana, [], pay.waterbend ? 'waterbend' : undefined) ? { kind: 'yesNo' } : null;
   if (pay.life !== undefined) return ps.life >= pay.life ? { kind: 'yesNo' } : null;
   if (pay.energy !== undefined) return (ps.energy ?? 0) >= pay.energy ? { kind: 'yesNo' } : null;
   if (pay.sacSelf) return findPermanent(state, ctx.sourceId ?? '')?.perm.controller === player ? { kind: 'yesNo' } : null;
@@ -1448,7 +1450,7 @@ function makePayment(state: GameState, ctx: EffectCtx, player: PlayerId, pay: Pa
     return true;
   }
   if (!yes) return false;
-  if (pay.mana !== undefined) return payManaCost(state, player, pay.mana, events);
+  if (pay.mana !== undefined) return payManaCost(state, player, pay.mana, events, [], pay.waterbend ? 'waterbend' : undefined);
   if (pay.life !== undefined) loseLife(state, player, pay.life, events);
   else if (pay.energy !== undefined) ps.energy = (ps.energy ?? 0) - pay.energy;
   else if (pay.discard) randomDiscard(state, player, pay.discard.count, events);
