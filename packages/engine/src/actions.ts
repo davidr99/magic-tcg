@@ -55,7 +55,7 @@ const VALID_KEYWORDS = new Set([
 ]);
 const VALID_STATICS = new Set([
   'anthem', 'attachedPump', 'attachedCantAttackOrBlock', 'bonus', 'costLess', 'extraLand', 'noMaxHand', 'control', 'change', 'rule', 'replace', 'abilityLess', 'playFrom', 'topCard', 'castSelf', 'openHand',
-  'tapMana', 'keepMana', 'manaAsAny',
+  'tapMana', 'keepMana', 'manaAsAny', 'specialLess',
 ]);
 
 function validKeyword(k: string): boolean {
@@ -222,7 +222,7 @@ export function validateCardDef(def: unknown): string[] {
       if (!t || !validTargetKind(t.kind)) errs.push(`${where}: unknown target kind "${t?.kind}"`);
     }
   }
-  if (d.mana && (!Array.isArray(d.mana.colors) || d.mana.colors.length === 0)) errs.push(`${where}: mana.colors must be non-empty`);
+  if (d.mana && (!Array.isArray(d.mana.colors) || (d.mana.colors.length === 0 && !d.mana.from))) errs.push(`${where}: mana.colors must be non-empty`);
   checkEffectList(d.spellEffects, `${where} spellEffects`, errs);
   checkEffectList(d.etb, `${where} etb`, errs);
   checkEffectList(d.dies, `${where} dies`, errs);

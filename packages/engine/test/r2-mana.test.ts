@@ -332,6 +332,20 @@ describe('Equipment', () => {
   });
 });
 
+describe('costs with X', () => {
+  it('Necron Overlord taps as many artifacts as X', () => {
+    let s = freshGame({ ...base, p1Board: ['Necron Overlord', 'Millstone', 'Millstone', ...n(5, 'Mountain')] });
+    s = use(s, 'Necron Overlord', (a) => a.x === 2);
+    expect(s.players.p2.life).toBe(18);
+    expect(s.players.p1.battlefield.filter((x) => x.tapped)).toHaveLength(5);
+  });
+  it('Dan Lewis makes Equipment with an equip ability', () => {
+    let s = freshGame({ ...base, p1Board: ['Dan Lewis', 'Millstone', 'Mountain'] });
+    s = use(s, 'Millstone', (_a, t) => t === 'Equip');
+    expect(size(s, boardCard(s, 'p1', 'Dan Lewis'))).toBe('3/2');
+  });
+});
+
 describe('Vehicles, Mounts and Spacecraft', () => {
   it('Synthesizer Labship animates an artifact for one turn only', () => {
     let s = freshGame({ ...base, p1Board: ['Synthesizer Labship', 'Millstone'] });

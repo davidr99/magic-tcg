@@ -412,6 +412,21 @@ export function makeR2Mana(t) {
     return def;
   }
 
+  /** What makes "non-Equipment artifacts" Equipment gives them the rest in the same breath: afterwards they would no longer match. */
+  function oneChange(def) {
+    const out = [];
+    for (const s of def.static ?? []) {
+      const was = out.at(-1);
+      const q = s.kind === 'change' && typeof s.to === 'string' && s.to.startsWith('q:') ? JSON.parse(s.to.slice(2)) : null;
+      if (q && was?.kind === 'change' && was.to === s.to && JSON.stringify(was.if) === JSON.stringify(s.if) && was.addSubs?.some((x) => q.nst?.includes(x)) && !Object.keys(s).some((k) => was[k] !== undefined && !['kind', 'to', 'if', 'text'].includes(k))) {
+        const text = [was.text, s.text].filter(Boolean).join('\n');
+        Object.assign(was, s, text ? { text } : {});
+      } else out.push(s);
+    }
+    if (def.static) def.static = out;
+    return def;
+  }
+
   /** Try again what the older rules could not read, with odd symbols and wordings put in terms they know. */
   function wrap(plainConvert, parser) {
     const convert = rules.speeding(plainConvert, joinInto);
@@ -436,7 +451,7 @@ export function makeR2Mana(t) {
       let first;
       for (const t1 of tries) {
         const def = t1 === text ? convert(card, meta, text) : again(card, meta, t1);
-        if (def) { if (!symbols(def, text)) { parser.rejected = '(Phyrexian mana)'; return null; } return spent.finish(rules.finish(sameTwice(def, text))); }
+        if (def) { if (!symbols(def, text)) { parser.rejected = '(Phyrexian mana)'; return null; } return spent.finish(rules.finish(oneChange(sameTwice(def, text)))); }
         first ??= parser.rejected;
       }
       parser.rejected = tries.length > 1 && tries.at(-1) !== odd ? parser.rejected : first;

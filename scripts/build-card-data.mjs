@@ -617,7 +617,7 @@ for (const [name, c] of canonical) {
   const simpleCost = !cost || /^(?:\{[WUBRGC0-9]+\})+$/.test(cost);
   if (parsed.cardTypes.length === 0) { rejectedLines.push([name, '@no type']); continue; }
   let def = null;
-  if (!simpleCost) { /* only the clause parser handles these */ } else if (parsed.cardTypes.includes('creature')) {
+  if (!simpleCost || /\bprowess, prowess\b/i.test(c.oracle_text ?? '')) { /* only the clause parser handles these */ } else if (parsed.cardTypes.includes('creature')) {
     def = convertCreature(c, parsed, meta);
     if (def) autoStats.creature++; else autoRejected.creature++;
   } else if (parsed.cardTypes.includes('instant') || parsed.cardTypes.includes('sorcery')) {

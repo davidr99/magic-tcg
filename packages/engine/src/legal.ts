@@ -409,7 +409,7 @@ export function activationBlockReason(state: GameState, player: PlayerId, permId
   const whyCost = costBlockReason(state, player, cost, permId);
   if (whyCost) return whyCost;
   // A permanent tapped as part of the cost cannot also be tapped for mana to pay it.
-  if (cost.take && !abilityCostPayable(state, player, cost, permId)) return 'The cost cannot be paid';
+  if (cost.take && !(cost.mana && hasX(cost.mana) ? abilityCostPayable(state, player, cost, permId, costWithX(cost.mana, 0), 0) : abilityCostPayable(state, player, cost, permId))) return 'The cost cannot be paid';
   if (cost.mana && abilityCosts(state, player, permId, ability).length === 0) return `Not enough mana (needs ${cost.mana})`;
   const kinds = abilityTargetKinds(ability);
   if (kinds.length > 0 && targetCombos(state, player, kinds, permId, undefined, def.colors).length === 0) return 'No legal targets';

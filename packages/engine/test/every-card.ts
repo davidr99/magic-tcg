@@ -33,6 +33,8 @@ function board(s: GameState, p: PlayerId, def: CardDef, extra: Partial<Permanent
 let made = 0;
 /** A made-up card that matches a query. */
 function matching(q: Query): CardDef {
+  // One of several descriptions: the first will do.
+  if (q.any && !q.t && !q.st && !q.all) return matching({ ...q, any: undefined, ...q.any[0] });
   const spellish = q.z === 'stack';
   const sub = q.st ?? [];
   const guess = sub.some((x) => ['Aura', 'Shrine'].includes(x)) ? 'enchantment' : sub.some((x) => ['Equipment', 'Treasure', 'Clue', 'Food', 'Blood', 'Vehicle'].includes(x)) ? 'artifact'
@@ -71,6 +73,9 @@ export function world(def: CardDef): GameState {
     // Enough basics for any cost.
     for (const b of BASICS) for (let i = 0; i < 7; i++) board(s, p, b);
   }
+  // Snow for {S}, and enough power for the largest crew.
+  if (/\{S\}/.test(JSON.stringify(def))) for (let i = 0; i < 6; i++) board(s, 'p1', { ...BASICS[i % 6]!, id: `snow${i}`, supertypes: ['basic', 'snow'] });
+  if ((def.activated ?? []).some((a) => (a.cost.crew ?? 0) > 7)) for (let i = 0; i < 2; i++) board(s, 'p1', matching({ t: ['creature'], pmin: 5, tmin: 6 }));
   // Costs paid with several things of one kind, or with things from the hand or graveyard.
   for (const cost of [def.cast?.additional, ...(def.activated ?? []).map((a) => a.cost), ...(def.static ?? []).flatMap((st) => (st.kind === 'change' ? st.activated ?? [] : [])).map((a) => a.cost)]) {
     if (cost?.tapOther) for (let i = 0; i < cost.tapOther.count; i++) board(s, 'p1', matching(parseQuery(cost.tapOther.q)), parseQuery(cost.tapOther.q).tok ? { isToken: true } : {});
@@ -95,7 +100,7 @@ export function world(def: CardDef): GameState {
       const m = matching(q);
       if (q.z === 'gy') s.players[p].graveyard.push(put(s, m));
       else if (q.z !== 'stack' && !m.cardTypes.some((t) => t === 'instant' || t === 'sorcery')) {
-        const id = board(s, p, m, { tapped: q.tap === true, plus1Counters: q.ctr || q.cn === '+1' || q.cn === 'any' || q.anyctr || q.mod ? 2 : q.cn === '-1' ? -1 : 0, ...(q.cn && !/^[+-]1$|^any$/.test(q.cn) ? { counters: { [q.cn]: 2 } } : {}), ...(q.raided ? { attackedTurn: s.turn } : {}), ...(q.fresh === false ? { enteredTurn: s.turn - 2 } : {}), ...(q.tok ? { isToken: true } : {}) });
+        const id = board(s, p, m, { tapped: q.tap === true, ...(q.saddled ? { saddled: s.turn } : {}), plus1Counters: q.ctr || q.cn === '+1' || q.cn === 'any' || q.anyctr || q.mod ? 2 : q.cn === '-1' ? -1 : 0, ...(q.cn && !/^[+-]1$|^any$/.test(q.cn) ? { counters: { [q.cn]: 2 } } : {}), ...(q.raided ? { attackedTurn: s.turn } : {}), ...(q.fresh === false ? { enteredTurn: s.turn - 2 } : {}), ...(q.tok ? { isToken: true } : {}) });
         // "That was dealt damage this turn".
         if (q.hurt) ((s.turnFacts ??= {}).hurtBy ??= {})[id] = [id];
       }
@@ -309,7 +314,7 @@ export function exercise(def: CardDef): string[] {
     let id: string;
     const counter = ab.cost.counter ?? { name: ab.cost.counterX ?? 'charge', count: 0 };
     if (zone) { id = put(s, def); s.players.p1[zone].push(id); } else {
-      id = board(s, 'p1', def, { plus1Counters: counter.name === '-1' ? -counter.count : Math.max(3, counter.count), counters: { [counter.name]: Math.max(5, counter.count), ...(typeof ab.cost.loyalty === 'number' ? { loyalty: Math.max(def.loyalty ?? 0, -ab.cost.loyalty) } : {}) } });
+      id = board(s, 'p1', def, { ...(ab.cost.untapThis ? { tapped: true } : {}), plus1Counters: counter.name === '-1' ? -counter.count : Math.max(3, counter.count), counters: { [counter.name]: Math.max(5, counter.count), ...(typeof ab.cost.loyalty === 'number' ? { loyalty: Math.max(def.loyalty ?? 0, -ab.cost.loyalty) } : {}) } });
       if (def.subtypes.includes('Aura')) attachTo(s, id);
       // A later level keeps its abilities only with enough counters.
       const base = def.faceOf ? s.cardDefs[def.faceOf] ?? ALL_CARDS.find((c) => c.id === def.faceOf) : undefined;
@@ -349,6 +354,7 @@ export function exercise(def: CardDef): string[] {
       let s = world(def);
       const id = board(s, 'p1', def, { plus1Counters: 3 });
       if (def.subtypes.includes('Aura') || def.subtypes.includes('Equipment')) attachTo(s, id);
+      if (st.activated!.some((a) => a.cost.untapThis)) for (const x of s.players.p1.battlefield) if (x.id !== id) x.tapped = s.cardDefs[s.cardOf[x.id]!]!.cardTypes.includes('creature');
       refreshDerived(s);
       s = setTurn(s, def, wantsStack(st.activated), st.activated);
       const has = s.players.p1.battlefield.filter((x) => s.derived?.[x.id]?.activated?.some((a) => st.activated!.some((b) => b.name === a.name)));
@@ -368,6 +374,8 @@ export function exercise(def: CardDef): string[] {
     const counter = /"k":"counters","name":"([^"]+)"/.exec(JSON.stringify(t))?.[1];
     const id = board(s, 'p1', def, { plus1Counters: 2, kicked: true, ...(counter ? { counters: { [counter]: 5 } } : {}) });
     if (def.subtypes.includes('Aura') || def.subtypes.includes('Equipment')) attachTo(s, id);
+    // Everyone crewed it.
+    if (queriesOf(def).some((q) => q.helped)) findPerm(s, id).helpedBy = { turn: s.turn, ids: s.players.p1.battlefield.map((x) => x.id) };
     const other = s.players.p2.battlefield[0]!.id;
     let subject = t.who === 'self' ? id : s.players.p1.battlefield[0]!.id;
     if (t.on === 'dies' || t.on === 'toGraveyard' || t.on === 'sacrificed') {

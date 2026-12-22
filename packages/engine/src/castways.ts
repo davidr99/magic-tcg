@@ -86,6 +86,8 @@ function needsOf(state: GameState, player: PlayerId, card: string, costs: readon
     if (c?.discard) takes.push({ from: 'hand', do: 'discard', q: c.discardQ ?? EVERY, count: c.discard, text: `Discard ${c.discard === 1 ? 'a card' : `${c.discard} cards`}` });
     takes.push(...(c?.take ?? []));
   }
+  // What the cost already taps or uses up itself cannot be tapped (or used up) again.
+  const itself = (how: CostTake['do']): boolean => costs.some((c) => !!c && (!!c.sacrifice || !!c.exileHere || !!c.bounceSelf || (!!c.tap && how === 'tap')));
   const ps = state.players[player];
   // The same cost paid several times is one choice of several things, not one choice after another.
   const single = (t: CostTake): boolean => t.count > 0 && !t.x && !t.random && t.power === undefined && t.mv === undefined && t.do !== 'emerge' && t.do !== 'harmonize';
@@ -96,7 +98,7 @@ function needsOf(state: GameState, player: PlayerId, card: string, costs: readon
   return merged.map((take): Need => {
     const inZone = (id: string): boolean => id !== card && [take.q, ...(take.or ? [take.or] : [])].some((q) => cardInZoneMatches(defOf(state, id), parseQuery(q)));
     const mine = (): string[] => [...new Set([take.q, ...(take.or ? [take.or] : [])].flatMap((q) => permsMatching(state, q, player, card)))]
-      .filter((p) => p.controller === player && !((take.do === 'tap' || take.do === 'harmonize') && p.tapped)).map((p) => p.id);
+      .filter((p) => p.controller === player && !(p.id === card && itself(take.do)) && !((take.do === 'tap' || take.do === 'harmonize') && p.tapped)).map((p) => p.id);
     const ids = take.from === 'hand' ? ps.hand.filter(inZone) : take.from === 'graveyard' ? ps.graveyard.filter(inZone)
       : take.from === 'battlefield' ? mine() : [...mine(), ...ps.hand.filter(inZone)];
     const open = take.power !== undefined || take.mv !== undefined || take.off !== undefined;
