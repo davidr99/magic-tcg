@@ -53,6 +53,10 @@ export interface Query {
   tap?: boolean; atk?: boolean; blk?: boolean; tok?: boolean; ctr?: boolean;
   /** Not the source itself. */
   oth?: boolean;
+  /** Attacking, blockers have been declared, and it is not blocked. */
+  unb?: boolean;
+  /** Face down. */
+  fd?: boolean;
   ctl?: 'you' | 'opp';
   /** Also allows players. */
   pl?: 'any' | 'opp';
@@ -64,7 +68,13 @@ export type Amt =
   | { n: 'count'; q: QueryKind }
   | { n: 'power' | 'toughness' | 'mv' | 'counters'; of: 'self' | 'subject' | 'chosen0' | 'chosen1' }
   | { n: 'x' } | { n: 'named'; name: string } | { n: 'event' }
-  | { n: 'hand'; who: 'you' | 'opponent' };
+  | { n: 'hand'; who: 'you' | 'opponent' }
+  /** How many times an optional cost (by its name) was paid. */
+  | { n: 'paid'; name: string }
+  /** Mana spent to cast it: all of it, of one colour, or the number of different colours. */
+  | { n: 'spent'; c?: Color | 'colors' }
+  /** Greatest or total power among permanents matching the query. */
+  | { n: 'maxPower' | 'sumPower'; q: QueryKind };
 
 export type Cond =
   | { k: 'kicked' } | { k: 'yourTurn' } | { k: 'died' } | { k: 'attacked' }
@@ -76,6 +86,23 @@ export type Cond =
   | { k: 'counters'; name: string; min?: number; max?: number }
   | { k: 'energy'; min: number }
   | { k: 'and'; all: Cond[] } | { k: 'or'; any: Cond[] }
+  /** An optional cost or way of casting (by its name) was used. */
+  | { k: 'paid'; name: string; min?: number }
+  | { k: 'spent'; c: Color; min: number }
+  /** Zone it was cast from; 'any' = it was cast at all. */
+  | { k: 'castFrom'; zone: 'hand' | 'graveyard' | 'exile' | 'any' }
+  /** You have cast at least this many spells this turn. */
+  | { k: 'castCount'; min: number }
+  /** A creature with one of these subtypes dealt combat damage to a player under your control this turn. */
+  | { k: 'hitBy'; st: string[] }
+  /** The game is in one of these steps; `blocked` = blockers have (not) been declared this combat. */
+  | { k: 'during'; steps?: Step[]; blocked?: boolean }
+  /** The source is attached to something. */
+  | { k: 'attached' }
+  /** Blockers have been declared this combat, on your turn. */
+  | { k: 'blocksDone' }
+  /** This card was discarded this turn. */
+  | { k: 'discardedNow' }
   | { k: 'noPlus' } | { k: 'noMinus' } | { k: 'not'; c: Cond };
 
 export type TargetKind =
@@ -123,7 +150,7 @@ export type Effect =
   | { kind: 'mill'; player: EffectTarget; count: number; per?: Amt }
   | { kind: 'scry'; player: EffectTarget; count: number; surveil?: boolean }
   | { kind: 'createTokens'; attachSource?: boolean; count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[]; artifact?: boolean; enchantment?: boolean; tapped?: boolean; attacking?: boolean; per?: Amt; forPlayer?: EffectTarget }
-  | { kind: 'namedToken'; name: 'Treasure' | 'Food' | 'Clue' | 'Blood'; count: number; tapped?: boolean; per?: Amt }
+  | { kind: 'namedToken'; name: 'Treasure' | 'Food' | 'Clue' | 'Blood'; count: number; tapped?: boolean; per?: Amt; forPlayer?: EffectTarget }
   | { kind: 'searchLand'; count: number; tapped: boolean; oneToHand?: boolean }
   | { kind: 'search'; q: QueryKind; count: number; to: 'hand' | 'battlefield' | 'top'; tapped?: boolean }
   | { kind: 'dig'; count: number; take: number; q?: QueryKind; rest: 'bottom' | 'graveyard'; optional?: boolean }
@@ -147,20 +174,41 @@ export type Effect =
   | { kind: 'energy'; count: number; per?: Amt }
   | { kind: 'monarch' }
   /** Until end of turn it is also a creature with this size (its printed size when omitted). */
-  | { kind: 'animate'; target: PermanentEffectTarget; power?: number; toughness?: number; keywords?: Keyword[]; subtypes?: string[]; colors?: Color[]; artifact?: boolean }
-  | { kind: 'copyToken'; of: PermanentEffectTarget; count: number; haste?: boolean; exileAtEnd?: boolean; tapped?: boolean }
+  | { kind: 'animate'; target: PermanentEffectTarget; power?: number; toughness?: number; keywords?: Keyword[]; subtypes?: string[]; colors?: Color[]; artifact?: boolean; /** It lasts. */ forever?: boolean }
+  | { kind: 'copyToken'; of: PermanentEffectTarget; count: number; haste?: boolean; exileAtEnd?: boolean; tapped?: boolean; per?: Amt; /** Its power and toughness, if not the original's. */ size?: number }
   /** You choose a matching card from that player's hand. */
   | { kind: 'handPick'; player: EffectTarget; q?: QueryKind; exile?: boolean }
   | { kind: 'extraTurn'; player?: EffectTarget }
   /** Exile cards from the top of your library; you may play them until end of turn (or your next turn's end). */
   | { kind: 'impulse'; count: number; next?: boolean }
   | { kind: 'shuffle'; player: EffectTarget }
+  /** Top cards of your library onto the battlefield face down (cloak: with ward {2}; dread: one of the top two). */
+  | { kind: 'manifest'; count: number; cloak?: boolean; dread?: boolean; /** Attach the source to it. */ attach?: boolean; per?: Amt }
+  /** Cast a card now: `id`, or the source card. Free without `cost`. If it is not cast it goes to `else`. */
+  | { kind: 'castNow'; id?: string; cost?: string; pay?: AbilityCost; else?: 'graveyard' | 'hand'; haste?: boolean; step?: CastNowStep }
+  /** Exile from the top until a cheaper nonland card (discover: mana value at most `discover`), then maybe cast it. */
+  | { kind: 'cascade'; discover?: number }
+  /** Those exiled cards that are still there go to the bottom of your library in a random order. */
+  | { kind: 'restBottom'; ids: string[] }
+  /** Copy the spell this ability triggered from. */
+  | { kind: 'copyThisSpell'; count: number; per?: Amt; /** The opponent makes the copies. */ opponent?: boolean; /** Copy this targeted spell instead. */ target?: 'chosen0' }
+  /** Choose new targets for a copied spell. */
+  | { kind: 'retarget'; item: string; at: number }
+  /** Take a time counter off the suspended source; it is cast when none are left. */
+  | { kind: 'suspendTick' }
+  /** Put the source from your hand onto the battlefield tapped and attacking. */
+  | { kind: 'ninja' }
+  /** Exile the source; it may be cast again on a later turn. */
+  | { kind: 'warpExile' }
+  /** The source stops being a creature while attached (reconfigure), or is itself again. */
+  | { kind: 'reconfigure'; off?: boolean }
   | { kind: 'noop' };
 
 export type TriggerEvent =
   | 'enters' | 'dies' | 'leaves' | 'toGraveyard' | 'attacks' | 'attacksAlone' | 'youAttack' | 'blocks' | 'becomesBlocked'
   | 'combatDamagePlayer' | 'damagePlayer' | 'dealtDamage' | 'upkeep' | 'endStep' | 'beginCombat'
-  | 'cast' | 'gainLife' | 'draw' | 'discard' | 'sacrificed';
+  | 'cast' | 'gainLife' | 'draw' | 'discard' | 'sacrificed'
+  | 'turnedUp';
 
 export interface AbilityMode { text: string; targets?: TargetKind[]; effects: Effect[] }
 
@@ -213,11 +261,88 @@ export interface AbilityCost {
   energy?: number;
   /** Tap other untapped creatures with this much total power. */
   crew?: number;
+  /** Other cards or permanents used up to pay (chosen while paying). */
+  take?: CostTake[];
+  /** Pay X life. */
+  lifeX?: boolean;
 }
+
+/** Cards or permanents of yours that pay for something. `behold`: on the battlefield or in hand. */
+export interface CostTake {
+  from: 'hand' | 'graveyard' | 'battlefield' | 'behold';
+  do: 'exile' | 'bounce' | 'tap' | 'discard' | 'sacrifice' | 'reveal' | 'blight' | 'emerge' | 'harmonize' | 'delve';
+  q: QueryKind;
+  /** Cards matching this count too. */
+  or?: QueryKind;
+  count: number;
+  /** X of them. */
+  x?: boolean;
+  /** As many as you like with this total power / mana value. */
+  power?: number;
+  mv?: number;
+  /** -1/-1 counters it gets (blight). */
+  n?: number;
+  random?: boolean;
+  text: string;
+}
+
+/** Another way to cast a card; at most one is used. */
+export interface CastWay {
+  name: string;
+  /** Mana paid instead of the mana cost ('' = none); the mana cost when left out. */
+  cost?: string;
+  /** Mana paid on top. */
+  plus?: string;
+  /** Other costs. */
+  pay?: AbilityCost;
+  /** Zone it is cast from (default: wherever the card could normally be cast). */
+  from?: 'hand' | 'graveyard' | 'exile';
+  /** Only for a card put aside in exile like this on an earlier turn. */
+  aside?: AsideKind;
+  if?: Cond;
+  /** At any time, only once blockers are declared, or only as a sorcery; otherwise as its type allows. */
+  timing?: 'instant' | 'blocks' | 'sorcery';
+  /** It is exiled instead of going anywhere else from the stack. */
+  exile?: boolean;
+  /** Targets and effects used instead of the printed ones. */
+  spell?: { targets?: TargetSpec[]; effects: Effect[] };
+  /** Characteristics it has instead (bestow, impending). */
+  as?: Partial<CardDef>;
+  /** It enters tapped and attacking. */
+  attacking?: boolean;
+  faceDown?: boolean;
+  /** Cast like this it is sacrificed at the next cleanup step. */
+  brief?: boolean;
+}
+
+/** An optional additional cost. */
+export interface CastExtra {
+  name: string;
+  cost?: string;
+  pay?: AbilityCost;
+  /** It may be paid any number of times. */
+  many?: boolean;
+  /** Targets and effects used instead of the printed ones when it is paid. */
+  spell?: { targets?: TargetSpec[]; effects: Effect[] };
+}
+
+/** Why a card waits in exile. */
+export type AsideKind = 'foretold' | 'plotted' | 'warped' | 'suspended' | 'rebound';
+export interface AsideCard { how: AsideKind; turn: number; time?: number }
+/** What has been settled so far about a card being cast by an effect. */
+export interface CastNowStep { how?: number; targets?: string[]; pay?: string[]; split?: number[] }
 
 /** An extra or alternative way to cast a card. */
 export interface CastOptions {
-  modes?: { min: number; max: number; list: AbilityMode[] };
+  modes?: {
+    min: number; max: number; list: AbilityMode[];
+    /** Mana for each chosen mode (spree). */
+    costs?: string[];
+    /** Mana for each mode beyond the first (escalate). */
+    each?: string;
+    /** Limits that apply instead once this optional cost is paid (entwine). */
+    paid?: { name: string; min: number; max: number };
+  };
   kicker?: string;
   /** The kicker is a buyback cost: the card returns to hand. */
   buyback?: boolean;
@@ -225,11 +350,31 @@ export interface CastOptions {
   alt?: { name: string; cost: string; if?: Cond };
   flashback?: string;
   /** Generic mana the spell costs less. */
-  less?: { n: number; per?: Amt; if?: Cond }[];
-  /** Creatures (convoke) or artifacts (improvise) may be tapped to help pay. */
-  help?: 'convoke' | 'improvise';
+  less?: { n: number; per?: Amt; if?: Cond; /** Only when it targets something like this. */ aim?: TargetKind }[];
+  /** Creatures (convoke) or artifacts (improvise) may be tapped, or graveyard cards exiled (delve), to help pay. */
+  help?: 'convoke' | 'improvise' | 'delve';
   /** Additional cost paid while casting. */
   additional?: AbilityCost;
+  ways?: CastWay[];
+  /** Can only be cast while this holds. */
+  only?: Cond;
+  /** One of the `ways` has to be used ("sacrifice a creature or pay {3}"). */
+  mustWay?: boolean;
+  extras?: CastExtra[];
+  /** How to pay when it matters: as many colours as possible, or the first of these pips that can be spent. */
+  spend?: 'colors' | string[];
+  /** Exile it from hand with time counters instead of casting it. */
+  suspend?: { time: number | 'x'; cost: string };
+  /** Exile it from hand face down for {2}. */
+  foretell?: boolean;
+  /** Exile it from hand for this cost. */
+  plot?: string;
+  /** Cast face down for {3}; this turns it face up (mega: with a +1/+1 counter; ward: it has ward {2} face down). */
+  morph?: { cost?: string; pay?: AbilityCost; mega?: boolean; ward?: boolean };
+  /** Discarded, it goes to exile and may be cast for this. */
+  madness?: { cost: string; pay?: AbilityCost };
+  /** Cast from hand, it is exiled as it resolves and may be cast again at your next upkeep. */
+  rebound?: boolean;
 }
 
 export interface ActivatedAbility {
@@ -349,6 +494,15 @@ export interface Permanent {
   /** How it was cast. */
   kicked?: boolean;
   x?: number;
+  /** Ways and optional costs used to cast it, mana spent (as "RRG"), and the zone it was cast from. */
+  paid?: string[];
+  spent?: string;
+  from?: Zone;
+  /** The card it really is while it is face down, bestowed or lastingly changed. */
+  trueCard?: string;
+  faceDown?: 'morph' | 'manifest';
+  /** Sacrificed at the next cleanup step. */
+  brief?: boolean;
 }
 
 export interface PlayerState {
@@ -367,6 +521,8 @@ export interface PlayerState {
   prevent?: number;
   /** Exiled cards this player may play. */
   playable?: { id: string; until: number }[];
+  /** Exiled cards waiting to be cast. Foretold ones are face down. */
+  aside?: Record<string, AsideCard>;
 }
 
 export interface StackItem {
@@ -388,6 +544,16 @@ export interface StackItem {
   kicked?: boolean;
   modes?: number[];
   flashback?: boolean;
+  paid?: string[];
+  spent?: string;
+  from?: Zone;
+  trueCard?: string;
+  /** A copy of a spell: not a card, so it goes nowhere afterwards. */
+  copy?: boolean;
+  /** What it becomes has haste (suspend). */
+  haste?: boolean;
+  /** The spell this ability triggered from. */
+  spell?: StackItem;
 }
 
 export interface QueuedTrigger {
@@ -403,6 +569,7 @@ export interface QueuedTrigger {
   subject?: string;
   subjectPlayer?: PlayerId;
   amount?: number;
+  spell?: StackItem;
 }
 
 export interface CombatState {
@@ -428,7 +595,11 @@ export type ChoiceEffect =
   | { kind: 'handPick'; player: PlayerId; victim: PlayerId; exile?: boolean }
   | { kind: 'search'; player: PlayerId; to: 'hand' | 'battlefield' | 'top'; tapped?: boolean }
   | { kind: 'dig'; player: PlayerId; count: number; rest: 'bottom' | 'graveyard' }
-  | { kind: 'payCost'; player: PlayerId; count: number; action: Action }
+  /** `more`: one of several payments (`any`: none is a valid answer; `power`/`mv`: the total needed). */
+  | { kind: 'payCost'; player: PlayerId; count: number; action: Action; more?: boolean; any?: boolean; power?: number; mv?: number }
+  | { kind: 'castNow'; player: PlayerId; effect: Extract<Effect, { kind: 'castNow' }>; ask: 'cast' | 'how' | 'target' | 'pay'; ids: string[]; count?: number; power?: number; mv?: number }
+  | { kind: 'manifestDread'; player: PlayerId; cloak?: boolean; attach?: boolean }
+  | { kind: 'retarget'; player: PlayerId; item: string; at: number; ids: string[] }
   | { kind: 'mulliganBottom'; player: PlayerId; count: number }
   | { kind: 'counterUnlessPay'; player: PlayerId; spellId: string; amount: number; cost: string };
 
@@ -446,6 +617,10 @@ export interface EffectCtx {
   amount?: number;
   x?: number;
   kicked?: boolean;
+  paid?: string[];
+  spent?: string;
+  from?: Zone;
+  spell?: StackItem;
   /** Information about targets as the spell or ability began to resolve. */
   known?: Record<string, KnownInfo>;
 }
@@ -509,9 +684,9 @@ export interface GameState {
   /** Extra turns to take, next first. */
   extraTurns?: PlayerId[];
   /** Last known information about permanents that left this turn. */
-  left?: Record<string, { perm: Permanent; creature?: boolean } & KnownInfo>;
+  left?: Record<string, { perm: Permanent; creature?: boolean; card?: string } & KnownInfo>;
   /** Things that happened this turn. */
-  turnFacts?: { died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[] };
+  turnFacts?: { discarded?: string[]; hit?: Partial<Record<PlayerId, string[]>>; died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[] };
 }
 
 export interface GameConfig {
@@ -529,8 +704,10 @@ export type Action =
   | { type: 'keepHand' }
   | { type: 'mulligan' }
   | { type: 'playLand'; card: string }
-  | { type: 'castSpell'; card: string; targets?: string[]; x?: number; modes?: number[]; kicked?: boolean; flashback?: boolean; pay?: string[] }
-  | { type: 'activateAbility'; permanent: string; ability: number; targets?: string[]; x?: number; pay?: string[] }
+  | { type: 'castSpell'; card: string; targets?: string[]; x?: number; modes?: number[]; kicked?: boolean; flashback?: boolean; pay?: string[]; /** Way of casting and optional costs, by name; `split`: how `pay` divides over several costs. */ way?: string; extra?: string[]; split?: number[] }
+  | { type: 'activateAbility'; permanent: string; ability: number; targets?: string[]; x?: number; pay?: string[]; split?: number[] }
+  /** Actions that do not use the stack. `alt` turns a manifested card face up for its mana cost. */
+  | { type: 'special'; card: string; how: 'suspend' | 'foretell' | 'plot' | 'faceUp'; x?: number; alt?: boolean; pay?: string[]; split?: number[] }
   | { type: 'declareAttackers'; attackers: string[] }
   | { type: 'declareBlockers'; blocks: Record<string, string> }
   | { type: 'pass' }
@@ -575,6 +752,11 @@ export type GameEvent =
   | { type: 'controlChanged'; permanentId: string; card: string; player: PlayerId }
   | { type: 'regenerated'; permanentId: string; card: string; player: PlayerId }
   | { type: 'abilityTriggered'; player: PlayerId; permanent: string; card: string; name: string; targets: string[] }
+  /** A card was put aside in exile; `card` is empty for the opponent of someone who foretold. */
+  | { type: 'setAside'; player: PlayerId; card: string; how: AsideKind }
+  | { type: 'turnedFaceUp'; player: PlayerId; permanentId: string; card: string }
+  | { type: 'revealed'; player: PlayerId; cards: string[] }
+  | { type: 'spellCopied'; player: PlayerId; card: string; stackId: string }
   | { type: 'turnLimitReached' }
   | { type: 'gameEnded'; winner: PlayerId; reason: EndReason };
 

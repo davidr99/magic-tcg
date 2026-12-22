@@ -1,4 +1,5 @@
 // Legality checks shared by action validation, auto-pass logic, the views and the bot.
+import { abilityCostPayable, aimedTargets, castSources, castsSpecially, specialActions, wayParts, wayVariants } from './castways.js';
 import type {
   Action, ActivatedAbility, AbilityCost, CardDef, Color, Effect, GameState, Permanent, PlayerId, TargetKind,
 } from './types.js';
@@ -68,7 +69,9 @@ export function rebaseTargets(effects: Effect[], by: number): Effect[] {
 }
 
 /** The targets and effects of a spell cast with the given modes. */
-export function spellParts(def: CardDef, modes?: readonly number[]): { kinds: TargetKind[]; optional: boolean[]; effects: Effect[] } {
+export function spellParts(def: CardDef, modes?: readonly number[], how: { way?: string; extra?: string[] } = {}): { kinds: TargetKind[]; optional: boolean[]; effects: Effect[] } {
+  const own = how.way || how.extra ? wayParts(def, { ...how, ...(modes ? { modes: [...modes] } : {}) }) : null;
+  if (own) return own;
   const specs = def.targets ?? [];
   const kinds = specs.map((t) => t.kind);
   const optional = specs.map((t) => t.for === 'etb');
@@ -83,7 +86,13 @@ export function spellParts(def: CardDef, modes?: readonly number[]): { kinds: Ta
 }
 
 /** One way to cast a card: chosen X, modes, kicker and flashback, with the resulting mana cost. */
-export interface CastVariant { x?: number; modes?: number[]; kicked?: boolean; flashback?: boolean; cost: string }
+export interface CastVariant {
+  x?: number; modes?: number[]; kicked?: boolean; flashback?: boolean; cost: string;
+  /** Named way of casting and optional costs. */
+  way?: string; extra?: string[];
+  /** The price holds only when it targets what makes it cheaper (not part of the action). */
+  aimed?: boolean;
+}
 
 function modeSets(def: CardDef): (number[] | undefined)[] {
   const m = def.cast?.modes;
@@ -111,9 +120,10 @@ function xValues(state: GameState, player: PlayerId, cost: string, exclude: read
 /** Every affordable way to cast the card from where it is (targets not considered). */
 export function castVariants(state: GameState, player: PlayerId, instanceId: string): CastVariant[] {
   const def = defOf(state, instanceId);
+  if (castsSpecially(def)) return wayVariants(state, player, instanceId);
   const flashback = state.players[player].graveyard.includes(instanceId);
   const final = (c: string): string => adjustCost(state, player, instanceId, c);
-  const help = def.cast?.help;
+  const help = def.cast?.help as 'convoke' | 'improvise' | undefined;
   const base = flashback ? def.cast?.flashback : def.manaCost ?? '';
   if (base === undefined) return [];
   const out: CastVariant[] = [];
@@ -131,9 +141,9 @@ export function castVariants(state: GameState, player: PlayerId, instanceId: str
   return out;
 }
 
-export function variantTargets(state: GameState, player: PlayerId, def: CardDef, v: Pick<CastVariant, 'modes'>): string[][] {
-  const { kinds, optional } = spellParts(def, v.modes);
-  return targetCombos(state, player, kinds, undefined, optional, def.colors);
+export function variantTargets(state: GameState, player: PlayerId, def: CardDef, v: Pick<CastVariant, 'modes' | 'way' | 'extra' | 'aimed'>): string[][] {
+  const { kinds, optional } = spellParts(def, v.modes, v);
+  return aimedTargets(state, player, def, v, targetCombos(state, player, kinds, undefined, optional, def.colors));
 }
 
 export function totalPower(state: GameState, ids: readonly string[]): number {
@@ -170,6 +180,7 @@ function costBlockReason(state: GameState, player: PlayerId, cost: AbilityCost |
     if ((have ?? 0) < cost.counter.count) return 'Not enough counters';
   }
   if (cost?.life && state.players[player].life < cost.life) return 'Not enough life';
+  if (cost?.take) return abilityCostPayable(state, player, cost, card, '', 1) ? null : 'The cost cannot be paid';
   const need = costChoices(state, player, cost, card);
   if (need?.power !== undefined && totalPower(state, need.ids) < need.power) return 'Not enough power to crew';
   if (need && need.ids.length < need.count) return need.zone === 'hand' ? 'Not enough cards to discard' : 'Nothing to sacrifice';
@@ -193,10 +204,12 @@ export function castBlockReason(state: GameState, player: PlayerId, instanceId: 
   if (state.phase !== 'play') return 'The game is not in progress';
   const def = defOf(state, instanceId);
   const inHand = inHandOrPlayable(state, player, instanceId);
-  if (!inHand && !(def.cast?.flashback && state.players[player].graveyard.includes(instanceId))) return 'That card is not in your hand';
-  if (def.cardTypes.includes('land')) return 'Lands are played, not cast';
+  if (!inHand && !(def.cast?.flashback && state.players[player].graveyard.includes(instanceId)) && !castSources(state, player).includes(instanceId)) return 'That card is not in your hand';
+  if (def.cardTypes.includes('land') && !def.cast?.morph) return 'Lands are played, not cast';
   if (requirePriority && state.priority !== player) return 'You do not have priority';
-  if (isInstantSpeed(def)) {
+  if (def.cast?.ways || def.cast?.morph) {
+    // Each way of casting has its own timing.
+  } else if (isInstantSpeed(def)) {
     if (requirePriority && state.priority !== player) return 'You do not have priority';
   } else {
     if (state.activePlayer !== player) return 'You can only cast this during your own main phase';
@@ -255,6 +268,7 @@ export function activationBlockReason(state: GameState, player: PlayerId, permId
   const whyCost = costBlockReason(state, player, cost, permId);
   if (whyCost) return whyCost;
   // A permanent tapped as part of the cost cannot also be tapped for mana to pay it.
+  if (cost.take && !abilityCostPayable(state, player, cost, permId)) return 'The cost cannot be paid';
   if (cost.mana && abilityCosts(state, player, permId, ability).length === 0) return `Not enough mana (needs ${cost.mana})`;
   const kinds = abilityTargetKinds(ability);
   if (kinds.length > 0 && targetCombos(state, player, kinds, permId, undefined, def.colors).length === 0) return 'No legal targets';
@@ -281,7 +295,7 @@ export function abilitySources(state: GameState, player: PlayerId): string[] {
 
 export function castableCards(state: GameState, player: PlayerId): string[] {
   const ps = state.players[player];
-  return [...ps.hand, ...(ps.playable ?? []).map((x) => x.id).filter((id) => ps.exile.includes(id)), ...ps.graveyard.filter((id) => defOf(state, id).cast?.flashback !== undefined)];
+  return [...new Set([...ps.hand, ...(ps.playable ?? []).map((x) => x.id).filter((id) => ps.exile.includes(id)), ...ps.graveyard.filter((id) => defOf(state, id).cast?.flashback !== undefined), ...castSources(state, player)])];
 }
 
 /** Does `player` (who currently has priority) have any instant-speed spell or ability to use? */
@@ -289,9 +303,10 @@ export function hasInstantActions(state: GameState, player: PlayerId): boolean {
   if (state.phase !== 'play' || state.priority !== player) return false;
   for (const id of castableCards(state, player)) {
     const def = defOf(state, id);
-    if (!isInstantSpeed(def)) continue;
+    if (!isInstantSpeed(def) && !def.cast?.ways?.some((w) => w.timing === 'instant' || w.timing === 'blocks')) continue;
     if (castBlockReason(state, player, id, true) === null) return true;
   }
+  if (specialActions(state, player).some((a) => a.how === 'faceUp')) return true;
   for (const id of abilitySources(state, player)) {
     const def = defOf(state, id);
     if (!def.activated?.length) continue;

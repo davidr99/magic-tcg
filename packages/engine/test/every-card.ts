@@ -5,6 +5,7 @@ import {
   type Action, type CardDef, type GameEvent, type GameState, type Permanent, type PlayerId, type Query,
 } from '../src/index.js';
 import { flushTriggers } from '../src/triggers.js';
+import { FACE_DOWN, discardCard, queueAside, wayOf } from '../src/castways.js';
 import { ALL_CARDS, CURATED_IDS } from '@magic-tcg/cards';
 
 const byName = new Map(ALL_CARDS.map((c) => [c.name, c]));
@@ -67,6 +68,18 @@ export function world(def: CardDef): GameState {
     // Enough basics for any cost.
     for (const b of BASICS) for (let i = 0; i < 7; i++) board(s, p, b);
   }
+  // Things to pay with, where the cost wants them.
+  for (const t of [...JSON.stringify([def.cast, def.activated]).matchAll(/\{"from":"(\w+)","do":"\w+","q":"(q:\{.*?\})"(?=,"(?:or|count)")/g)].map((m) => ({ from: m[1], q: parseQuery(JSON.parse(`"${m[2]}"`) as `q:${string}`) }))) {
+    for (let i = 0; i < (t.from === 'graveyard' ? 8 : 4); i++) {
+      const m = matching(t.q);
+      if (t.from === 'battlefield') board(s, 'p1', m, t.q.tap === true ? { tapped: true } : {}); else s.players.p1[t.from === 'graveyard' ? 'graveyard' : 'hand'].push(put(s, m));
+    }
+  }
+  if (queriesOf(def).some((q) => q.fd)) for (const p of ['p1', 'p2'] as const) {
+    const id = board(s, p, FACE_DOWN, { faceDown: 'manifest', trueCard: VANILLA[0]!.id });
+    s.cardDefs[VANILLA[0]!.id] ??= VANILLA[0]!;
+    void id;
+  }
   for (const q of queriesOf(def)) {
     for (const p of ['p1', 'p2'] as const) for (let i = 0; i < 3; i++) {
       const m = matching(q);
@@ -101,7 +114,8 @@ export function settleAll(s: GameState, yes: boolean): GameState {
       if (ch.kind === 'cards') {
         const cands = (ch.candidates ?? []).map((c) => c.instanceId);
         const eff = ch.resume.effect;
-        const n = eff.kind === 'payCost' ? (eff.count || cands.length) : yes ? ch.max ?? 0 : ch.min ?? 0;
+        const paying = eff.kind === 'payCost' || (eff.kind === 'castNow' && eff.ask === 'pay');
+        const n = paying ? (eff.power ?? eff.mv) !== undefined ? ch.max ?? 0 : (eff.count || Math.min(cands.length, ch.max ?? 99)) : yes ? ch.max ?? 0 : ch.min ?? 0;
         action = { type: 'resolveChoice', choiceId: ch.id, selected: cands.slice(0, n) };
       } else if (ch.kind === 'yesNo') action = { type: 'resolveChoice', choiceId: ch.id, yes };
       else action = { type: 'resolveChoice', choiceId: ch.id, option: yes ? 0 : (ch.options?.length ?? 1) - 1 };
@@ -111,6 +125,25 @@ export function settleAll(s: GameState, yes: boolean): GameState {
   }
   if (s.phase === 'play') throw new Error('did not settle');
   return s;
+}
+
+/** The board at other moments of a turn, for cards that care when they are used. */
+function moments(def: CardDef): GameState[] {
+  return ([['p1', 'main1', false], ['p1', 'declareBlockers', true], ['p2', 'declareAttackers', false], ['p2', 'declareBlockers', true], ['p1', 'beginCombat', false], ['p1', 'main2', false], ['p1', 'end', false], ['p2', 'upkeep', false]] as const).map(([active, step, blocked]) => {
+    const s = world(def);
+    Object.assign(s, { activePlayer: active, step, turnFacts: { cast: { p1: 3 }, hit: { p1: ['*'] }, damaged: ['p2'], attacked: 'p1', died: 1 } });
+    if (step.startsWith('declare')) s.combat = { attackers: s.players[active].battlefield.filter((p) => s.cardDefs[s.cardOf[p.id]!]!.cardTypes.includes('creature')).map((p) => p.id), blocks: {}, blocksDeclared: blocked, damageDone: false } as unknown as NonNullable<GameState['combat']>;
+    return s;
+  });
+}
+
+/** Let suspended and rebounding cards do what they do at upkeep. */
+function wake(s: GameState): GameState {
+  s = JSON.parse(JSON.stringify(s)) as GameState;
+  for (const a of Object.values(s.players.p1.aside ?? {})) if (a.time) a.time = 1;
+  queueAside(s, 'p1');
+  flushTriggers(s, []);
+  return settleAll(s, true);
 }
 
 const isSpell = (def: CardDef): boolean => def.cardTypes.some((t) => t === 'instant' || t === 'sorcery');
@@ -152,21 +185,76 @@ export function exercise(def: CardDef): string[] {
     const ways = new Map<string, Action>();
     for (const a of getLegalActions(s, 'p1')) {
       if (a.type === 'playLand' && a.card === id) ways.set('land', a);
-      if (a.type === 'castSpell' && a.card === id) ways.set(JSON.stringify([a.modes, a.kicked, Math.min(a.x ?? 0, 3), !!a.targets?.length]), a);
+      if (a.type === 'castSpell' && a.card === id) ways.set(JSON.stringify([a.modes, a.kicked, Math.min(a.x ?? 0, 3), !!a.targets?.length, a.way, a.extra?.slice(0, 3)]), a);
     }
+    // Tested below, at the right moment.
+    if (ways.size === 0 && (def.cast?.only || def.cast?.suspend)) return;
     if (ways.size === 0) throw new Error(`cannot be played: ${castBlockReason(s, 'p1', id)}`);
-    if (def.cast?.kicker && ![...ways.keys()].some((k) => k.includes('true'))) throw new Error('kicker never offered');
+    if (def.cast?.kicker && ![...ways.values()].some((a) => a.type === 'castSpell' && a.kicked)) throw new Error('kicker never offered');
     if (def.cast?.modes) for (let m = 0; m < def.cast.modes.list.length; m++) {
       if (!wantsStack(def.cast.modes.list) && ![...ways.values()].some((a) => a.type === 'castSpell' && a.modes?.includes(m))) throw new Error(`mode ${m} never offered`);
     }
     for (const a of ways.values()) {
       const done = settleAll(apply(s, 'p1', a), yes);
       if (done.phase === 'ended') continue;
+      if (a.type === 'castSpell' && wayOf(def, a.way)?.faceDown) continue; // it became an unknown card
       const seen = (['p1', 'p2'] as const).some((p) => ['battlefield', 'graveyard', 'exile', 'hand', 'library'].some((z) => (done.players[p][z as 'hand'] as unknown as (string | Permanent)[]).some((x) => (typeof x === 'string' ? x : x.id) === id)));
       if (!seen) throw new Error('the card vanished');
       if (done.stack.length) throw new Error('left on the stack');
     }
   });
+  const c = def.cast;
+  /** Try casting it in this way at every moment until one works. */
+  const facts = { cast: { p1: 3 }, hit: { p1: ['*'] }, damaged: ['p2'], attacked: 'p1' } as const;
+  const castAt = (zone: 'hand' | 'graveyard' | 'exile', pick: (a: Extract<Action, { type: 'castSpell' }>) => boolean, setup?: (s: GameState, id: string) => void): { s: GameState; id: string } => {
+    let why: string | null = null;
+    for (const m of [setTurn(world(def), def, wantsStack([def.targets, c?.modes, c?.ways, c?.extras])), ...moments(def)]) {
+      const id = put(m, def);
+      m.players.p1[zone].push(id);
+      m.turnFacts = { ...(JSON.parse(JSON.stringify(facts)) as GameState['turnFacts']), ...m.turnFacts, cast: { ...m.turnFacts?.cast, p1: 3 }, discarded: [id] };
+      setup?.(m, id);
+      const a = getLegalActions(m, 'p1').filter((x): x is Extract<Action, { type: 'castSpell' }> => x.type === 'castSpell' && x.card === id && pick(x));
+      if (a.length) return { s: settleAll(apply(m, 'p1', a[Math.floor(a.length / 2)]!), true), id };
+      why = castBlockReason(m, 'p1', id);
+    }
+    throw new Error(`not offered: ${why}`);
+  };
+  if (c?.only) attempt('restricted casting', () => { castAt('hand', () => true); });
+  for (const w of c?.ways ?? []) attempt(`way ${w.name}`, () => {
+    const { s, id } = castAt(w.aside ? 'exile' : w.from ?? 'hand', (a) => a.way === w.name, (m, card) => { if (w.aside) (m.players.p1.aside ??= {})[card] = { how: w.aside, turn: 1 }; });
+    if (w.exile && s.phase === 'play' && !s.players.p1.exile.includes(id)) throw new Error('was not exiled afterwards');
+  });
+  for (const x of c?.extras ?? []) attempt(`extra ${x.name}`, () => { castAt('hand', (a) => !!a.extra?.includes(x.name)); });
+  for (const how of ['suspend', 'foretell', 'plot'] as const) if (c?.[how] !== undefined) attempt(how, () => {
+    const s = world(def);
+    const id = put(s, def);
+    s.players.p1.hand.push(id);
+    const a = getLegalActions(s, 'p1').find((x) => x.type === 'special' && x.card === id && x.how === how);
+    if (!a) throw new Error('not offered');
+    const after = settleAll(apply(s, 'p1', a), true);
+    if (Object.keys(after.players.p1.aside ?? {}).length !== 1) throw new Error('was not set aside');
+    if (how === 'suspend' && !wantsStack(def)) { const done = wake(after); if (done.phase === 'play' && !(def.targets?.length) && done.players.p1.exile.includes(id) && !def.cast?.rebound) throw new Error('was not cast'); }
+  });
+  if (c?.madness) attempt('madness', () => {
+    const s = setTurn(world(def), def, wantsStack([def.targets, c.modes]));
+    const id = put(s, def);
+    s.players.p1.hand.push(id);
+    discardCard(s, 'p1', id, []);
+    flushTriggers(s, []);
+    const done = settleAll(s, true);
+    if (done.phase === 'play' && done.players.p1.exile.includes(id)) throw new Error('left in exile');
+  });
+  if (c?.rebound) attempt('rebound', () => { wake(castAt('hand', () => true).s); });
+  if (c?.morph) attempt('morph', () => {
+    const { s } = castAt('hand', (a) => !!wayOf(def, a.way)?.faceDown);
+    const perm = s.players.p1.battlefield.filter((p) => p.faceDown).at(-1);
+    if (!perm) throw new Error('not on the battlefield face down');
+    const up = getLegalActions(s, 'p1').find((a) => a.type === 'special' && a.how === 'faceUp' && a.card === perm.id);
+    if (!up) throw new Error('cannot be turned face up');
+    const done = settleAll(apply(s, 'p1', up), true);
+    if (done.cardOf[perm.id] !== def.id) throw new Error('is not itself again');
+  });
+
   if (def.cast?.flashback) attempt('flashback', () => {
     const s = setTurn(world(def), def, wantsStack(def.targets));
     const id = put(s, def);
@@ -187,7 +275,13 @@ export function exercise(def: CardDef): string[] {
       if (def.subtypes.includes('Aura')) attachTo(s, id);
     }
     s = setTurn(s, def, wantsStack(ab));
-    const acts = getLegalActions(s, 'p1').filter((a) => a.type === 'activateAbility' && a.permanent === id && a.ability === idx);
+    let acts = getLegalActions(s, 'p1').filter((a) => a.type === 'activateAbility' && a.permanent === id && a.ability === idx);
+    if (acts.length === 0 && zone) for (const m of moments(def)) {
+      const other = put(m, def);
+      m.players.p1[zone].push(other);
+      const found = getLegalActions(m, 'p1').filter((a) => a.type === 'activateAbility' && a.permanent === other && a.ability === idx);
+      if (found.length) { s = m; id = other; acts = found; break; }
+    }
     if (acts.length === 0) {
       const why = activationBlockReason(s, 'p1', id, idx);
       // A condition the test board does not happen to meet is not a fault.

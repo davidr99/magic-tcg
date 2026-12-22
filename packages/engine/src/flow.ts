@@ -1,4 +1,5 @@
 // Turn flow, priority, stack resolution, combat and state-based cleanup.
+import { castFacts, entered, spellLeaves, splitPaid } from './castways.js';
 import type { GameEvent, GameState, Permanent, PlayerId, StackItem, Step, TargetKind } from './types.js';
 import {
   canAttackNow, defOf, effectivePower, effectiveToughness, findPermanent, hasKeyword, isCreatureCard,
@@ -6,7 +7,7 @@ import {
 } from './core.js';
 import {
   checkStateBasedActions, cleanupDiscard, clearEndOfTurnEffects, damagePermanent, damagePlayer, drawCards, endGame,
-  movePermToZone, putCardOntoBattlefield, runEffects,
+  movePermToZone, putCardOntoBattlefield, runEffects, sacrificePermanent,
 } from './effects.js';
 import { blockerBlockReason, hasInstantActions, hasPossibleBlockers, possibleAttackers, spellParts } from './legal.js';
 import { collectTriggers, flushTriggers, hasUpkeepTriggers } from './triggers.js';
@@ -156,6 +157,7 @@ export function advanceStep(state: GameState, events: GameEvent[]): void {
 function cleanupStep(state: GameState, events: GameEvent[]): void {
   const active = state.activePlayer;
   emit(events, { type: 'turnEnded', player: active, turn: state.turn });
+  for (const p of ['p1', 'p2'] as const) for (const perm of state.players[p].battlefield.filter((x) => x.brief)) sacrificePermanent(state, perm, events);
   if (cleanupDiscard(state, active, events)) {
     state.priority = null;
     return;
@@ -256,27 +258,35 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
   if (!item) return;
   const def = defOf(state, item.card);
   if (item.kind === 'spell') {
-    const { kinds, effects } = spellParts(def, item.modes);
+    const { kinds, effects } = spellParts(def, item.modes, splitPaid(def, item));
     const { targets, fizzled } = recheckTargets(state, item, kinds);
-    const how = { ...(item.x !== undefined ? { x: item.x } : {}), ...(item.kicked ? { kicked: true } : {}) };
+    const how = castFacts(item);
     const isPermanent = def.cardTypes.includes('creature') || def.cardTypes.includes('artifact') || def.cardTypes.includes('enchantment');
     if (isPermanent) {
       const isAura = def.subtypes.some((s) => s.toLowerCase() === 'aura') || !!def.static?.some((s) => s.kind === 'attachedPump' || s.kind === 'attachedCantAttackOrBlock');
       if (isAura) {
         const targetId = targets[0];
         const target = targetId ? findPermanent(state, targetId)?.perm : undefined;
+        if (!target && item.paid?.includes('Bestow')) {
+          // Its target is gone: a bestowed card enters as a creature.
+          if (item.trueCard) state.cardOf[item.card] = item.trueCard;
+          putCardOntoBattlefield(state, item.card, item.controller, { events, runEtb: false, ...how });
+          emit(events, { type: 'spellResolved', player: item.controller, card: defOf(state, item.card).id });
+          return;
+        }
         if (!target) {
+          if (spellLeaves(state, item, false, events)) return;
           state.players[item.controller].graveyard.push(item.card);
           emit(events, { type: 'spellFizzled', player: item.controller, card: def.id });
           return;
         }
-        putCardOntoBattlefield(state, item.card, item.controller, { events, auraTarget: target.id, runEtb: false });
+        entered(state, putCardOntoBattlefield(state, item.card, item.controller, { events, auraTarget: target.id, runEtb: false, ...how }), item, events);
         emit(events, { type: 'spellResolved', player: item.controller, card: def.id });
         return;
       }
       // A permanent spell only targets through its ETB trigger: the permanent always enters, and the
       // trigger simply skips any target that has become illegal.
-      putCardOntoBattlefield(state, item.card, item.controller, { events, runEtb: false, ...how });
+      entered(state, putCardOntoBattlefield(state, item.card, item.controller, { events, runEtb: false, ...how }), item, events);
       emit(events, { type: 'spellResolved', player: item.controller, card: def.id });
       if (def.etb?.length && !fizzled) {
         runEffects(state, { controller: item.controller, sourceId: item.card, stackItemId: item.id, targets, ...how }, def.etb, 'finishResolution', events, 'spell');
@@ -285,7 +295,8 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
     }
     // Instant / sorcery: the card goes to the graveyard as the spell finishes resolving. A spell
     // whose targets are all illegal does not resolve at all.
-    if (item.flashback) state.players[item.controller].exile.push(item.card);
+    if (spellLeaves(state, item, !fizzled, events)) { /* dealt with */ }
+    else if (item.flashback) state.players[item.controller].exile.push(item.card);
     else if (item.kicked && def.cast?.buyback && !fizzled) state.players[item.controller].hand.push(item.card);
     else state.players[item.controller].graveyard.push(item.card);
     if (fizzled) {
@@ -308,6 +319,7 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
     runEffects(state, {
       controller: item.controller, sourceId: item.card, stackItemId: item.id, targets, ...(item.subject ? { subject: item.subject } : {}),
       ...(item.subjectPlayer ? { subjectPlayer: item.subjectPlayer } : {}), ...(item.amount !== undefined ? { amount: item.amount } : {}),
+      ...(item.spell ? { spell: item.spell, ...castFacts(item.spell) } : {}),
     }, item.effects, 'finishResolution', events, 'ability');
     return;
   }

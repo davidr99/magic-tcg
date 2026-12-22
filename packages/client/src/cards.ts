@@ -87,9 +87,16 @@ export function getCatalogueEntry(cardId: string | undefined): CatalogueEntry | 
   return cardId ? CATALOGUE_BY_ID[cardId] : undefined;
 }
 
+/** Copies ("copy:<card>") and temporarily changed cards ("<card>~Bestow") are called what the card is called. */
+function copiedName(cardId: string, extra?: Record<string, CardDef>): string | undefined {
+  const own = cardId.replace(/^copy:/, '').replace(/~.*$/, '');
+  return own === cardId ? undefined : getDef(own, extra)?.name;
+}
+
 export function cardName(cardId: string | undefined, extra?: Record<string, CardDef>): string {
   if (!cardId) return 'a card';
-  return getDef(cardId, extra)?.name ?? getCatalogueEntry(cardId)?.[1] ?? 'Unknown card';
+  if (cardId.startsWith('facedown')) return cardId === 'facedown:card' ? 'a face-down card' : 'a face-down creature';
+  return getDef(cardId, extra)?.name ?? getCatalogueEntry(cardId)?.[1] ?? copiedName(cardId, extra) ?? 'Unknown card';
 }
 
 export function rarityLabel(entry: CatalogueEntry): string {

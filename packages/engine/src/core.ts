@@ -1,4 +1,5 @@
 // Core rules helpers shared by the action handlers, effect interpreter and views.
+import { blocksDone, wayAmount, wayCond } from './castways.js';
 import type {
   Amt, CardDef, CardType, Color, Color2, Cond, EffectCtx, GameState, Keyword, KnownInfo, ManaColor, ManaProduction, Permanent, PlayerId, Query, TargetKind,
 } from './types.js';
@@ -205,6 +206,8 @@ export function permMatches(state: GameState, perm: Permanent, q: Query, player:
   if (q.tap !== undefined && perm.tapped !== q.tap) return false;
   if (q.tok !== undefined && !!perm.isToken !== q.tok) return false;
   if (q.ctr && perm.plus1Counters <= 0) return false;
+  if (q.fd !== undefined && !!perm.faceDown !== q.fd) return false;
+  if (q.unb && !(blocksDone(state, player) && state.combat!.attackers.includes(perm.id) && !Object.values(state.combat!.blocks).includes(perm.id))) return false;
   const atk = !!state.combat?.attackers.includes(perm.id);
   const blk = !!state.combat && Object.prototype.hasOwnProperty.call(state.combat.blocks, perm.id);
   if (q.atk && q.blk) { if (!atk && !blk) return false; } else if (q.atk && !atk) return false; else if (q.blk && !blk) return false;
@@ -261,6 +264,7 @@ export function evalAmt(state: GameState, a: Amt | undefined, ctx: Partial<Effec
     case 'x': return ctx.x ?? sourcePerm(state, ctx)?.x ?? 0;
     case 'event': return ctx.amount ?? 0;
     case 'hand': return state.players[a.who === 'you' ? ctx.controller : opponentOf(ctx.controller)].hand.length;
+    case 'paid': case 'spent': case 'maxPower': case 'sumPower': return wayAmount(state, a, ctx, sourcePerm(state, ctx));
     default: {
       const id = a.of === 'self' ? ctx.sourceId : a.of === 'subject' ? ctx.subject : ctx.targets?.[a.of === 'chosen0' ? 0 : 1];
       const info = infoAbout(state, ctx, id);
@@ -300,6 +304,7 @@ export function checkCond(state: GameState, c: Cond | undefined, ctx: Partial<Ef
       return n >= (c.min ?? 0) && n <= (c.max ?? Infinity);
     }
     case 'energy': return (me.energy ?? 0) >= c.min;
+    case 'paid': case 'spent': case 'castFrom': case 'castCount': case 'hitBy': case 'during': case 'attached': case 'blocksDone': case 'discardedNow': return wayCond(state, c, ctx, sourcePerm(state, ctx));
     case 'and': return c.all.every((x) => checkCond(state, x, ctx, printed));
     case 'or': return c.any.some((x) => checkCond(state, x, ctx, printed));
     case 'not': return !checkCond(state, c.c, ctx, printed);
@@ -448,6 +453,8 @@ export interface ManaPlan {
   sources: string[];
   /** Unspent mana remaining afterwards. */
   pool: Color2[];
+  /** The mana spent, one letter each (creatures or artifacts that helped give none). */
+  spent?: string;
 }
 
 /**
@@ -480,6 +487,7 @@ export function planMana(state: GameState, player: PlayerId, cost: string | null
   const options = (pip: Pip): number => units.filter((u) => unitCanPay(u.colors, pip)).length;
   const pips = parsed.pips.map((pip) => ({ pip, n: options(pip) })).sort((a, b) => a.n - b.n).map((x) => x.pip);
   const used = new Array<boolean>(units.length).fill(false);
+  const gave = new Map<number, Pip>();
   const failed = new Set<string>();
   const assign = (i: number): boolean => {
     if (i >= pips.length) return true;
@@ -493,6 +501,7 @@ export function planMana(state: GameState, player: PlayerId, cost: string | null
       if (tried.has(sig)) continue;
       tried.add(sig);
       used[u] = true;
+      gave.set(u, pips[i]!);
       if (assign(i + 1)) return true;
       used[u] = false;
     }
@@ -511,12 +520,19 @@ export function planMana(state: GameState, player: PlayerId, cost: string | null
     if (units[pick]!.src >= 0) tapped.add(units[pick]!.src);
   }
   const left: Color2[] = [];
+  const spent = units.map((u, i) => {
+    if (!used[i] || (u.src >= 0 && sources[u.src]!.rank === 9)) return '';
+    const pip = gave.get(i);
+    const c = u.colors[0]!;
+    if (pip) return pip.length === 1 ? pip : u.colors.includes('any') || u.colors.includes(pip[0] as Color) ? pip[0]! : pip[2]!;
+    return c === 'any' ? 'W' : c;
+  }).join('');
   units.forEach((u, i) => {
     if (used[i] || (u.src >= 0 && !tapped.has(u.src))) return;
     const c = u.colors[0]!;
     left.push(c === 'any' ? 'C' : c);
   });
-  return { sources: [...tapped].sort((a, b) => a - b).map((i) => sources[i]!.perm.id), pool: left };
+  return { sources: [...tapped].sort((a, b) => a - b).map((i) => sources[i]!.perm.id), pool: left, spent };
 }
 
 export function findManaPayment(state: GameState, player: PlayerId, cost: string | null | undefined, exclude: readonly string[] = []): string[] | null {
@@ -532,12 +548,11 @@ export function reduceGeneric(cost: string, n: number): string {
 }
 
 /** What a spell costs after effects that make it cost more or less. */
-export function adjustCost(state: GameState, player: PlayerId, instanceId: string, cost: string): string {
-  const def = defOf(state, instanceId);
+export function adjustCost(state: GameState, player: PlayerId, instanceId: string, cost: string, def = defOf(state, instanceId), paid?: string[]): string {
   let n = 0;
   for (const l of def.cast?.less ?? []) {
-    const ctx = { controller: player, sourceId: instanceId };
-    if (checkCond(state, l.if, ctx)) n += l.n * evalAmt(state, l.per, ctx);
+    const ctx = { controller: player, sourceId: instanceId, ...(paid ? { paid } : {}) };
+    if (!l.aim && checkCond(state, l.if, ctx)) n += l.n * evalAmt(state, l.per, ctx);
   }
   for (const p of ['p1', 'p2'] as const) for (const perm of state.players[p].battlefield) {
     for (const st of defOf(state, perm.id).static ?? []) {

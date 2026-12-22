@@ -21,3 +21,4 @@ export {
   validateDeclareBlockers as checkDeclareBlockers,
 } from './legal.js';
 export { nextRandom, seedToRng } from './rng.js';
+export { FACE_DOWN_WAY, castsSpecially, specialActions } from './castways.js';

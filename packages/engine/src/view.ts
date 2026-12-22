@@ -1,6 +1,7 @@
 // Player views and event redaction. Everything sent to a client goes through here.
+import { HIDDEN_CARD } from './castways.js';
 import type {
-  CardDef, CardRef, Color, GameEvent, GameState, Keyword, PendingChoice, PlayerId, Step,
+  AsideKind, CardDef, CardRef, Color, GameEvent, GameState, Keyword, PendingChoice, PlayerId, Step,
 } from './types.js';
 import {
   canAttackNow, canBlockNow, defOf, effectivePower, effectiveToughness, keywordsOf, opponentOf,
@@ -26,6 +27,9 @@ export interface PermanentView {
   isToken: boolean;
   canAttack: boolean;
   canBlock: boolean;
+  faceDown?: boolean;
+  /** What your own face-down permanent really is; never sent to the opponent. */
+  trueCard?: string;
 }
 
 export interface PlayerSideView {
@@ -45,6 +49,8 @@ export interface PlayerSideView {
   monarch?: boolean;
   /** Exiled cards this player may play right now. */
   playable?: string[];
+  /** Exiled cards set aside to be cast later, with time counters if suspended. */
+  aside?: Record<string, { how: AsideKind; time?: number }>;
   mulligans: number;
 }
 
@@ -58,6 +64,8 @@ export interface StackItemView {
   name: string;
   targets: string[];
   abilityIndex?: number;
+  /** What your own face-down spell really is. */
+  trueCard?: string;
 }
 
 export interface CombatView {
@@ -118,7 +126,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
       handCount: ps.hand.length,
       libraryCount: ps.library.length,
       graveyard: ps.graveyard.map((id) => cardRef(state, id)),
-      exile: ps.exile.map((id) => cardRef(state, id)),
+      exile: ps.exile.map((id) => (ps.aside?.[id]?.how === 'foretold' && viewer !== p ? { instanceId: id, cardId: HIDDEN_CARD.id } : cardRef(state, id))),
       battlefield: ps.battlefield.map((perm) => {
         const def = defOf(state, perm.id);
         visibleDefs.add(def.id);
@@ -131,11 +139,13 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
           ...(perm.attachedTo ? { attachedTo: perm.attachedTo } : {}),
           attachments: [...perm.attachments], isToken: !!perm.isToken,
           canAttack: canAttackNow(state, perm), canBlock: canBlockNow(state, perm),
+          ...(perm.faceDown ? { faceDown: true } : {}), ...(perm.faceDown && perm.trueCard && viewer === perm.controller ? { trueCard: perm.trueCard } : {}),
         };
       }),
       landsPlayedThisTurn: ps.landsPlayedThisTurn,
       ...(ps.mana?.length ? { mana: [...ps.mana] } : {}), ...(ps.poison ? { poison: ps.poison } : {}), ...(ps.energy ? { energy: ps.energy } : {}),
       ...(state.monarch === p ? { monarch: true } : {}), ...(ps.playable?.length ? { playable: ps.playable.map((x) => x.id).filter((id) => ps.exile.includes(id)) } : {}),
+      ...(ps.aside && Object.keys(ps.aside).some((id) => ps.exile.includes(id)) ? { aside: Object.fromEntries(Object.entries(ps.aside).filter(([id]) => ps.exile.includes(id)).map(([id, a]) => [id, { how: a.how, ...(a.time !== undefined ? { time: a.time } : {}) }])) } : {}),
       mulligans: state.mulligan[p].count,
     };
     return side;
@@ -147,6 +157,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
       id: item.id, kind: item.kind, instanceId: item.card, cardId: def.id, controller: item.controller,
       name: item.kind === 'spell' ? def.name : (item.abilityName || def.name), targets: [...item.targets],
       ...(item.abilityIndex !== undefined ? { abilityIndex: item.abilityIndex } : {}),
+      ...(item.trueCard && def.id.startsWith('facedown') && viewer === item.controller ? { trueCard: item.trueCard } : {}),
     };
   });
 
@@ -175,6 +186,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
   }
   for (const c of players[viewer ?? 'p1'].hand ?? []) visibleCardIds.add(c.cardId);
   for (const s of stack) visibleCardIds.add(s.cardId);
+  for (const c of [...stack, ...players.p1.battlefield, ...players.p2.battlefield]) if (c.trueCard) visibleCardIds.add(c.trueCard);
   if (pending && !(isHiddenZone(pending.zone) && pending.player !== viewer)) {
     for (const c of pending.candidates ?? []) visibleCardIds.add(c.cardId);
   }
@@ -186,6 +198,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
   // visible ones for tests and generic consumers.
   for (const id of visibleCardIds) {
     if (state.cardDefs[id]) defs[id] = state.cardDefs[id]!;
+    else if (id === HIDDEN_CARD.id) defs[id] = HIDDEN_CARD;
   }
 
   return {
@@ -208,6 +221,9 @@ export function redactEvents(events: GameEvent[], viewer: PlayerId | null): Game
           // Moving cards into a hidden zone hides their identities from the opponent.
           if (e.to === 'hand' || e.to === 'library') return { ...e, cards: [] };
         }
+        return e;
+      case 'setAside':
+        if (e.how === 'foretold' && e.player !== viewer) return { ...e, card: '' };
         return e;
       case 'searched':
         if (e.to === 'hand' && e.player !== viewer) return { ...e, card: '' };
