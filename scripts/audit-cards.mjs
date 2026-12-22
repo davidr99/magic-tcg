@@ -18,8 +18,11 @@ function check(label, targets, effects, aura = false) {
   nested.forEach((x, i) => { for (const part of x.modes ?? [x]) check(`${label} nested ${i + 1}`, part.targets, part.effects); });
   const used = new Set([...text.matchAll(/"(?:chosen|controllerOf|ownerOf)(\d)"/g)].map((m) => Number(m[1])));
   // These effects always act on their targets by position.
-  if (/"kind":"fight"/.test(text) && !/"a":"self"/.test(text)) { used.add(0); used.add(1); }
+  if (/"kind":"fight"/.test(text) && !/"a":"self"/.test(text) && !/"[ab]":"subject"/.test(text)) { used.add(0); used.add(1); }
   if (/"kind":"counter(Spell|UnlessPay)"(?!,"target":"subject")/.test(text)) used.add(0);
+  // "The player who is not the target"; "for each of those targets".
+  if (/"otherThan0"/.test(text)) used.add(0);
+  if (/"of":"targets"/.test(text)) for (let i = 0; i < n; i++) used.add(i);
   // "That player controls" after one targeted opponent: with two players that is the opponent.
   if (n === 1 && (targets[0].kind ?? targets[0]) === 'opponent' && /ctl\\*":\\*"opp/.test(text)) used.add(0);
   for (const i of used) if (i >= n) issues.push(`${label}: uses target ${i + 1} but declares ${n}`);
@@ -43,7 +46,7 @@ for (const c of ALL_CARDS.flatMap((x) => [x, ...(x.faces ?? [])])) {
     }
     return v;
   });
-  if (c.cardTypes.includes('land') && !c.mana && !c.activated?.length && !c.static?.length && !c.triggers?.length) issues.push(`${c.name}: land without mana or abilities`);
+  if (c.cardTypes.includes('land') && !c.mana && !c.activated?.length && !c.static?.length && !c.triggers?.length && !c.cloneOf) issues.push(`${c.name}: land without mana or abilities`);
 }
 console.log(`${ALL_CARDS.length} cards audited, ${issues.length} issues`);
 console.log(issues.slice(0, Number(process.argv[2] ?? 60)).join('\n'));
