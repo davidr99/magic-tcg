@@ -488,12 +488,13 @@ export function perContext<T extends { sourceId?: string }>(to: string, per: Amt
 }
 
 // While something only reads the state, what each permanent gets from the others is worked out once.
-let read: { state: GameState; bonus: Map<Permanent, StaticBonus>; keywords: Map<Permanent, Set<Keyword>>; sources: { source: Permanent; list: StaticEffect[] }[] | null } | null = null;
+// Kept apart by how deep the reading is, as the printed values decide from the second level on.
+let read: { state: GameState; bonus: Map<Permanent, StaticBonus>[]; keywords: Map<Permanent, Set<Keyword>>[]; sources: { source: Permanent; list: StaticEffect[] }[] | null } | null = null;
 /** Runs `fn`, which must not change `state` in any way. */
 export function reading<T>(state: GameState, fn: () => T): T {
   if (read?.state === state) return fn();
   const outer = read;
-  read = { state, bonus: new Map(), keywords: new Map(), sources: null };
+  read = { state, bonus: [], keywords: [], sources: null };
   try { return fn(); } finally { read = outer; }
 }
 /** Everything on the battlefield (or in a command zone) with static abilities. */
@@ -511,9 +512,10 @@ function staticSources(state: GameState): { source: Permanent; list: StaticEffec
 
 /** Bonuses granted to `perm` by auras and anthem-style static abilities on the battlefield. */
 export function staticBonuses(state: GameState, perm: Permanent): StaticBonus {
-  if (read?.state !== state || nested) return freshBonuses(state, perm);
-  let out = read.bonus.get(perm);
-  if (!out) read.bonus.set(perm, out = freshBonuses(state, perm));
+  if (read?.state !== state) return freshBonuses(state, perm);
+  const kept = read.bonus[nested] ??= new Map();
+  let out = kept.get(perm);
+  if (!out) kept.set(perm, out = freshBonuses(state, perm));
   return out;
 }
 function freshBonuses(state: GameState, perm: Permanent): StaticBonus {
@@ -591,9 +593,10 @@ function rawToughness(state: GameState, perm: Permanent, def: CardDef): number {
 }
 
 export function keywordsOf(state: GameState, perm: Permanent): ReadonlySet<Keyword> {
-  if (read?.state !== state || nested) return freshKeywords(state, perm);
-  let out = read.keywords.get(perm);
-  if (!out) read.keywords.set(perm, out = freshKeywords(state, perm));
+  if (read?.state !== state) return freshKeywords(state, perm);
+  const kept = read.keywords[nested] ??= new Map();
+  let out = kept.get(perm);
+  if (!out) kept.set(perm, out = freshKeywords(state, perm));
   return out;
 }
 function freshKeywords(state: GameState, perm: Permanent): Set<Keyword> {
@@ -861,6 +864,9 @@ function permMatchesKind(state: GameState, perm: Permanent, kind: TargetKind, pl
 
 /** Legal targets for `kind` from `player`'s point of view, in deterministic order. */
 export function targetCandidates(state: GameState, player: PlayerId, kind: TargetKind, sourceId?: string, colors: readonly Color[] = [], from?: CardDef): string[] {
+  return reading(state, () => candidatesNow(state, player, kind, sourceId, colors, from));
+}
+function candidatesNow(state: GameState, player: PlayerId, kind: TargetKind, sourceId: string | undefined, colors: readonly Color[], from: CardDef | undefined): string[] {
   const opp = opponentOf(player);
   const out: string[] = [];
   const source = from ?? (sourceId && state.cardOf[sourceId] ? lastDef(state, sourceId) : undefined);

@@ -866,7 +866,9 @@ function chooseInstantAction(state: GameState, player: PlayerId, legal: Action[]
  */
 export function chooseBotAction(state: GameState, player: PlayerId, difficulty: BotDifficulty = 'normal', _rng?: BotRng): Action | null {
   if (state.phase === 'ended') return null;
-  setBudget(700);
+  // Every move costs more on a crowded board, so fewer are looked at there.
+  const crowd = state.players.p1.battlefield.length + state.players.p2.battlefield.length;
+  setBudget(crowd <= 45 ? 700 : Math.max(120, Math.round(700 * (45 / crowd) ** 1.5)));
   if (state.pending) {
     if (state.pending.player !== player) return null;
     return answerChoice(state, player, state.pending, difficulty);
