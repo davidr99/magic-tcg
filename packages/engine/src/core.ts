@@ -202,7 +202,15 @@ const limitsOff = (def: CardDef, q: Query): boolean => !!q.lc && !!q.t?.some((t)
 
 /** Does a card outside the battlefield match (uses printed characteristics)? */
 /** `gyNow`: was this card in a graveyard put there this turn? */
-export function gyNowOk(state: GameState, id: string, q: Query): boolean {
+export function gyNowOk(state: GameState, id: string, q: Query, sourceId?: string): boolean {
+  // "With lesser power" (than the source).
+  if (q.pcmp) {
+    const source = sourceId ? findPermanent(state, sourceId)?.perm ?? state.left?.[sourceId]?.perm : undefined;
+    const its = defOf(state, id).power;
+    if (!source || its === undefined) return false;
+    const mine = effectivePower(state, source);
+    if (q.pcmp === 'gt' ? its <= mine : its >= mine) return false;
+  }
   if (!q.gyNow) return true;
   const facts = state.turnFacts;
   if (facts?.log?.some((x) => x.ev === 'toGy' && x.id === id)) return true;
@@ -253,6 +261,7 @@ export function permMatches(state: GameState, perm: Permanent, q: Query, player:
   if (q.fd !== undefined && !!perm.faceDown !== q.fd) return false;
   if (q.unb && !(blocksDone(state, player) && state.combat!.attackers.includes(perm.id) && !Object.values(state.combat!.blocks).includes(perm.id))) return false;
   const atk = !!state.combat?.attackers.includes(perm.id);
+  if (q.atkP && (!atk || state.combat!.targets?.[perm.id])) return false;
   const blk = !!state.combat && Object.prototype.hasOwnProperty.call(state.combat.blocks, perm.id);
   if (q.atk && q.blk) { if (!atk && !blk) return false; } else if (q.atk && !atk) return false; else if (q.blk && !blk) return false;
   if (!cardMatches(def, q)) return false;
@@ -905,7 +914,7 @@ export function targetCandidates(state: GameState, player: PlayerId, kind: Targe
     } else if (q.z === 'gy') {
       for (const p of [player, opp]) {
         if ((q.ctl === 'you' && p !== player) || (q.ctl === 'opp' && p === player)) continue;
-        for (const id of state.players[p].graveyard) if (!(q.oth && id === sourceId) && gyNowOk(state, id, q) && cardInZoneMatches(defOf(state, id), q)) out.push(id);
+        for (const id of state.players[p].graveyard) if (!(q.oth && id === sourceId) && gyNowOk(state, id, q, sourceId) && cardInZoneMatches(defOf(state, id), q)) out.push(id);
       }
     }
   } else if (kind === 'anyTarget' || kind === 'player' || kind === 'anyPlayer') {

@@ -1155,7 +1155,7 @@ export function makeParser(subtypes) {
       const keywords = words ? keywordList(words) : [];
       const v = (sign, t) => (sign === '-' ? -1 : 1) * (t === 'x' ? 1 : Number(t)) || 0;
       if (!per || !keywords) return null;
-      return [...out({ to, power: v(m[2], m[3]), toughness: v(m[4], m[5]), per, cda: true }), ...(keywords.length ? out({ to, keywords }) : [])];
+      return [...out({ to, power: v(m[2], m[3]), toughness: v(m[4], m[5]), per }), ...(keywords.length ? out({ to, keywords }) : [])];
     }
     if ((m = s.match(/^(.+?) gets? ([+-]\d+)\/([+-]\d+) for each (.+)$/))) {
       const to = subject(m[1]); const per = to && !(to !== 'self' && / it$/.test(m[4])) && each(m[4]);

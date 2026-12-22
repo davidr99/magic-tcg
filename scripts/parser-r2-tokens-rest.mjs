@@ -206,7 +206,7 @@ export function makeR2Rest(h, lib) {
     const m = list[0].match(/^(create an? .+? token(?: that's a copy of that creature)?(?: with [a-z ]+)?) (?:and )?that's blocking (that creature|target creature attacking you)$/);
     if (!m) return 0;
     return attempt(env, () => {
-      const o = h.obj(m[2].replace(/^target creature attacking you$/, 'target attacking creature an opponent controls'), env, { group: false });
+      const o = h.obj(m[2], env, { group: false });
       if (!/^(?:subject|chosen0)$/.test(o ?? '')) return null;
       const e = h.effects(m[1], env);
       if (e?.length !== 1 || !['createTokens', 'copyToken'].includes(e[0].kind)) return null;

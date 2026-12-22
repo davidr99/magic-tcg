@@ -73,6 +73,8 @@ export interface Query {
   lc?: boolean;
   pmin?: number; pmax?: number; tmin?: number; tmax?: number; mvmin?: number; mvmax?: number;
   tap?: boolean; atk?: boolean; blk?: boolean; tok?: boolean; ctr?: boolean;
+  /** Attacks a player, not a planeswalker. */
+  atkP?: boolean;
   /** Historic (artifact, legendary or Saga); was dealt damage this turn; entered this turn; has any counter. */
   hist?: boolean; hurt?: boolean; ent?: boolean; cnt?: boolean;
   /** Blocking the source, or blocked by it. */

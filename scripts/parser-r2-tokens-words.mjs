@@ -27,7 +27,8 @@ export function makeR2Words(h, lib) {
     if (zone && (m = s.match(/^((?:white|blue|black|red|green)(?:, (?:white|blue|black|red|green))*,? or (?:white|blue|black|red|green)) (.*cards?)$/))) { const r = h.noun(m[2], { zone }); return r && !r.c ? { ...r, c: m[1].split(/,? or |, /).map((x) => h.COLORS[x]) } : null; }
     if (zone && (m = s.match(/^(.*?cards?) named (~|§|[a-z][a-z',. -]+)$/))) { const r = /^cards?$/.test(m[1]) ? {} : h.noun(m[1], { zone }); const n = /[~§]/.test(m[2]) ? h.selfName?.() : lib.title(m[2]); return r && n ? { ...r, name: [n] } : null; }
     if (zone && zone !== 'stack' && (m = s.match(/^(.*?cards?) (?:in a graveyard )?that was put there (from the battlefield |from anywhere )?this turn$/))) { const r = /^cards?$/.test(m[1]) ? {} : h.noun(m[1], { zone }); return r && { ...r, gyNow: /battle/.test(m[2] ?? '') ? 'field' : 'any' }; }
-    if (!zone && /^creatures? attacking you(?: or a planeswalker you control)?$/.test(s)) return { t: ['creature'], atk: true, ctl: 'opp' };
+    if (!zone && /^creatures? attacking you(?: or a planeswalker you control)?$/.test(s)) return { t: ['creature'], atk: true, ctl: 'opp', ...(/ or /.test(s) ? {} : { atkP: true }) };
+    if (zone && /^adventure instant or sorcery (?:spell|card)s?$/.test(s)) return { st: ['Adventure'], t: ['instant', 'sorcery'], ...(zone === 'stack' ? { z: 'stack' } : {}) };
     if (!zone && (m = s.match(/^(.+?) with ([a-z ]+?) or ([a-z ]+)$/)) && h.KEYWORDS?.[m[2]] && h.KEYWORDS[m[3]]) { const r = h.noun(m[1]); return r && !r.any ? { ...r, any: [{ k: h.KEYWORDS[m[2]] }, { k: h.KEYWORDS[m[3]] }] } : null; }
     if (!zone && (m = s.match(/^(.+?) that doesn't have the same name as (another|a) (.+)$/))) { const r = h.noun(m[1]), o = h.noun(m[3]); return r && o ? { ...r, unlike: query(o) } : null; }
     if (!zone && (m = s.match(/^(.+?) that entered(?: the battlefield)?(?: under your control)? this turn$/))) { const r = h.noun(m[1]); return r && { ...r, fresh: true }; }

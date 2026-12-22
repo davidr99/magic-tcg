@@ -412,7 +412,7 @@ export function makeR2More(h, lib) {
         return list.length;
       }) ?? 0;
     }
-    const zone = /^exile (?:up to one )?(?:other )?target .*?\bcards? (?:from|in) /.test(s) ? 'exiledCards' : /^return (?:~|it|that creature|target .+) to (?:its|their) owner's hand$|^(?:exile|destroy) (?:up to one )?(?:another |other )?target [^.]+$/.test(s) ? 'gone' : null;
+    const zone = /^exile (?:up to one )?(?:other )?target .*?\bcards? (?:with [a-z0-9 ]+ )?(?:from|in) /.test(s) ? 'exiledCards' : /^return (?:~|it|that creature|target .+) to (?:its|their) owner's hand$|^(?:exile|destroy) (?:up to one )?(?:another |other )?target [^.]+$/.test(s) ? 'gone' : null;
     if (!zone) return 0;
     return attempt(env, () => {
       const first = h.effects(s, env);

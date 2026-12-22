@@ -52,7 +52,16 @@ export function makeR2Tokens(h) {
     let late;
     if ((m = tail.match(/ (?:that's|that are) (all colors|colorless|[a-z, ]+?)(?= $| with | named )/)) && new RegExp(`^${COLOR_LIST}$`).test(m[1])) { if (colors) return null; colors = m[1]; tail = tail.replace(m[0], ''); }
     const named = tail.match(/ named ([^«»]+?)(?= with | that's | that are | $)/);
-    if (named) { name = named[1]; tail = tail.replace(named[0], ''); }
+    if (named) {
+      name = named[1];
+      // "Koma's Coil": the card's short name inside the token's name is read from the printed text.
+      if (/~/.test(name)) {
+        const shown = [...new Set([...A.raw().matchAll(/\btokens? named ([A-Z][^."“]*?)(?= with | that's | that are |[.,]|$)/gm)].map((x) => x[1]))].filter((x) => new RegExp(`^${name.split('~').map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.+')}$`, 'i').test(x));
+        if (shown.length !== 1) return null;
+        name = shown[0];
+      }
+      tail = tail.replace(named[0], '');
+    }
     if ((m = tail.match(/^ with (.+?) $/)) || (m = tail.match(/^ (?:and it has|that has|that have) (.+?) $/))) {
       const rest = m[1].replace(/,? ?(?:and )?«(\d+)»/g, (_x, i) => { ids.push(Number(i)); return ''; }).trim();
       late = rest;
