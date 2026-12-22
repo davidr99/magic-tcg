@@ -852,7 +852,11 @@ export function makeMore(h, k) {
       const q = /^ha/.test(m[1]) ? (kw?.length === 1 ? { k: kw[0] } : null) : k.kindOf(m[2]) ?? noun(m[2]);
       return q && !q.oth && !q.z ? (/n't$/.test(m[1]) ? { k: 'not', c: { k: 'is', of: env.it, q: query(q) } } : { k: 'is', of: env.it, q: query(q) }) : null;
     }
-    if ((m = s.match(/^another creature entered(?: the battlefield)? under your control this turn$/)) && env.permanent) return { k: 'count', q: query({ t: ['creature'], ctl: 'you', fresh: true, oth: true }), min: 1 };
+    if ((m = s.match(/^another creature entered(?: the battlefield)? under your control this turn$/)) && env.permanent) {
+      // Also when that creature is gone again; one of the arrivals may be this creature itself.
+      const came = (min) => ({ k: 'turn', f: 'inCreature', who: 'you', min });
+      return { k: 'or', any: [came(2), { k: 'and', all: [came(1), { k: 'not', c: { k: 'is', of: 'self', q: query({ fresh: true }) } }] }] };
+    }
     if ((m = s.match(/^no permanents left the battlefield this turn$/))) return { k: 'turn', f: 'left', who: 'any', max: 0 };
     if ((m = s.match(/^your life total is less than your starting life total$/))) return { k: 'life', max: 19 };
     if ((m = s.match(/^you have the most life$/))) return null;

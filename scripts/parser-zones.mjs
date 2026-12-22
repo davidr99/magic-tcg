@@ -806,6 +806,8 @@ export function makeZones(p) {
       const c = q && (q.rest === '' ? null : card(q.rest, env));
       if (!c) return null;
       those(env, d.to);
+      if (PAIR.test(m[1]) && q.max === 1 && c.q.any?.length === 2 && !c.mv && !q.per) return [{ kind: 'gather', from: [m[2]], ...forActor(env), q: query(c.q) },
+        ...c.q.any.map((x, i) => ({ kind: 'take', q: query(x), min: 0, max: 1, ...byActor(env), to: d.to, ...howFor(env, d.how), ...(i ? { add: true } : {}) }))];
       return [{ kind: 'gather', from: [m[2]], ...forActor(env), ...(Object.keys(c.q).length ? { q: query(c.q) } : {}) },
         { kind: 'take', ...(c.mv ? { mv: c.mv } : {}), ...(q.upTo ? { min: 0 } : {}), max: q.max, ...(q.per ? { per: q.per } : {}), ...byActor(env), to: d.to, ...howFor(env, d.how), ...(random ? { random: true } : {}), ...(d.ordered && q.max !== 1 ? { ordered: true } : {}) }];
     }

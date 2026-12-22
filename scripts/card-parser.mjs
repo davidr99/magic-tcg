@@ -598,7 +598,7 @@ export function makeParser(subtypes) {
     if (/^investigate$/.test(s)) return [{ kind: 'namedToken', name: 'Clue', count: 1 }];
     if ((m = s.match(new RegExp(`^create (${N}|x) (tapped )?(treasure|food|clue|blood) tokens?$`)))) {
       const name = m[4][0].toUpperCase() + m[4].slice(1);
-      if (m[1] === 'x') return env.hasX ? [{ kind: 'namedToken', name, count: 1, per: { n: 'x' } }] : null;
+      if (m[1] === 'x') return env.hasX ? [{ kind: 'namedToken', name, count: 1, ...(m[3] ? { tapped: true } : {}), per: { n: 'x' } }] : null;
       return [{ kind: 'namedToken', name, count: num(m[1]), ...(m[3] ? { tapped: true } : {}) }];
     }
     if ((m = s.match(new RegExp(`^(?:(its controller|each opponent|target opponent|each player|you) )?creates? (${N}|x) (.+)$`)))) {
@@ -1142,7 +1142,7 @@ export function makeParser(subtypes) {
       const keywords = words ? keywordList(words) : [];
       const v = (sign, t) => (sign === '-' ? -1 : 1) * (t === 'x' ? 1 : Number(t)) || 0;
       if (!per || !keywords) return null;
-      return [...out({ to, power: v(m[2], m[3]), toughness: v(m[4], m[5]), per, cda: true }), ...(keywords.length ? out({ to, keywords }) : [])];
+      return [...out({ to, power: v(m[2], m[3]), toughness: v(m[4], m[5]), per }), ...(keywords.length ? out({ to, keywords }) : [])];
     }
     if ((m = s.match(/^(.+?) gets? ([+-]\d+)\/([+-]\d+) for each (.+)$/))) {
       const to = subject(m[1]); const per = to && !(to !== 'self' && / it$/.test(m[4])) && each(m[4]);
