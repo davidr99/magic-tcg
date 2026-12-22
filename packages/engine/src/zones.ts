@@ -21,6 +21,7 @@ import { triggerWard } from './triggers.js';
 import { payChosen, triggerSpellCast } from './actions.js';
 import { enterRoom, ventureStep } from './dungeons.js';
 import { putCounters } from './amounts.js';
+import { bindX } from './r2-amounts.js';
 import { graveyardOf } from './replace.js';
 import { refreshDerived } from './layers.js';
 import { copyFaces, resetFace } from './multipart.js';
@@ -514,6 +515,8 @@ export function runZoneEffect(state: GameState, ctx: EffectCtx, e: ZoneEffect, r
       const next: Effect = { kind: 'retarget', item: e.item, slot: e.slot + 1 };
       const def = defOf(state, item.card);
       const kinds = item.kind === 'spell' ? spellParts(def, item.modes, splitPaid(def, item)).kinds : item.targetKinds ?? [];
+      const now0 = bindX(kinds, item.x);
+      if (now0) kinds.splice(0, kinds.length, ...now0);
       const kind = kinds[e.slot];
       const now = item.targets[e.slot]!;
       if (!kind || now === '') return [next];

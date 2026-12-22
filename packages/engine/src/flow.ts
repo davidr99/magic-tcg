@@ -19,7 +19,7 @@ import { advanceSagas, leaveStack, passDayAndNight, sacrificeFinishedSagas } fro
 import { caresAbout, collectTriggers, flushTriggers, hasUpkeepTriggers } from './triggers.js';
 import { applyLegendRule, endUntilNextTurn, isWalker } from './walkers.js';
 import { bump, markMoment } from './turn-facts.js';
-import { dredgeDraws, emptyPools, phasingStep } from './r2-amounts.js';
+import { bindX, dredgeDraws, emptyPools, phasingStep } from './r2-amounts.js';
 
 function emit(events: GameEvent[], e: GameEvent): void {
   events.push(e);
@@ -300,6 +300,7 @@ function recheckTargets(
   const { colors } = from;
   let had = 0;
   let legal = 0;
+  kinds = bindX(kinds, item.x) ?? kinds;
   const targets = item.targets.map((id, i) => {
     if (!id) return '';
     had++;

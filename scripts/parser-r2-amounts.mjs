@@ -18,6 +18,9 @@ export function makeR2(h) {
   const { N, num, query, noun, obj, player, clause, effects, condition, amount, each, eventOf, keywordAbility, keywordList, singular, nested, snapshot, restore, sentence, addTarget, COLORS } = h;
   let card = null; // the card being converted: { card, meta, raw }
   const missed = new Set();
+  /** Phrases the usual rules only take in another form stand in the text as "grouped3s". */
+  const groups = [];
+  const group = (q) => { const text = JSON.stringify(q); let i = groups.indexOf(text); if (i < 0) i = groups.push(text) - 1; return `grouped${i}s`; };
 
   const isCreature = { t: ['creature'] };
   const mine = (q) => query({ ...q, ctl: 'you' });
@@ -37,11 +40,40 @@ export function makeR2(h) {
   // -------------------------------------------------------------------------
   function setCard(c) { const was = card; card = c; return was; }
 
+  const HEADER = /^(?!(?:max speed|solved|to solve|visit|prize|companion|boast|exhaust|eminence|forecast|channel|mono eminence|paradigm|power-up|[ivx, ]+) —)[a-zà-ü'!?,.\- ]{3,40} — (?=(?:when|whenever|at the beginning|as long as|during|other|creatures|\{|pay |sacrifice |discard |tap |until |artifacts? |~|exile |remove )[^—]*)/;
+  /** Lines rewritten for a card of this kind. */
+  function wording(l, meta) {
+    const spell = meta.cardTypes.some((t) => t === 'instant' || t === 'sorcery');
+    if (!spell) l = l.replace(HEADER, '');
+    // Recent cards call the card itself he, she or him.
+    if (!spell && meta.supertypes.includes('legendary') && !/\b(?:he or she|him or her|his or her)\b/.test(l) && !/\btarget\b.*\b(?:he|she|him|his|her)\b/.test(l)) {
+      l = l.replace(/\b(?:he|she)'s\b/g, "~ is").replace(/\b(?:he|she)\b/g, '~').replace(/\bhim\b/g, '~').replace(/\bhis\b/g, "~'s").replace(/\bher\b(?= (?:power|toughness|owner|controller|base))/g, "~'s").replace(/\bher\b(?=[.,]| (?:to|from|onto|until|tapped)\b|$)/g, '~');
+    }
+    // Something other than this card.
+    l = l.replace(/\b(up to (?:one|two|three)) target ([^,.]+?) other than ~/g, '$1 other target $2')
+      .replace(/(?<!another |other )\btarget ([^,.]+?) other than ~/g, 'another target $1')
+      .replace(/\ban? ([a-z ]+?) other than ~/g, 'another $1')
+      .replace(/\b(all|each) ([a-z, ]+?) other than ~/g, (_m, w, q) => (w === 'all' ? `all other ${q}` : `each other ${q}`));
+    l = l.replace(/\b(sacrifices? (?:an?|x|two|three) [a-z, -]+?) of (their|your|his or her) choice (with (?:the )?[a-z ]+?)(?=[.,]|$)/g, '$1 $3 of $2 choice')
+      .replace(/\b(gets?) an additional (?=[+-])/g, '$1 ')
+      .replace(/\b(it|they|that creature|those creatures|creatures you control|you control) also (gains?|gets?)\b/g, '$1 $2')
+      .replace(/\b(proliferate|explores)( the second time)?, then (?:proliferate|it explores) again\b/g, (m, v) => `${v}, then ${v === 'explores' ? 'it ' : ''}${v}`)
+      .replace(/\bwith \+1\/\+1 counters on (it|them)\b/g, 'with one or more +1/+1 counters on $1')
+      .replace(/\bcreate a number of ([^.]+? tokens?)( with [a-z ,]+?)? equal to ([^.]+)/g, 'create x $1$2, where x is $3')
+      ;
+    // In a two-player game "that player" is the opponent when the event is about something of theirs.
+    if (/^when(?:ever)? (?:an?|another|one or more) [^,]*?(?:an opponent controls|your opponents control)[^,]*, /.test(l) && !/\btarget (?:player|opponent)\b/.test(l)) {
+      l = l.replace(/\bthat player (?=loses?\b|sacrifices?\b|discards?\b|mills?\b)/g, 'each opponent ').replace(/\bhave that player (?=lose\b)/g, 'have each opponent ');
+    }
+    return l;
+  }
+
   function early(text, c, meta, raw) {
     card = { card: c, meta, raw };
     missed.clear();
+    groups.length = 0;
     return text.split('\n').map((line) => {
-      let l = line;
+      let l = wording(line, meta);
       for (const [re, to] of SAME_WORDS) l = l.replace(re, to);
       return l;
     }).join('\n');
@@ -253,6 +285,7 @@ export function makeR2(h) {
   function nounOf(text, zone) {
     const s = text.trim();
     if (plain) return undefined;
+    { const g = s.match(/^(?:other )?grouped(\d+)s( you control)?$/); if (g) return JSON.parse(groups[Number(g[1])]); }
     if (s === 'soulbound creatures') return { t: ['creature'], pair: true };
     const usual = (t) => { plain = true; try { return noun(t, { zone }); } finally { plain = false; } };
     const q = usual(s);
@@ -272,6 +305,11 @@ export function makeR2(h) {
     if (!zone && (m = s.match(/ you (?:both )?own(?: and control)?(?= |$)/))) return more(s.replace(m[0], ''), { own: 'you', ...(/control/.test(m[0]) ? { ctl: 'you' } : {}) });
     if (!zone && (m = s.match(/ (?:you own but don't control|you don't own)(?= |$)/))) return more(s.replace(m[0], ''), /but/.test(m[0]) ? { own: 'you', ctl: 'opp' } : { own: 'opp' });
     if (!zone && (m = s.match(/ that shares? a (creature type|color|card type) with (?:~|it)(?= |$)/))) return more(s.replace(m[0], ''), { kin: { 'creature type': 'type', color: 'color', 'card type': 'card' }[m[1]] });
+    if ((m = s.match(/ (?:that aren't|that isn't|that aren’t) of the chosen (type|color)(?= |$)/))) return more(s.replace(m[0], ''), m[1] === 'type' ? { nst: ['$type'] } : { nc: ['$color'] });
+    if ((m = s.match(/ (?:that aren't|that isn't) (?:an? )?([a-z-]+)(?= you control| an opponent controls|$)/))) { const k = kindOf(m[1]); return k?.st ? more(s.replace(m[0], ''), { nst: k.st }) : k?.c ? more(s.replace(m[0], ''), { nc: k.c }) : null; }
+    if ((m = s.match(/(?:^| )(\d+)\/(\d+) (?=creatures?\b)/))) return more(s.replace(m[0], ' '), { pmin: +m[1], pmax: +m[1], tmin: +m[2], tmax: +m[2] });
+    if ((m = s.match(/ (?:that are|that's|that're) one or more colors(?= |$)/))) return more(s.replace(m[0], ''), { c: Object.values(COLORS) });
+    if ((m = s.match(/ with (?:one or more counters|counters) on (?:it|them)(?= |$)/))) return more(s.replace(m[0], ''), { anyctr: true });
     if (!zone && (m = s.match(/^suspected /))) return more(s.slice(10), { susp: true });
     if ((m = s.match(/^(.+?) (?:that's|that is|that are|that're) (?:neither (.+) nor (.+))$/))) { const a = kindOf(m[2]); const b = kindOf(m[3]); return a?.st && b?.st ? more(m[1], { nst: [...a.st, ...b.st] }) : null; }
     // "Creature that's a Zombie or a Vampire", "creatures that are red and\/or have flying".
@@ -281,19 +319,21 @@ export function makeR2(h) {
       if (!base || base.any || parts.some((x) => !x)) return null;
       return parts.length === 1 ? (Object.keys(parts[0]).some((k) => base[k] !== undefined) ? null : { ...base, ...parts[0] }) : { ...base, any: parts };
     }
+    if (/ attached to /.test(s)) return null;
     // Lists the usual way does not take: each part on its own.
     const tail = s.match(TAIL)?.[0] ?? '';
     let rest = tail ? s.slice(0, -tail.length) : s;
+    if (/ you control (?:and|or) .+ you control$/.test(s)) { const two = s.split(/ (?:and|or) (?=(?:other |another )?[a-z-]+ you control)/); if (two.length < 2) return null; const qs = two.map((x) => noun(x, { zone })); if (qs.some((x) => !x || x.any)) return null; for (const x of qs) delete x.ctl; return { ctl: 'you', any: qs }; }
     const oth = /^(?:another|other) /.test(rest);
     if (oth) rest = rest.replace(/^(?:another|other) /, '');
-    const list = rest.split(/, and\/or | and\/or |,? or |, (?:and )?|(?<=s) and (?=[a-z -]+s$)/).map((x) => x.trim()).filter(Boolean);
+    const list = rest.split(/, and\/or | and\/or |,? or |, (?:and )?| and (?:each |all )?/).map((x) => x.trim()).filter(Boolean);
     if (list.length < 2 || list.length > 8) return null;
     const own = list.some((x, i) => i && /^an? /.test(x));
     // "A creature card and/or a land card" is one of each; cards are read by the zone rules.
     if (zone === 'card' || (own && / and /.test(rest.replace(/and\/or/g, ' and ')))) return null;
     if (!own && /^(?:legendary|basic|nontoken|token|tapped|untapped|attacking|blocking|nonland|noncreature|colorless|multicolored|white|blue|black|red|green|non-?[a-z]+|enchanted|equipped|modified|snow|historic|face-down) /.test(list[0]) && list.slice(1).some((x) => !/ /.test(x))) return null;
     const parts = list.map((x) => { const t = x.replace(/^an? /, ''); const at = TAIL.test(t) ? '' : tail; return noun(t + (/cards?$/.test(at) && / /.test(t) && /s$/.test(at) ? at : at), { zone }); });
-    if (parts.some((x) => !x || x.oth || x.diff)) return null;
+    if (parts.some((x) => !x || x.oth || x.diff || x.any)) return null;
     const out = oth ? { oth: true } : {};
     for (const k of Object.keys(parts[0])) if (parts.every((x) => JSON.stringify(x[k]) === JSON.stringify(parts[0][k]))) { out[k] = parts[0][k]; for (const x of parts) delete x[k]; }
     if (parts.some((x) => !Object.keys(x).length) || out.any) return null;
@@ -321,8 +361,120 @@ export function makeR2(h) {
     return k?.length === 1 ? { k: k[0] } : null;
   }
 
+  /** Object phrases tried last: groups whose plural has no "s", "the creature you control". */
+  function objOf(s, env, grouped) {
+    const m = s.match(/^the (creature|artifact|land|permanent)s? (you control|you don't control|an opponent controls)$/);
+    if (m) {
+      const at = env.targets.map((k, i) => [k, i]).filter(([k]) => String(k).includes(m[2] === 'you control' ? '"ctl":"you"' : '"ctl":"opp"'));
+      if (at.length !== 1) return null;
+      env.it = `chosen${at[0][1]}`; env.itKind = 'perm';
+      return env.it;
+    }
+    if (/^(?:those creatures|those permanents|those lands|they|them)$/.test(s) && env.lastGroup) return env.lastGroup;
+    if (grouped && /^[a-z][a-z, -]+ (?:you control|your opponents control|an opponent controls)$/.test(s) && !/^(?:target|up to|an?|one|two|three|any|the|that|those|another) /.test(s)) { const q = noun(s.replace(/^(?:all|each) /, '')); return q && !q.z ? query(q) : null; }
+    return null;
+  }
+
+  function costPart(p, cost) {
+    if (p === '{q}') { cost.untap = true; return true; }
+    return false;
+  }
+
+  // -------------------------------------------------------------------------
+  // Several sentences
+  // -------------------------------------------------------------------------
+  const BACK = /\b(?:if you do|if you don't|if a player does|otherwise|this way|when you do|if they do|if that player does|if no one does|that many)\b/;
+  function effectsOf(text, env) {
+    const s = text.trim().replace(/\.$/, '');
+    if (!s.includes('. ')) return null;
+    // Lands that become creatures "are still lands": animating never takes a type away.
+    if (/\bbecomes? /.test(s) && /(^|\. )(?:they're|it's) still (?:lands?|a land)(?=\. |$)/.test(s)) { const e = effects(s.replace(/\. (?:they're|it's) still (?:lands?|a land)(?=\. |$)/, ''), env); return e?.some((x) => x.kind === 'animate') ? e : null; }
+    const list = s.split('. ');
+    // "A gets +1/+1 until end of turn. If C, it gets +2/+2 until end of turn instead."
+    for (let i = 1; i < list.length; i++) {
+      const alt = instead(list[i]);
+      if (!alt || (list[i + 1] && BACK.test(list[i + 1]))) continue;
+      const out = attempt(env, () => {
+        const head = i > 1 ? effects(list.slice(0, i - 1).join('. '), env) : [];
+        if (!head) return null;
+        const base = effects(list[i - 1], env);
+        if (!base?.length) return null;
+        noteGroup(list[i - 1], base, env);
+        const c = condition(alt.if, { ...env });
+        if (!c) return null;
+        const n = env.targets.length;
+        const it = [env.it, env.itKind];
+        const other = effects(alt.text, env);
+        if (!other || env.targets.length !== n) return null;
+        if (base.length > 1 && !base.every((e) => other.some((x) => x.kind === e.kind))) return null;
+        if (other.length !== base.length && base.length > 1) return null;
+        [env.it, env.itKind] = it;
+        const rest = i + 1 < list.length ? effects(list.slice(i + 1).join('. '), env) : [];
+        return rest && [...head, { kind: 'cond', if: c, effects: other, otherwise: base }, ...rest];
+      });
+      if (out) return out;
+    }
+    // Sentence by sentence, remembering the group the last one was about.
+    const at = list.findIndex((x, i) => i && /^(?:those (?:creatures|lands|permanents)|they)\b/.test(x));
+    if (at > 0 && !list.slice(at).some((x) => BACK.test(x))) return attempt(env, () => {
+      const head = effects(list.slice(0, at).join('. '), env);
+      if (!head) return null;
+      noteGroup(list[at - 1], head, env);
+      if (!env.lastGroup) return null;
+      const rest = effects(list.slice(at).join('. '), env);
+      return rest && [...head, ...rest];
+    });
+    return null;
+  }
+  /** { if, text } of a sentence that replaces the one before it. */
+  function instead(s) {
+    let m;
+    if ((m = s.match(/^(?:then )?if ([^,]+(?:, [^,]+)*?), (?:instead )?(.+?)$/)) && /\binstead\b/.test(s)) return { if: m[1], text: m[2].replace(/^instead /, '').replace(/ instead\b/, '') };
+    if ((m = s.match(/^(.+?) instead if (.+)$/))) return { if: m[2], text: m[1] };
+    return null;
+  }
+  function noteGroup(sentenceText, effs, env) {
+    delete env.lastGroup;
+    const t = [...new Set(effs.map((e) => e.target))];
+    if (t.length === 1 && isGroup(t[0]) && !env.targets.length) env.lastGroup = t[0];
+    void sentenceText;
+  }
+  const isGroup = (t) => typeof t === 'string' && t.startsWith('q:');
+
   /** Lines tried when nothing else took them. */
-  function lastLine() { return false; }
+  function lastLine(bare, bullets, def, base) {
+    if (bullets.length || base.spell) return false;
+    let s = bare.trim();
+    let cond;
+    let m;
+    const add = (x) => { (def.static ??= []).push(...x); return true; };
+    if ((m = s.match(/^during your turn, (.+)$/))) { cond = { k: 'yourTurn' }; s = m[1]; } else if ((m = s.match(/^as long as (.+?), (.+)$/))) { cond = condition(m[1], { static: true, permanent: true }); if (!cond) return false; s = m[2]; } else if ((m = s.match(/^(.+) as long as (.+)$/)) && !/["«]/.test(m[2])) { cond = condition(m[2], { static: true, permanent: true }); if (!cond) return false; s = m[1]; }
+    if (cond && /kicked|"k":"died"|inGraveyard/.test(JSON.stringify(cond))) return false;
+    const withIf = (list) => list.map((x) => ({ ...x, ...(cond ? { if: x.if ? { k: 'and', all: [cond, x.if] } : cond } : {}) }));
+    // Abilities that trigger an additional time.
+    if ((m = s.match(/^if a triggered ability of (.+?) triggers, (?:that ability|it) triggers an additional time$/))) {
+      const q = m[1] === 'a permanent you control' ? {} : noun(m[1].replace(/^an? /, '').replace(/^another /, 'other '));
+      return !!q && add(withIf([{ kind: 'extraTrigger', src: query({ ...q, ctl: 'you' }) }]));
+    }
+    if ((m = s.match(/^if (.+?) (entering|dying)(?: the battlefield)? causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time$/))) {
+      const q = m[1] === 'a permanent' ? {} : noun(m[1].replace(/^an? /, ''));
+      return !!q && add(withIf([{ kind: 'extraTrigger', ev: query(q), on: m[2] === 'entering' ? ['enters'] : ['dies'] }]));
+    }
+    if (/^the "legend rule" doesn't apply$/.test(s)) return add(withIf([{ kind: 'rule', rule: 'noLegendRule', who: 'any' }]));
+    if ((m = s.match(/^the "legend rule" doesn't apply to (.+)$/))) { const q = noun(m[1]); return !!q && add(withIf([{ kind: 'rule', rule: 'noLegendRule', who: 'you', q: query(q) }])); }
+    const own = staticOf(s, cond, base);
+    if (own) return add(own);
+    // Groups whose words the usual rules do not take as plural.
+    if ((m = s.match(/^((?:other |all |each |each other )?[a-z][a-z, '-]*?) (gets?|has|have|can't|attacks?|are|is) (.+)$/)) && !/^(?:~|it|enchanted|equipped|you|target)\b/.test(m[1]) && !/grouped/.test(s)) {
+      const q = noun(m[1].replace(/^(?:all|each) /, ''));
+      if (q && !q.z) {
+        const verb = { gets: 'get', has: 'have', attacks: 'attack', is: 'are' }[m[2]] ?? m[2];
+        const x = h.statics(`${group(q)} ${verb} ${m[3]}`, base) ?? staticOf(`${group(q)} ${verb} ${m[3]}`, undefined, base);
+        if (x) return add(withIf(x));
+      }
+    }
+    return false;
+  }
 
   // -------------------------------------------------------------------------
   // Conditions, amounts, events
@@ -333,6 +485,22 @@ export function makeR2(h) {
     if (/^~ is paired with another creature$/.test(s)) return { k: 'paired' };
     if (/^tribute wasn't paid$/.test(s)) return { k: 'counters', name: 'tribute', max: 0 };
     let m;
+    const all = (x) => x && query({ ...x, ctl: 'you' });
+    if (/^you have a full party$/.test(s)) return { k: 'amt', a: { n: 'party' }, min: 4 };
+    if (/^each player has no cards in hand$/.test(s)) return { k: 'and', all: [{ k: 'hand', max: 0 }, { k: 'amt', a: { n: 'hand', who: 'opponent' }, max: 0 }] };
+    if ((m = s.match(/^each player has (\d+) or less life$/))) return { k: 'and', all: [{ k: 'life', max: +m[1] }, { k: 'oppLife', max: +m[1] }] };
+    if ((m = s.match(/^a library has (\w+) or fewer cards in it$/)) && num(m[1])) return { k: 'or', any: ['you', 'opponent'].map((who) => ({ k: 'amt', a: { n: 'library', who }, max: num(m[1]) })) };
+    if ((m = s.match(/^you attacked with (\w+) or more creatures this turn$/)) && num(m[1])) return { k: 'turn', f: 'attackers', who: 'you', min: num(m[1]) };
+    if ((m = s.match(/^creatures you control have total power (\d+) or greater$/))) return { k: 'totalPower', min: +m[1] };
+    if ((m = s.match(/^you control (\w+) or more creatures with different powers$/)) && num(m[1])) return { k: 'powers', min: num(m[1]) };
+    if ((m = s.match(/^you had a creature enter(?: the battlefield)? under your control this turn$/))) return { k: 'turn', f: 'inCreature', who: 'you', min: 1 };
+    if ((m = s.match(/^(another )?creature entered(?: the battlefield)? under your control this turn$/))) return null;
+    if ((m = s.match(/^all (.+?) you control are (white|blue|black|red|green)$/))) { const q = noun(m[1]); return q ? { k: 'count', q: query({ ...q, nc: [COLORS[m[2]]], ctl: 'you' }), max: 0 } : null; }
+    if ((m = s.match(new RegExp(`^you control at least ${N} (other )?(.+)$`)))) { const q = noun((m[2] ?? '') + m[3]); return q ? { k: 'count', q: all(q), min: num(m[1]) } : null; }
+    if ((m = s.match(/^you control (an?|another) (.+?) (?:and|or) (an?) (.+)$/))) { const [a, b] = [condition(`you control ${m[1]} ${m[2]}`, env), condition(`you control ${m[3]} ${m[4]}`, env)]; return a && b ? (/ and an? /.test(s) ? { k: 'and', all: [a, b] } : { k: 'or', any: [a, b] }) : null; }
+    if ((m = s.match(/^there (?:are|is) (\w+) or more (.+) (?:on the battlefield|among permanents you control)$/)) && num(m[1])) { const q = noun(m[2]); return q ? { k: 'count', q: query({ ...q, ...(/you control$/.test(s) ? { ctl: 'you' } : {}) }), min: num(m[1]) } : null; }
+    if ((m = s.match(/^(?:its|that creature's) (power|toughness) is (\d+)( or (?:less|greater))?$/)) && env.itKind === 'perm' && /^(?:chosen\d|subject)$/.test(env.it)) return { k: 'amt', a: { n: m[1], of: env.it }, ...(m[3] !== ' or less' ? { min: +m[2] } : {}), ...(m[3] !== ' or greater' ? { max: +m[2] } : {}) };
+    if ((m = s.match(/^you don't have (.+)$/))) { const c = condition(`you have ${m[1]}`, env); return c && { k: 'not', c }; }
     if ((m = s.match(/^(.+?) (?:and|, and) (.+)$/)) && /^(?:you|it|that|there|an opponent|~)\b/.test(m[2])) { const a = condition(m[1], env); const b = a && condition(m[2], env); if (b) return { k: 'and', all: [a, b] }; }
     return null;
   }
@@ -520,5 +688,5 @@ export function makeR2(h) {
     return true;
   }
 
-  return { setCard, early, noun: nounOf, last: lastLine, keyword, line, condition: conditionOf, amount: amountOf, each: eachOf, event, clause: (t, env) => clauseOf(t, env) ?? several(t, env), statics: staticOf, finish, grant, attempt };
+  return { obj: objOf, cost: costPart, effects: effectsOf, setCard, early, noun: nounOf, last: lastLine, keyword, line, condition: conditionOf, amount: amountOf, each: eachOf, event, clause: (t, env) => clauseOf(t, env) ?? several(t, env), statics: staticOf, finish, grant, attempt };
 }

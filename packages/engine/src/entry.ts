@@ -16,8 +16,8 @@ export function choiceValues(_state: GameState, _player: PlayerId, what: EntryCh
       const values = ALL_COLORS.filter((c) => !what.not?.includes(c));
       return { values, options: values.map((c) => capital(COLOR_NAMES[c])), prompt: 'Choose a colour.' };
     }
-    case 'type': return { values: CREATURE_TYPES, options: CREATURE_TYPES, prompt: 'Choose a creature type.' };
-    case 'land': { const values = ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest']; return { values, options: values, prompt: 'Choose a basic land type.' }; }
+    case 'type': { const values = what.only ?? (what.except ? CREATURE_TYPES.filter((t) => !what.except!.includes(t)) : CREATURE_TYPES); return { values, options: values, prompt: 'Choose a creature type.' }; }
+    case 'land': { const values = what.only ?? ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest']; return { values, options: values, prompt: 'Choose a basic land type.' }; }
     case 'word': return { values: what.list, options: what.list, prompt: 'Choose one.' };
     default: return { values: [], options: [], prompt: '' };
   }

@@ -954,7 +954,7 @@ function castNow(state: GameState, ctx: EffectCtx, e: Extract<Effect, { kind: 'c
   const forced: Forced = { ...(e.cost !== undefined ? { cost: e.cost } : {}), ...(e.pay ? { pay: e.pay } : {}) };
   const ways = wayVariants(state, me, id, forced).map((v) => {
     const parts = spellParts(def, v.modes, v);
-    return { v, combos: aimedTargets(state, me, def, v, targetCombos(state, me, parts.kinds, undefined, parts.optional, def.colors)) };
+    return { v, combos: aimedTargets(state, me, def, v, targetCombos(state, me, parts.kinds, undefined, parts.optional, def.colors, undefined, v.x)) };
   }).filter((w) => w.combos.length);
   if (!ways.length) return give();
   const ask = (what: 'cast' | 'how' | 'target', ids: string[], options?: string[], prompt = ''): null => {

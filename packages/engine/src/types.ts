@@ -114,6 +114,12 @@ export interface Query {
   sizemin?: number; sizemax?: number;
   /** Shares a creature type (or a colour, a card type) with the source. */
   kin?: 'type' | 'color' | 'card';
+  /** Limits read from the game as the effect happens (only in the effects of a spell or ability, not in its targets). */
+  lim?: { of: 'power' | 'toughness' | 'mv'; cmp: 'max' | 'min' | 'eq'; a: Amt }[];
+  /** Target slots only: a limit equal to the X that was paid; a slot that is used when X is more than this; interchangeable with the slot before it. */
+  xl?: { of: 'power' | 'toughness' | 'mv'; cmp: 'max' | 'min' | 'eq' };
+  need?: number;
+  same?: boolean;
   /** Exactly these permanents. */
   id?: string[];
   /** Suspected; the source and the creature it is paired with; not paired. */
@@ -329,7 +335,7 @@ export type Effect =
   | { kind: 'exileGraveyard'; player: EffectTarget }
   | { kind: 'sacrifice'; target: PermanentEffectTarget }
   /** The player chooses permanents they control and sacrifices them (or does something else with them). */
-  | { kind: 'edict'; player: EffectTarget; q: QueryKind; count: number; act?: PickAct; per?: Amt; upTo?: boolean; any?: boolean }
+  | { kind: 'edict'; /** Only among those with the greatest power or mana value. */ top?: 'power' | 'mv'; player: EffectTarget; q: QueryKind; count: number; act?: PickAct; per?: Amt; upTo?: boolean; any?: boolean }
   | { kind: 'attach'; target: 'chosen0' | 'subject' }
   | { kind: 'gainControl'; target: PermanentEffectTarget; untilEndOfTurn?: boolean } & Side
   | { kind: 'loseGame'; player: EffectTarget }
@@ -559,6 +565,8 @@ export type R2Effect =
   /** Used by the engine: one draw that may be replaced by dredging. */
   | { kind: 'dredgeDraw'; id: PlayerId; step?: boolean }
   | { kind: 'endTurn' }
+  /** You may play the remembered exiled card without paying its mana cost, right now. */
+  | { kind: 'playMem' }
   /** Sacrifice any number (with `power`, at least that much total power, or nothing happens). */
   | { kind: 'sacrificeAnyNumber'; q: QueryKind; player?: EffectTarget; max?: number; power?: number; prompt: string; then?: Effect[]; otherwise?: Effect[] }
   /** Choose permanents (this does not target); they are remembered. */
@@ -568,6 +576,7 @@ export type R2Effect =
 
 export type R2Op =
   | { op: 'entry'; what: EntryChoice; perm: string }
+  | { op: 'playLand'; id: string }
   | { op: 'exploit' } | { op: 'pairUp' } | { op: 'enlist' } | { op: 'pickMem' }
   | { op: 'empower'; n: number }
   | { op: 'dredge'; ids: string[]; step?: boolean }
@@ -704,6 +713,7 @@ export interface ChangeStatic {
 export interface RuleStatic {
   kind: 'rule';
   rule: 'cantCast' | 'maxSpells' | 'cantPlayLand' | 'cantGain' | 'uncounterable' | 'flash' | 'hexproof' | 'shroud' | 'skipDraw' | 'lifeLocked'
+    | 'noLegendRule'
     | 'cantLose' | 'noPrevent' | 'attackTax' | 'handSize';
   who: 'you' | 'opp' | 'any';
   q?: QueryKind;
@@ -743,7 +753,7 @@ export interface ReplaceStatic {
 /** A choice made as a permanent enters, or while a spell resolves. */
 export type EntryChoice =
   | { c: 'color'; not?: Color[] }
-  | { c: 'type' } | { c: 'land' }
+  | { c: 'type'; except?: string[]; only?: string[] } | { c: 'land'; only?: string[] }
   | { c: 'word'; list: string[] }
   | { c: 'payLife'; n: number }
   | { c: 'reveal'; q: QueryKind }
@@ -753,6 +763,8 @@ export type EntryChoice =
 export interface AbilityCost {
   mana?: string;
   tap?: boolean;
+  /** {Q}: untap it (it must be tapped). */
+  untap?: boolean;
   sacrifice?: boolean;
   life?: number;
   /** Sacrifice `count` other permanents matching the query (chosen while paying). */

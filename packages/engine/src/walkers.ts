@@ -1,4 +1,5 @@
 // Planeswalkers: loyalty, what attackers attack, the legend rule, and emblems.
+import { legendOk } from './r2-amounts.js';
 import type {
   ActivatedAbility, CardDef, Effect, GameEvent, GameState, Permanent, PlayerId,
 } from './types.js';
@@ -103,7 +104,7 @@ export function applyLegendRule(state: GameState, events: GameEvent[]): boolean 
     const byName = new Map<string, string[]>();
     for (const perm of state.players[p].battlefield) {
       const def = defOf(state, perm.id);
-      if (!def.supertypes.includes('legendary')) continue;
+      if (!def.supertypes.includes('legendary') || legendOk(state, perm)) continue;
       byName.set(def.name, [...(byName.get(def.name) ?? []), perm.id]);
     }
     for (const [name, ids] of byName) {

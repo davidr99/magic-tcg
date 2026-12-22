@@ -12,13 +12,13 @@ import {
 } from './flow.js';
 import {
   checkStateBasedActions, completePendingEffect, endGame, loseLife, movePermToZone, payManaCost,
-  putCardOntoBattlefield, randomDiscard, requestChoice, requestMulliganBottom, runDiesTrigger, runEffects, sacrificePermanent, tapPerm,
+  putCardOntoBattlefield, randomDiscard, requestChoice, requestMulliganBottom, runDiesTrigger, runEffects, sacrificePermanent, tapPerm, untapPerm,
 } from './effects.js';
 import { changeCounters, putCounters } from './amounts.js';
 import { collectTriggers, triggerWard } from './triggers.js';
 import { mustDeclareBlocks } from './blocking.js';
 import { graveyardOf } from './replace.js';
-import { R2_EFFECTS } from './r2-amounts.js';
+import { R2_EFFECTS, usesX } from './r2-amounts.js';
 import { paramQuery } from './rules.js';
 import {
   abilityCosts, abilitySources, abilityTargetKinds, activationBlockReason, castBlockReason, castVariants, castableCards, costChoices, isManaAbility, totalPower,
@@ -687,7 +687,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       const ability = def.activated![action.ability]!;
       const perm = ability.zone ? undefined : findPermanent(state, action.permanent)?.perm;
       const kinds = abilityTargetKinds(ability);
-      const combos = targetCombos(state, player, kinds, action.permanent, undefined, def.colors);
+      const combos = targetCombos(state, player, kinds, action.permanent, undefined, def.colors, undefined, action.x);
       const targets = action.targets ?? [];
       if (kinds.length === 0) {
         if (targets.length !== 0) throw new ActionError('This ability takes no targets');
@@ -714,6 +714,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
         if (perm.tapped) throw new ActionError('This permanent is already tapped');
         tapPerm(state, perm, events);
       }
+      if (cost.untap && perm) untapPerm(state, perm, events);
       if (cost.energy) state.players[player].energy = (state.players[player].energy ?? 0) - cost.energy;
       if (cost.counter && perm) {
         changeCounters(perm, cost.counter.name, -cost.counter.count);
@@ -899,8 +900,10 @@ function getLegalActionsNow(state: GameState, player: PlayerId): Action[] {
     for (let i = 0; i < def.activated.length; i++) {
       if (activationBlockReason(state, player, id, i, true) !== null) continue;
       const ability = def.activated[i]!;
-      const combos = targetCombos(state, player, abilityTargetKinds(ability), id, undefined, def.colors);
-      for (const { x } of abilityCosts(state, player, id, ability)) for (const targets of combos) {
+      const kinds = abilityTargetKinds(ability);
+      const byX = kinds.some((k) => usesX(k));
+      const combos = byX ? [] : targetCombos(state, player, kinds, id, undefined, def.colors);
+      for (const { x } of abilityCosts(state, player, id, ability)) for (const targets of byX ? targetCombos(state, player, kinds, id, undefined, def.colors, undefined, x) : combos) {
         out.push({ type: 'activateAbility', permanent: id, ability: i, ...(x !== undefined ? { x } : {}), ...(targets.length ? { targets } : {}) });
       }
     }

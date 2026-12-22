@@ -2,9 +2,9 @@
 // ascend, suspect, earthbend, airbend, phasing, miracle, dredge, split second, abilities that watch one permanent, and
 // "triggers an additional time". Everything here is plain state; nothing is stored while no such card is in play.
 import type {
-  AfterEffect, CardDef, ChoiceEffect, Color2, Effect, EffectCtx, EntryChoice, GameEvent, GameState, Permanent, PlayerId, Query, R2Effect, R2Op, TriggerDef, TriggerEvent,
+  AfterEffect, CardDef, ChoiceEffect, Color2, Effect, EffectCtx, EntryChoice, GameEvent, GameState, Permanent, PlayerId, Query, R2Effect, R2Op, TargetKind, TriggerDef, TriggerEvent,
 } from './types.js';
-import { checkCond, defOf, effectivePower, effectiveToughness, evalAmt, findPermanent, hasKeyword, opponentOf, parseQuery, permMatches, permsMatching } from './core.js';
+import { checkCond, defOf, effectivePower, effectiveToughness, evalAmt, findPermanent, hasKeyword, isQuery, opponentOf, parseQuery, permMatches, permsMatching, sumStatic } from './core.js';
 import { putCounters } from './amounts.js';
 import {
   drawCards, movePermToZone, putCardOntoBattlefield, refs, requestChoice, resolvePermanentTargets, resolvePlayerTargets, sacrificePermanent, setPool, tapPerm,
@@ -14,9 +14,11 @@ import { refreshDerived } from './layers.js';
 import { endAnimation } from './walkers.js';
 import { graveyardOf } from './replace.js';
 import { nextRandom } from './rng.js';
+import { hasRule } from './rules.js';
 
 const PLAYERS = ['p1', 'p2'] as const;
 export const R2_EFFECTS = [
+  'playMem',
   'exploit', 'keywordDone', 'gainHonor', 'pairUp', 'enlistTap', 'suspect', 'earthbend', 'empowerJace', 'combatMana', 'watchFor', 'airbend', 'phaseOut', 'dredgeDraw', 'endTurn', 'sacrificeAnyNumber',
   'chooseFromSide', 'keepSome',
 ] as const;
@@ -283,6 +285,13 @@ export function runR2Effect(state: GameState, ctx: EffectCtx, e: R2Effect, remai
       delete state.triggerQueue;
       state.turnEnding = true;
       return [];
+    case 'playMem': {
+      const id = (ctx.mem ?? []).find((x) => PLAYERS.some((p) => state.players[p].exile.includes(x)));
+      if (!id) return [];
+      if (!defOf(state, id).cardTypes.includes('land')) return [{ kind: 'castFree', from: 'mem', count: 1 }];
+      if (landBlock(state, me)) return [];
+      return ask(me, { op: 'playLand', id }, { kind: 'yesNo', purpose: 'playLand', prompt: `Play ${nameOf(state, id)}?` });
+    }
     case 'sacrificeAnyNumber': {
       const p = resolvePlayerTargets(state, ctx, e.player ?? 'you')[0];
       if (!p) return [];
@@ -327,6 +336,15 @@ export function answerR2Choice(state: GameState, ctx: EffectCtx, effect: ChoiceE
     case 'entry': {
       const x = perm(op.perm);
       if (x && isR2Entry(op.what)) resolveR2Entry(state, x, op.what, answer, events);
+      return [];
+    }
+    case 'playLand': {
+      const owner = PLAYERS.find((p) => state.players[p].exile.includes(op.id));
+      if (!answer.yes || !owner) return [];
+      const { exile } = state.players[owner];
+      exile.splice(exile.indexOf(op.id), 1);
+      state.players[effect.player].landsPlayedThisTurn++;
+      putCardOntoBattlefield(state, op.id, effect.player, { events, reason: 'land', owner });
       return [];
     }
     case 'exploit': {
@@ -542,6 +560,66 @@ export function phasingStep(state: GameState, player: PlayerId): void {
 export function manaOfSpell(state: GameState, card: string | undefined): number {
   const item = card ? state.stack.find((x) => x.kind === 'spell' && x.card === card) ?? state.goneSpells?.[card] : undefined;
   return item?.spent?.length ?? 0;
+}
+
+// ---------------------------------------------------------------------------
+// Queries with numbers that are only known later
+// ---------------------------------------------------------------------------
+
+const BOUNDS = { power: ['pmin', 'pmax'], toughness: ['tmin', 'tmax'], mv: ['mvmin', 'mvmax'] } as const;
+
+function bound(q: Query, of: 'power' | 'toughness' | 'mv', cmp: 'max' | 'min' | 'eq', n: number): void {
+  const [lo, hi] = BOUNDS[of];
+  if (cmp !== 'max') q[lo] = Math.max(q[lo] ?? -Infinity, n);
+  if (cmp !== 'min') q[hi] = Math.min(q[hi] ?? Infinity, n);
+}
+
+export const usesX = (k: TargetKind): boolean => isQuery(k) && (parseQuery(k).xl !== undefined || parseQuery(k).need !== undefined);
+
+/** Targets that depend on the X that was paid: the slots there are and their limits. Null when so many can't be chosen. Without `x`: what is needed at least. */
+export function bindX(kinds: readonly TargetKind[], x: number | undefined): TargetKind[] | null {
+  if (!kinds.some(usesX)) return [...kinds];
+  if (x !== undefined && kinds.some((k) => isQuery(k) && parseQuery(k).need !== undefined) && kinds.filter((k) => isQuery(k) && parseQuery(k).need !== undefined).length < x) return null;
+  const out: TargetKind[] = [];
+  for (const k of kinds) {
+    if (!isQuery(k)) { out.push(k); continue; }
+    const { xl, need, ...q } = parseQuery(k);
+    if (need !== undefined && need >= (x ?? 1)) continue;
+    if (xl && x !== undefined) bound(q, xl.of, xl.cmp, x);
+    out.push(`q:${JSON.stringify(q)}`);
+  }
+  return out;
+}
+
+/** Fill in the limits of the groups an effect speaks of. */
+export function bindLimits(state: GameState, ctx: EffectCtx, e: Effect): Effect {
+  let out: Record<string, unknown> | null = null;
+  for (const [key, v] of Object.entries(e)) {
+    if (typeof v !== 'string' || !isQuery(v) || !v.includes('"lim"')) continue;
+    const { lim, ...q } = parseQuery(v);
+    for (const l of lim ?? []) bound(q, l.of, l.cmp, evalAmt(state, l.a, ctx));
+    (out ??= { ...e })[key] = `q:${JSON.stringify(q)}`;
+  }
+  return (out ?? e) as Effect;
+}
+
+/** Only those with the greatest power or mana value. */
+export function topOnly(state: GameState, perms: Permanent[], of: 'power' | 'mv' | undefined): Permanent[] {
+  if (!of || !perms.length) return perms;
+  const v = (x: Permanent): number => (of === 'power' ? effectivePower(state, x) : defOf(state, x.id).manaValue);
+  const most = Math.max(...perms.map(v));
+  return perms.filter((x) => v(x) === most);
+}
+
+/** The legend rule does not apply to it. */
+export function legendOk(state: GameState, perm: Permanent): boolean {
+  return PLAYERS.some((p) => state.players[p].battlefield.some((x) => (defOf(state, x.id).static ?? []).some((st) => st.kind === 'rule' && st.rule === 'noLegendRule'
+    && checkCond(state, st.if, { controller: p, sourceId: x.id, targets: [] }) && (!st.q || permMatches(state, perm, parseQuery(st.q), p, x.id)))));
+}
+
+function landBlock(state: GameState, p: PlayerId): boolean {
+  if (state.activePlayer !== p || hasRule(state, p, 'cantPlayLand')) return true;
+  return state.players[p].landsPlayedThisTurn >= 1 + sumStatic(state, p, 'extraLand');
 }
 
 /** Conditions this file adds. */

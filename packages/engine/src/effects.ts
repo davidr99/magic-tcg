@@ -1,5 +1,5 @@
 // Effect interpreter, pending choices, state-based actions and shared mutations.
-import { answerR2Choice, dredgeDraws, isR2Effect, noteFirstDraw, r2StateChecks, runR2Effect } from './r2-amounts.js';
+import { bindLimits, topOnly, answerR2Choice, dredgeDraws, isR2Effect, noteFirstDraw, r2StateChecks, runR2Effect } from './r2-amounts.js';
 import { answerWayChoice, discardCard, entered, isWayEffect, noteHit, restoreCard, runWayEffect, unattachedReturns } from './castways.js';
 import type {
   Action, AfterEffect, Amt, CardDef, CardRef, Color, Color2, DamageKind, DelayedAt, Effect, EffectCtx, EffectTarget, GameEvent,
@@ -1150,7 +1150,7 @@ export function runEffects(
     if (state.phase === 'ended' || state.pending) return null;
     markMoment(events);
     noteFacts(state, events);
-    const e = effects[i]!;
+    const e = bindLimits(state, ctx, effects[i]!);
     const remaining = effects.slice(i + 1);
     if (isR2Effect(e)) {
       const at = events.length;
@@ -1337,7 +1337,7 @@ export function runEffects(
         const player = players[0];
         if (!player) break;
         if (players.length > 1) remaining.unshift(...players.slice(1).map((p): Effect => ({ ...e, player: p === ctx.controller ? 'you' : 'opponent' })));
-        const mine = permsMatching(state, e.q, player, ctx.sourceId).filter((x) => e.any || x.controller === player);
+        const mine = topOnly(state, permsMatching(state, e.q, player, ctx.sourceId).filter((x) => e.any || x.controller === player), e.top);
         const n = Math.min(times(state, ctx, e.count, e.per), mine.length);
         if (!e.act && player === ctx.controller) ctx.paid = [];
         if (n <= 0 || (mine.length <= n && !e.upTo)) {

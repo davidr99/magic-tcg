@@ -11,7 +11,7 @@ import {
 import { attackTargetsError, loyaltyBlockReason, loyaltyOf, sorceryOnly } from './walkers.js';
 import { castWays, craftMaterials, faceDef, hasCastFaces, isSpecialAction, landFaces, otherCastable, timingAllows, type CastWay } from './multipart.js';
 import { countersOn } from './amounts.js';
-import { splitSecond } from './r2-amounts.js';
+import { bindX, splitSecond } from './r2-amounts.js';
 import { blockCap, blockFloor, paramBlockReason } from './blocking.js';
 import { attackTax, castForbidden, castWithFlash, hasRule, paramQuery, paramsOf } from './rules.js';
 
@@ -30,6 +30,13 @@ export function abilityTargetKinds(ability: ActivatedAbility): TargetKind[] {
  * as another slot (e.g. Agony Warp or Bounty of Might with multiple "target creature" sentences).
  */
 export function targetCombos(
+  state: GameState, player: PlayerId, asked: TargetKind[], sourceId?: string, optional?: readonly boolean[], colors: readonly Color[] = [], from?: CardDef, x?: number,
+): string[][] {
+  const kinds = bindX(asked, x);
+  return kinds ? combosFor(state, player, kinds, sourceId, optional, colors, from) : [];
+}
+
+function combosFor(
   state: GameState, player: PlayerId, kinds: TargetKind[], sourceId?: string, optional?: readonly boolean[], colors: readonly Color[] = [], from?: CardDef,
 ): string[][] {
   if (kinds.length === 0) return [[]];
@@ -47,6 +54,9 @@ export function targetCombos(
   const reps = kinds.map((k) => (isQuery(k) ? parseQuery(k).rep : undefined));
   const cap = reps.some(Boolean) || kinds.length > 3 ? 2000 : 256;
   const single = kinds.map((k) => isQuery(k) && !!parseQuery(k).one);
+  // With very many choices, targets that mean the same are only offered in one order.
+  const same = kinds.map((k) => isQuery(k) && !!parseQuery(k).same);
+  const ordered = same.some(Boolean) && lists.reduce((n, l) => n * l.length, 1) > cap;
   const rec = (i: number): void => {
     if (out.length >= cap) return;
     if (i === lists.length) {
@@ -58,6 +68,7 @@ export function targetCombos(
       const rep = reps[i];
       if (rep && i > 0 && chosen[i - 1] !== id && (lists[i]!.indexOf(id) < lists[i]!.indexOf(chosen[i - 1]!) || new Set([...chosen, id]).size > rep)) continue;
       if (differ[i] && id !== '' && chosen.includes(id)) continue;
+      if (ordered && same[i] && id !== '' && i > 0 && lists[i]!.indexOf(id) < lists[i - 1]!.indexOf(chosen[i - 1]!)) continue;
       if (single[i] && id !== '' && i > 0 && state.players.p1.graveyard.includes(id) !== state.players.p1.graveyard.includes(chosen[0]!)) continue;
       // Leaving out an earlier optional target instead of a later one is the same choice.
       if (differ[i] && id !== '' && i > 0 && chosen[i - 1] === '') continue;
@@ -159,10 +170,10 @@ function faceVariants(state: GameState, player: PlayerId, instanceId: string, { 
   return out;
 }
 
-export function variantTargets(state: GameState, player: PlayerId, def: CardDef, v: Pick<CastVariant, 'modes' | 'face' | 'way' | 'extra' | 'aimed'>): string[][] {
+export function variantTargets(state: GameState, player: PlayerId, def: CardDef, v: Pick<CastVariant, 'modes' | 'face' | 'way' | 'extra' | 'aimed' | 'x'>): string[][] {
   def = faceDef(def, v.face);
   const { kinds, optional } = spellParts(def, v.modes, v);
-  return aimedTargets(state, player, def, v, targetCombos(state, player, kinds, undefined, optional, def.colors, def));
+  return aimedTargets(state, player, def, v, targetCombos(state, player, kinds, undefined, optional, def.colors, def, v.x));
 }
 
 export function totalPower(state: GameState, ids: readonly string[]): number {
@@ -376,6 +387,10 @@ export function activationBlockReason(state: GameState, player: PlayerId, permId
     if (state.stack.length > 0) return 'You can only activate this when the stack is empty';
   }
   const cost = ability.cost;
+  if (cost.untap && perm) {
+    if (!perm.tapped) return 'This permanent is not tapped';
+    if (isCreatureCard(def) && perm.summoningSick && !hasKeyword(state, perm, 'haste')) return 'This creature has summoning sickness';
+  }
   if (cost.tap && perm) {
     if (perm.tapped) return 'This permanent is already tapped';
     if (isCreatureCard(def) && perm.summoningSick && !hasKeyword(state, perm, 'haste')) return 'This creature has summoning sickness';

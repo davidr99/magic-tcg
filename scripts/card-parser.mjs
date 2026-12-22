@@ -221,7 +221,7 @@ export function makeParser(subtypes) {
     }
     if (group && (m = s.match(/^(?:each|all) (.+)$/))) { const q = noun(m[1]); return q ? query(q) : null; }
     if (group && /s( |$)/.test(s) && !/^(?:target|each|all|up to|a|an|one|two|three) /.test(s)) { const q = noun(s); return q ? query(q) : null; }
-    return null;
+    return r2.obj(s, env, group);
   }
 
   /** A player phrase; '' means the implied subject. */
@@ -721,7 +721,9 @@ export function makeParser(subtypes) {
     if (table !== undefined) return table;
     const before = snapshot(env);
     for (const zoned of [false, true]) { const e = effectsOne(text, env, zoned); if (e) return e; restore(env, before); }
-    return null;
+    const more = r2.effects(text, env);
+    if (!more) restore(env, before);
+    return more;
   }
   /** `zoned`: read with the zone patterns first, instead of the fixed patterns below. */
   function effectsOne(text, env, zoned) {
@@ -1010,7 +1012,7 @@ export function makeParser(subtypes) {
         const q = noun((m[1] === 'another' ? 'other ' : '') + m[3]);
         if (!q || cost.discard || cost.sac) return null;
         cost.sac = { q: query({ ...q, ctl: 'you' }), count: m[1] === 'another' ? 1 : num(m[2]) };
-      } else if (!A.cost(p, cost) && !zones.costPart(p, cost)) return null;
+      } else if (!A.cost(p, cost) && !zones.costPart(p, cost) && !r2.cost(p, cost)) return null;
     }
     if (['sac', 'discard', 'tapOther', 'bounce', 'exileGy', 'counterFrom', 'crew'].filter((k) => cost[k]).length > 1) return null;
     return { cost, zone };
