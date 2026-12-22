@@ -1,4 +1,5 @@
 // Effect interpreter, pending choices, state-based actions and shared mutations.
+import { uncoverGone } from './r2-steal.js';
 import { answerWayChoice, discardCard, entered, isWayEffect, noteHit, restoreCard, runWayEffect, unattachedReturns } from './castways.js';
 import type {
   Action, AfterEffect, Amt, CardDef, CardRef, Color, Color2, DamageKind, DelayedAt, Effect, EffectCtx, EffectTarget, GameEvent,
@@ -1783,6 +1784,7 @@ export function checkStateBasedActions(state: GameState, events: GameEvent[]): v
   updateHeldPermanents(state, events);
   if (state.phase !== 'play') return;
   startEngines(state, events);
+  uncoverGone(state);
   let guard = 0;
   while (guard++ < 60 && state.phase === 'play') {
     markMoment(events);

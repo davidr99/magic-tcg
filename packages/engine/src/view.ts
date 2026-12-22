@@ -180,7 +180,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
       handCount: ps.hand.length,
       libraryCount: ps.library.length,
       graveyard: ps.graveyard.map((id) => cardRef(state, id)),
-      exile: ps.exile.map((id) => (ps.aside?.[id]?.how === 'foretold' && viewer !== p ? { instanceId: id, cardId: HIDDEN_CARD.id } : cardRef(state, id))),
+      exile: ps.exile.map((id) => ((ps.aside?.[id]?.how === 'foretold' && viewer !== p) || (state.downExile?.[id] !== undefined && state.downExile[id] !== viewer) ? { instanceId: id, cardId: HIDDEN_CARD.id } : cardRef(state, id))),
       battlefield: ps.battlefield.map((perm) => {
         const def = shownDef(state, perm.id);
         visibleDefs.add(def.id);

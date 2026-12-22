@@ -278,7 +278,7 @@ export function playSource(state: GameState, player: PlayerId, id: string): Play
   const ps = state.players[player];
   const zone = ps.hand.includes(id) ? 'hand' : ps.graveyard.includes(id) ? 'graveyard' : ps.library[0] === id ? 'library' : null;
   if (!zone) {
-    const entry = ps.playable?.find((x) => x.id === id);
+    const entry = ps.playable?.find((x) => x.id === id && checkCond(state, x.if, { controller: player }));
     if (!entry) return ps.exile.includes(id) && castsSelf(state, player, id, 'exile') ? { zone: 'exile', owner: player, castOnly: true } : null;
     const owner = (['p1', 'p2'] as const).find((p) => state.players[p].exile.includes(id));
     if (!owner) return null;

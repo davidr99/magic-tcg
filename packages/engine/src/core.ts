@@ -6,7 +6,7 @@ import type {
 } from './types.js';
 import { wentSecond } from './r2-facts.js';
 import { mechanicMatches } from './r2-mechanics.js';
-import { atLeast, costApplies, lifePips, mergeGeneric, reducePips } from './r2-costs.js';
+import { atLeast, costApplies, mergeGeneric, reducePips } from './r2-costs.js';
 import { maySpend, settleColor, sourceWays, tapBonuses, wildMana, type ManaUnit } from './r2-mana.js';
 import { abilityHolders, namedCounters } from './walkers.js';
 import { multipartCond } from './multipart.js';
@@ -412,6 +412,7 @@ export function checkCond(state: GameState, c: Cond | undefined, ctx: Partial<Ef
     case 'died': return !!state.turnFacts?.died;
     case 'wentSecond': return wentSecond(state, ctx.controller);
     case 'attacked': return state.turnFacts?.attacked === ctx.controller;
+    case 'attackedAs': return state.turnFacts?.attacked === ctx.controller && !!state.turnFacts.attackedAs?.some((x) => x === '*' || c.st.includes(x));
     case 'count': {
       const n = countMatching(state, c.q, ctx.controller, ctx.sourceId, printed, ctx.card);
       return n >= (c.min ?? 0) && n <= (c.max ?? Infinity);
@@ -721,7 +722,7 @@ export interface ManaPlan {
  * lists permanents that may not be tapped (e.g. the source of an ability with a {T} cost).
  */
 export function planMana(state: GameState, player: PlayerId, cost: string | null | undefined, exclude: readonly string[] = [], help?: 'convoke' | 'improvise'): ManaPlan | null {
-  const parsed = parseManaCost(cost ? lifePips(state, player, cost) : cost);
+  const parsed = parseManaCost(cost);
   if (!parsed.valid) return null;
   const pool = state.players[player].mana ?? [];
   const tied = state.players[player].tiedMana;
@@ -883,7 +884,7 @@ export function adjustCost(state: GameState, player: PlayerId, instanceId: strin
     }
   }
   for (const c of colored) cost = reducePips(cost, c.less, c.times, c.spill);
-  cost = lifePips(state, player, reduceGeneric(mergeGeneric(cost), n), def);
+  cost = reduceGeneric(mergeGeneric(cost), n);
   return floor ? atLeast(cost, floor) : cost;
 }
 

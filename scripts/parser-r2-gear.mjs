@@ -270,6 +270,7 @@ export function makeR2Gear(t) {
       // "has "..., draw a card," and is a Rogue": the comma belongs to the sentence around the quotation.
       .replace(/,"(?= )/g, '",')
       .replace(/\bdraw (a card|two cards|three cards) and lose (\d+) life\b/g, 'draw $1 and you lose $2 life')
+      .replace(/ deal damage to your opponents, exile the top card of each of those opponents' libraries\b/, " deal damage to an opponent, exile the top card of that player's library")
       .replace(/ also (deals|gains|gets)\b/g, ' $1')
       .replace(/\battached to (?:him|her)\b/g, 'attached to this creature').replace(/\bif (?:he|she)'s (equipped|enchanted|tapped|untapped)\b/g, 'if this creature is $1')
       .replace(/^((?:Whenever|When) [^,\n]+, )put (.+ counters? on [^.,]+?)\. (?:He|She) (becomes|gains|gets) /gm, '$1put $2. It $3 ')
@@ -283,6 +284,7 @@ export function makeR2Gear(t) {
   }
   function whether(text, env = {}) {
     const s = text.trim();
+    if (/^defending player has more cards in hand than you$/.test(s) && env.trigger !== false) return t.condition('an opponent has more cards in hand than you', env);
     const m = s.match(/^(~|it|that creature)(?:'s| is| was) (not )?enchanted or equipped$/);
     if (m) {
       const of = m[1] === '~' ? 'self' : env.it;
@@ -292,6 +294,8 @@ export function makeR2Gear(t) {
   }
   function event(text) {
     if (/^~ becomes renowned$/.test(text)) return [{ on: 'countersPut', who: 'self', it: 'self', def: { counter: 'renowned' } }];
+    if (/^~ attacks a player$/.test(text)) return [{ on: 'attacks', who: 'self', it: 'self', atPlayer: true }];
+    if (/^an opponent attacks you and\/or one or more planeswalkers you control$/.test(text)) return [{ on: 'youAttack', player: 'opp', eventPlayer: 'opponent' }];
     return null;
   }
   void num; void N;

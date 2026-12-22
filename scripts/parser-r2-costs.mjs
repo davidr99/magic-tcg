@@ -170,8 +170,6 @@ export function makeR2Costs(t, mana) {
       return [{ kind: 'costLess', q: query({}), n, who, how: m[2] }];
     }
     if ((m = s.match(/^(plotting|foretelling) cards from your hand costs \{(\d+)\} less( and can be done on any player's turn)?$/))) return [{ kind: 'specialLess', how: m[1] === 'plotting' ? 'plot' : 'foretell', n: Number(m[2]), who: 'you', ...(m[3] ? { anyTurn: true } : {}) }];
-    if ((m = s.match(/^as an additional cost to cast (white|blue|black|red|green) permanent spells, you may pay 2 life\. those spells cost \{([wubrg])\} less to cast if you paid life this way\. this effect reduces only the amount of \1 mana you pay$/)) && COLORS[m[1]] === up(m[2])) return [{ kind: 'lifePip', q: query({ c: [COLORS[m[1]]], nt: ['instant', 'sorcery'] }), color: COLORS[m[1]] }];
-    if ((m = s.match(/^for each \{([wubrg])\} in a cost, you may pay 2 life rather than pay that mana$/))) return [{ kind: 'lifePip', q: query({}), color: up(m[1]), all: true }];
     return null;
   }
 

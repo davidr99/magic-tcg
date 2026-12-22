@@ -1,4 +1,5 @@
 // Turn flow, priority, stack resolution, combat and state-based cleanup.
+import { noteAttackers } from './r2-steal.js';
 import { emptyPools } from './r2-mana.js';
 import { castFacts, splitPaid } from './castways.js';
 import type { GameEvent, GameState, Permanent, PlayerId, StackItem, Step, TargetKind } from './types.js';
@@ -400,6 +401,7 @@ export function performDeclareAttackers(state: GameState, player: PlayerId, atta
   }
   bump(state, 'attackers', player, attackers.length);
   if (attackers.length) (state.turnFacts ??= {}).attacked = player;
+  noteAttackers(state, attackers);
   emit(events, { type: 'attacked', player, attackers: [...attackers], ...targets });
   // Attack triggers are non-targeted and resolve immediately.
   for (const id of attackers) {

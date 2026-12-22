@@ -156,18 +156,6 @@ export function abilityPrice(state: GameState, player: PlayerId, id: string, abi
   return mana.replace(generic[0], now > 0 || pips === 0 ? `{${now}}` : '');
 }
 
-/** Mana in a cost that may be paid with life because of what the player controls (Defiler of Vigor, K'rrik). */
-export function lifePips(state: GameState, player: PlayerId, cost: string, spell?: CardDef): string {
-  if (!/\{[^}]*[WUBRG]/.test(cost)) return cost;
-  for (const source of abilityHolders(state, player)) for (const st of defOf(state, source.id).static ?? []) {
-    if (st.kind !== 'lifePip' || !!st.all !== !spell || (spell && !cardInZoneMatches(spell, parseQuery(st.q)))) continue;
-    if (st.all) { cost = cost.replaceAll(`{${st.color}}`, `{${st.color}/P}`).replace(/\{([WUBRGC2])\/([WUBRG])\}/g, (all, a, b) => (a === st.color || b === st.color ? `{${a}/${b}/P}` : all)); continue; }
-    if (cost.includes(`{${st.color}}`)) cost = cost.replace(`{${st.color}}`, `{${st.color}/P}`);
-    else { let done = false; cost = cost.replace(/\{([WUBRG])\/([WUBRG])\}/g, (all, a, b) => (!done && (a === st.color || b === st.color) ? (done = true, `{${a}/${b}/P}`) : all)); }
-  }
-  return cost;
-}
-
 /** What plotting, foretelling or turning a card with morph face up costs after everything that changes it. */
 export function specialPrice(state: GameState, player: PlayerId, how: 'plot' | 'foretell' | 'morph', cost: string): string {
   let n = 0;

@@ -47,7 +47,7 @@ export function makeR2More(t) {
       .replace(/\. If you cast (?:a spell|it) this way, (?:mana of any type can be spent|you may spend mana as though it were mana of any (?:color|type)) to cast (?:it|that spell)\./g, ', and mana of any type can be spent to cast them.')
       .replace(/\. Mana of any type can be spent to cast spells this way\./g, ', and mana of any type can be spent to cast them.')
       .replace(/,? and (?:you|they) may spend mana as though it were mana of any (?:color|type) to cast (it|them|those spells|that spell|that card)\b/g, ', and mana of any type can be spent to cast $1')
-      .replace(/\byou may (?:look at and )(play|cast) (that card|those cards|it)/g, 'you may $1 $2')
+      .replace(/\b([Yy])ou may (?:look at and )(play|cast) (that card|those cards|it)/g, '$1ou may $2 $3')
       .replace(/\band look at them for as long as\b/g, 'for as long as');
   }
 

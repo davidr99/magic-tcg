@@ -237,6 +237,8 @@ export type DoneFact = 'lifeLost' | 'lifeGained' | 'damage' | 'discarded' | 'mil
 
 export type Cond =
   | { k: 'kicked' } | { k: 'yourTurn' } | { k: 'died' } | { k: 'attacked' }
+  /** You attacked with a creature of one of these types this turn. */
+  | { k: 'attackedAs'; st: string[] }
   | { k: 'count'; q: QueryKind; min?: number; max?: number }
   | { k: 'life'; min?: number; max?: number }
   | { k: 'hand'; max: number }
@@ -589,7 +591,9 @@ export type ZoneEffect =
   /** Cast a card without paying its mana cost. */
   | { kind: 'castFree'; from: 'mem' | 'pool' | 'hand' | 'graveyard'; q?: QueryKind; mv?: MvRange; count?: number; exileAfter?: boolean }
   /** You may play the remembered cards from where they are: this turn, until your next turn ends, or as long as they stay exiled. */
-  | { kind: 'mayPlay'; until: 'turn' | 'next' | 'always'; free?: boolean; anyMana?: boolean; exileAfter?: boolean; castOnly?: boolean; what?: 'mem' | 'chosen0' }
+  | { kind: 'mayPlay'; until: 'turn' | 'next' | 'always'; free?: boolean; anyMana?: boolean; exileAfter?: boolean; castOnly?: boolean; what?: 'mem' | 'chosen0'; /** Only while this is true. */ if?: Cond }
+  /** Exile the remembered cards or the pool face down; only `look` may see them. */
+  | { kind: 'exileDown'; what: 'mem' | 'pool'; look?: 'you' | 'nobody' }
   /** Becomes a copy of something, until end of turn or for good. */
   | { kind: 'becomeCopy'; target: PermanentEffectTarget; of: PermanentEffectTarget; endOfTurn?: boolean; except?: CopyExcept }
   /** If it would die this turn, it is exiled instead. */
@@ -735,9 +739,7 @@ export type StaticEffect =
     word?: AbilityWord;
   }
   /** Plotting, foretelling or morph costs cost less generic mana; `anyTurn`: it can be done on any player's turn. */
-  | { kind: 'specialLess'; how: 'plot' | 'foretell' | 'morph'; n: number; who: 'you' | 'any'; anyTurn?: boolean }
-  /** One mana of this colour in the cost of such spells may be paid with 2 life instead; `all`: all of it, in any cost. */
-  | { kind: 'lifePip'; q: QueryKind; color: Color; all?: boolean };
+  | { kind: 'specialLess'; how: 'plot' | 'foretell' | 'morph'; n: number; who: 'you' | 'any'; anyTurn?: boolean };
 
 /** Less mana (more when negative) when it targets something like this ('any': whatever it targets). */
 export interface AimPrice {
@@ -1271,7 +1273,7 @@ export interface PlayerState {
   experience?: number;
   prevent?: number;
   /** Exiled cards this player may play. */
-  playable?: { id: string; until: number; only?: number; free?: boolean; anyMana?: boolean; exileAfter?: boolean; castOnly?: boolean }[];
+  playable?: { id: string; until: number; only?: number; free?: boolean; anyMana?: boolean; exileAfter?: boolean; castOnly?: boolean; if?: Cond }[];
   /** The dungeon this player is in and the room reached. */
   dungeon?: { id: string; room: number };
   dungeonsDone?: number;
@@ -1521,6 +1523,8 @@ export interface GameState {
   initiative?: PlayerId;
   /** Copies of spells that left the stack while an ability still refers to them. */
   goneSpells?: Record<string, StackItem>;
+  /** Cards that were exiled face down, and who may look at them ('': nobody). */
+  downExile?: Record<string, PlayerId | ''>;
   monarch?: PlayerId;
   /** Extra turns to take, next first. */
   extraTurns?: PlayerId[];
@@ -1537,7 +1541,7 @@ export interface GameState {
   /** Cards exiled with a permanent, for its abilities that refer to them. */
   linked?: Record<string, string[]>;
   /** Things that happened this turn. */
-  turnFacts?: { counts?: Record<string, number>; discarded?: string[]; hit?: Partial<Record<PlayerId, string[]>>; died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[]; tally?: Record<string, number>; hurtBy?: Record<string, string[]>; spells?: Partial<Record<PlayerId, string[]>>; playedFrom?: string[]; /** What spells cast this turn were paid with, by card and by stack id. */ paidWith?: Record<string, { s: string; kinds?: string[] }> };
+  turnFacts?: { counts?: Record<string, number>; discarded?: string[]; hit?: Partial<Record<PlayerId, string[]>>; died?: boolean; fog?: boolean; attacked?: PlayerId; /** Creature types of what attacked ('*': all of them). */ attackedAs?: string[]; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[]; tally?: Record<string, number>; hurtBy?: Record<string, string[]>; spells?: Partial<Record<PlayerId, string[]>>; playedFrom?: string[]; /** What spells cast this turn were paid with, by card and by stack id. */ paidWith?: Record<string, { s: string; kinds?: string[] }> };
 }
 
 export interface GameConfig {

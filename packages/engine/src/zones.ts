@@ -8,6 +8,7 @@ import type {
   CardDef, CardRef, CopyExcept, Dest, Effect, EffectCtx, EffectTarget, EnterHow, GameEvent, GameState, MvRange, PendingChoice, Permanent, PlayerId, QueryKind,
   StackItem, Zone, ZoneEffect, ZoneOp, AfterEffect, ChoiceEffect,
 } from './types.js';
+import { coverExiled } from './r2-steal.js';
 import { splitPaid } from './castways.js';
 import { useNext } from './r2-costs.js';
 import { spellSpending, spendingOn } from './r2-mana.js';
@@ -29,7 +30,7 @@ import { copyFaces, resetFace } from './multipart.js';
 
 const ZONE_KINDS = new Set([
   'gather', 'gatherUntil', 'take', 'place', 'moveAll', 'eachDoes', 'setEach', 'playerMay', 'flip', 'roll', 'vote', 'clash', 'copySpell', 'retarget',
-  'link', 'recall', 'showMem', 'untilNextTurn', 'drawReveal', 'enterRoom', 'returnSpell', 'castFree', 'mayPlay', 'becomeCopy', 'exileIfDies', 'haste', 'enterAs', 'venture', 'initiative',
+  'link', 'recall', 'showMem', 'untilNextTurn', 'drawReveal', 'enterRoom', 'returnSpell', 'castFree', 'mayPlay', 'exileDown', 'becomeCopy', 'exileIfDies', 'haste', 'enterAs', 'venture', 'initiative',
 ]);
 export const isZoneEffect = (e: Effect): e is ZoneEffect => ZONE_KINDS.has(e.kind);
 
@@ -561,9 +562,18 @@ export function runZoneEffect(state: GameState, ctx: EffectCtx, e: ZoneEffect, r
       const ids = (e.what === 'chosen0' ? [ctx.targets[0] ?? ''] : ctx.mem ?? []).filter((id) => whereIs(state, id)?.zone === 'exile');
       if (ids.length) {
         (state.players[ctx.controller].playable ??= []).push(...ids.map((id) => ({
-          id, until, ...(e.free ? { free: true } : {}), ...(e.anyMana ? { anyMana: true } : {}), ...(e.exileAfter ? { exileAfter: true } : {}), ...(e.castOnly ? { castOnly: true } : {}),
+          id, until, ...(e.free ? { free: true } : {}), ...(e.anyMana ? { anyMana: true } : {}), ...(e.exileAfter ? { exileAfter: true } : {}), ...(e.castOnly ? { castOnly: true } : {}), ...(e.if ? { if: e.if } : {}),
         })));
       }
+      return undefined;
+    }
+    case 'exileDown': {
+      const ids = (e.what === 'mem' ? ctx.mem ?? [] : ctx.pool ?? []).filter((id) => whereIs(state, id));
+      const at = events.length;
+      moveObjects(state, ids, 'exile', undefined, ctx.controller, events);
+      coverExiled(state, ids, e.look === 'nobody' ? '' : ctx.controller, events, at);
+      ctx.mem = ids;
+      delete ctx.whole;
       return undefined;
     }
     case 'becomeCopy': {
