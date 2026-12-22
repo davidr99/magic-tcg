@@ -15,6 +15,8 @@ import { makeZones } from './parser-zones.mjs';
 
 import { makeWays } from './parser-castways.mjs';
 
+import { makeRules } from './parser-r2-rules.mjs';
+
 const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fifteen: 15, twenty: 20 };
 const N = '(a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fifteen|twenty|\\d+)';
 const num = (w) => (/^\d+$/.test(w) ? Number(w) : NUM[w] ?? null);
@@ -53,7 +55,8 @@ export function makeParser(subtypes) {
   };
 
   /** Parse a noun phrase such as "nonblack creature with power 3 or less an opponent controls". */
-  function noun(text, { zone } = {}) {
+  function noun(text, opts) { return plainNoun(text, opts) ?? rules.noun(text, opts); }
+  function plainNoun(text, { zone } = {}) {
     const ex = A.noun(text);
     if (ex) { const plain = noun(ex.text, { zone }); return plain && { ...plain, ...ex.q }; }
     const start = fixed.noun(text.trim().replace(/\b(creatures?|artifacts?|lands?) and (?:each )?(planeswalkers?)\b/, '$1 or $2').replace(/^((?:[a-z]+s, )+)and ([a-z]+s)\b/, '$1or $2'));
@@ -169,7 +172,7 @@ export function makeParser(subtypes) {
     for (const p of fixed.fixFrom(text).split(/,? and |, /)) {
       if (GRANTABLE.has(p.trim())) out.push(KEYWORDS[p.trim()]);
       else if (/^protection from (white|blue|black|red|green)$/.test(p.trim())) out.push(`pro${COLORS[p.trim().slice(16)]}`);
-      else { const x = fixed.keyword(p.trim()); if (!x) return null; out.push(...x); }
+      else { const x = fixed.keyword(p.trim()) ?? rules.grant(p.trim()); if (!x) return null; out.push(...x); }
     }
     return out.length ? out : null;
   }
@@ -306,6 +309,7 @@ export function makeParser(subtypes) {
     const key = failKey('c', text, env);
     if (failed.has(key)) return null;
     const before = snapshot(env);
+    rules.at(env);
     const own = walkers.clause(text, env);
     if (own) return walkers.remember(text, own, env);
     restore(env, before);
@@ -318,6 +322,9 @@ export function makeParser(subtypes) {
         if (out) return walkers.remember(text, out, env);
         restore(env, before);
       }
+      const more = rules.clause(text.trim().replace(/^then /, ''), env);
+      if (more) return walkers.remember(text, more, env);
+      restore(env, before);
     }
     failed.add(key);
     return null;
@@ -676,7 +683,7 @@ export function makeParser(subtypes) {
     return null;
   }
 
-  function condition(text, env) { return plainCondition(text, env) ?? A.condition(text.trim(), env) ?? zones.condition(text.trim(), env ?? {}); }
+  function condition(text, env) { return plainCondition(text, env) ?? A.condition(text.trim(), env) ?? zones.condition(text.trim(), env ?? {}) ?? rules.condition(text.trim(), env); }
   function plainCondition(text, env) {
     return conditionOne(text, env) ?? tx.condition(text, env);
   }
@@ -717,7 +724,9 @@ export function makeParser(subtypes) {
     if (table !== undefined) return table;
     const before = snapshot(env);
     for (const zoned of [false, true]) { const e = effectsOne(text, env, zoned); if (e) return e; restore(env, before); }
-    return null;
+    const last = rules.effects(text, env);
+    if (!last) restore(env, before);
+    return last;
   }
   /** `zoned`: read with the zone patterns first, instead of the fixed patterns below. */
   function effectsOne(text, env, zoned) {
@@ -846,6 +855,10 @@ export function makeParser(subtypes) {
         continue;
       }
       const e = parseSentence(line, env);
+      if (!e) {
+        const more = rules.follow(list.slice(at), env, out);
+        if (more) { out.push(...more.effects); skip = more.used - 1; continue; }
+      }
       if (!e) parser.stuckAt = line;
       if (!e) return zoned && at > 0 && rest(list.slice(at).join('. ')) ? out : null;
       out.push(...e);
@@ -937,7 +950,7 @@ export function makeParser(subtypes) {
     if (/\. this ability triggers only once each turn$/.test(body)) { once = true; body = body.replace(/\. this ability triggers only once each turn$/, ''); }
     // The event may itself contain commas, so try each one.
     for (let at = body.indexOf(', '); at > 0; at = body.indexOf(', ', at + 1)) {
-      const evs = eventOf(body.slice(0, at)) ?? tx.event(body.slice(0, at));
+      const evs = eventOf(body.slice(0, at)) ?? tx.event(body.slice(0, at)) ?? rules.event(body.slice(0, at), base);
       if (!evs) continue;
       // "Defending player" is the opponent only when it is surely our own creature that attacks.
       if (/defending player/.test(body) && evs.some((ev) => ev.on !== 'youAttack' && ev.who !== 'self' && !(ev.who === 'attachedTo' && base.equipment) && !/"ctl":"you"/.test(ev.who ?? ''))) return null;
@@ -1282,7 +1295,7 @@ export function makeParser(subtypes) {
     parser.cardName = card.name.toLowerCase();
     failed.clear();
     let lines = zones.joinRows(text.split('\n').map((l) => l.trim().replace(new RegExp(`^(?:${ABILITY_WORDS}) — `), '')).map(tx.unword).map(A.words).filter((l) => l && l !== '.'));
-    lines = ways.prepare(lines, base);
+    lines = rules.prepare(ways.prepare(lines, base), card, base);
     const spellLines = [];
 
     const def = { ...meta, keywords: [] };
@@ -1321,7 +1334,7 @@ export function makeParser(subtypes) {
       // Keywords.
       const kw = /^this spell costs /.test(line) ? [bare] : splitKeywords(line);
       const saved = JSON.stringify(def);
-      if (!bullets.length && kw.every((p) => keywordAbility(p, def, base) || A.keyword(p, def, base))) continue;
+      if (!bullets.length && kw.every((p) => keywordAbility(p, def, base) || A.keyword(p, def, base) || rules.keyword(p, def, base))) continue;
       for (const k of Object.keys(def)) delete def[k];
       Object.assign(def, JSON.parse(saved));
       if (spell) {
@@ -1353,9 +1366,10 @@ export function makeParser(subtypes) {
         continue;
       }
       if ((m = bare.match(/^enchant (.+)$/)) && subs.includes('Aura')) {
-        const q = noun(m[1]);
+        const whole = rules.enchant(m[1], base);
+        const q = whole ?? noun(m[1]);
         if (!q || def.targets) return null;
-        def.targets = [{ for: 'spell', kind: query(q) }];
+        def.targets = [{ for: 'spell', kind: typeof q === 'string' ? q : query(q) }];
         continue;
       }
       if (isWalker) {
@@ -1419,6 +1433,7 @@ export function makeParser(subtypes) {
       const st = statics(line, base);
       if (st) { (def.static ??= []).push(...st); continue; }
       if (fixed.line(line, bullets, base, def)) continue;
+      if (rules.line(line, bullets, base, def)) continue;
       return null;
     }
     parser.rejected = null;
@@ -1552,12 +1567,24 @@ export function makeParser(subtypes) {
   const A = amountsParser({ N, num, query, COLORS, COUNTERS, GRANTABLE, KEYWORDS, singular, nested, priorDid, keywordList, noun, amount, obj, player, clause, effects, condition, each, sentence, snapshot, restore });
   const walkers = makeWalkerRules({ noun, clause, parseSentence, effects, obj, player, statics, trigger, activated, condition, amount, token, addTarget, query, snapshot, restore, singular, pretty, sentence, keywordList, COUNTERS });
   const tx = makeTriggers({ amount, keywordList, query, num, N, singular, KEYWORDS, noun, obj, player, clause, condition, eventOf, effects, parseSentence, snapshot, restore, sentence, pretty });
-  const fixed = makeStatics({ noun, obj, amount, each, keywordList, condition, effects, trigger, activated, statics, typeWord, singular, query, num, COLORS, KEYWORDS, COUNTERS, N });
+  const rules = makeRules({ noun, plainNoun, obj, player, addTarget, amount, each, keywordList, condition, effects, clause, parseSentence, statics, trigger, activated, eventOf: (t) => eventOf(t) ?? tx.event(t) ?? rules.event(t, {}), token, typeWord, singular, query, num, N, COLORS, KEYWORDS, GRANTABLE, COUNTERS, sentence, snapshot, restore, modeOf, pretty, fixed: () => fixed, fixedSpell: (t) => { const q = noun(t, { zone: 'stack' }); if (q) delete q.z; return q; } });
+  const fixed = makeStatics({ rules, noun, obj, amount, each, keywordList, condition, effects, trigger, activated, statics, typeWord, singular, query, num, COLORS, KEYWORDS, COUNTERS, N });
   const scaled = (text, per, env) => {
     const e = clause(text, env);
     return e?.length === 1 && !e[0].per && ['damage', 'pump', 'addCounters', 'draw', 'gainLife', 'loseLife', 'mill', 'createTokens', 'namedToken', 'copyToken'].includes(e[0].kind) && !(e[0].kind === 'pump' && e[0].keywords) ? [{ ...e[0], per }] : null;
   };
   const zones = makeZones({ num, query, N, COUNTERS, COLORS, singular, noun, obj, player, addTarget, amount, each, clause, parseSentence, effects, condition, sentence, keywordList, scaled, selfName: () => parser.cardName });
-  const parser = { convert, noun, effects, statics, rejected: null, part: null, cardName: '' };
+  /** Again without flavour names of abilities and short names of legendary cards, when it can't be read as printed. */
+  function convertAny(card, meta, rawText) {
+    const def = convert(card, meta, rawText);
+    if (def) return def;
+    const plain = rules.plainText(card, meta, rawText);
+    if (plain === null) return null;
+    const why = parser.rejected;
+    const out = convert(card, meta, plain);
+    if (!out) parser.rejected ??= why;
+    return out;
+  }
+  const parser = { convert: convertAny, noun, effects, statics, rejected: null, part: null, cardName: '' };
   return parser;
 }

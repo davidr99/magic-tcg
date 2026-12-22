@@ -3,6 +3,7 @@ import type { GameState, PlayerId } from './types.js';
 import { blockCap, blockFloor } from './blocking.js';
 import { canBlockNow, findPermanent, keywordsOf } from './core.js';
 import { blockerBlockReason } from './legal.js';
+import { blockTaxOf, maxBlockers } from './r2-rules.js';
 
 type Blocks = Record<string, string>;
 
@@ -18,7 +19,7 @@ export function requiredBlocks(state: GameState, player: PlayerId, blocks: Block
   const mine = state.players[player].battlefield.filter((x) => canBlockNow(state, x)).map((perm) => ({ id: perm.id, kws: keywordsOf(state, perm), provokedBy: perm.provokedBy }));
   const demands = attackers.some((a) => a.kws.has('lure') || a.kws.has('mustBeBlocked'))
     || mine.some((b) => b.kws.has('mustBlock') || (b.provokedBy && attackers.some((a) => a.id === b.provokedBy)));
-  if (!demands) return null;
+  if (!demands || Object.keys(blocks).length >= maxBlockers(state, player)) return null;
   const byId = new Map(attackers.map((a) => [a.id, a]));
   const count = (a: string): number => Object.values(blocks).filter((x) => x === a).length;
   const least = (a: (typeof attackers)[number]): number => a.least;
@@ -43,7 +44,7 @@ export function requiredBlocks(state: GameState, player: PlayerId, blocks: Block
     return out;
   };
   for (const b of mine) {
-    if (busy(b)) continue;
+    if (busy(b) || blockTaxOf(state, player, { [b.id]: attackers[0]?.id ?? '' }, false) > 0 || blockTaxOf(state, player, { [b.id]: attackers[0]?.id ?? '' }, true) > 0) continue;
     const wanted = [
       ...attackers.filter((a) => a.id === b.provokedBy), ...attackers.filter((a) => a.kws.has('lure')),
       ...(b.kws.has('mustBlock') && !blocks[b.id] ? attackers : []),

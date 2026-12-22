@@ -1,15 +1,15 @@
 // Combat, untapping, control, phasing and turn structure beyond the basics: control and other changes that last as long as
 // something holds, goad, extra blocks, bands, extra and skipped phases, phasing, and Auras on players.
 import type {
-  Cond, Effect, EffectCtx, EffectTarget, GameEvent, GameState, Keyword, Modifier, PendingChoice, PermanentEffectTarget, Permanent, PlayerId, Query, QueryKind, Side, Step,
+  ChangeStatic, Cond, Effect, EffectCtx, EffectTarget, GameEvent, GameState, Keyword, Modifier, PendingChoice, PermanentEffectTarget, Permanent, PlayerId, Query, QueryKind, Side, Step,
 } from './types.js';
 import {
-  cardInZoneMatches, defOf, effectivePower, effectiveToughness, findPermanent, hasKeyword, hasSubtype, infoAbout, isCreaturePerm, isQuery,
+  canPayMana, cardInZoneMatches, defOf, effectivePower, effectiveToughness, evalAmt, findPermanent, hasKeyword, hasSubtype, infoAbout, isCreaturePerm, isQuery,
   keywordsOf, opponentOf, parseQuery, permMatches, permsMatching,
 } from './core.js';
-import { lastDef, refreshDerived } from './layers.js';
+import { lastDef, nextStamp, refreshDerived } from './layers.js';
 import {
-  attachPermanent, changeControl, endGame, gainLife, loseLife, refs, requestChoice, resolvePermanentTargets, resolvePlayerTargets, tapPerm, untapPerm,
+  attachPermanent, changeControl, endGame, gainLife, loseLife, payManaCost, refs, requestChoice, resolvePermanentTargets, resolvePlayerTargets, tapPerm, untapPerm,
 } from './effects.js';
 import { hasRule, paramsOf, protectsFrom, rulesOn } from './rules.js';
 
@@ -26,12 +26,16 @@ export type HoldHow = 'controlled' | 'here' | 'tapped' | 'controlledTapped' | 'a
 
 export type RulesEffect =
   /** `to` (default you) gains control, for good, for a while, or for as long as `how` holds. */
-  | { kind: 'takeControl'; target: PermanentEffectTarget; to?: EffectTarget; how?: HoldHow; until?: 'endOfTurn' } & Side
+  | { kind: 'takeControl'; target: PermanentEffectTarget; to?: EffectTarget; /** They are then the ones spoken of ('mem'). */ note?: boolean; how?: HoldHow; until?: 'endOfTurn' } & Side
   /** Each player gains control of the matching permanents they own. */
   | { kind: 'ownersControl'; q: QueryKind }
   | { kind: 'exchangeControl'; a: PermanentEffectTarget; b: PermanentEffectTarget }
   /** Changes that last for as long as `how` holds. */
   | { kind: 'whileHeld'; target: PermanentEffectTarget; how: HoldHow; power?: number; toughness?: number; keywords: Keyword[] } & Side
+  /** Becomes something else for good, or for as long as `how` holds. */
+  | { kind: 'changeWhile'; target: PermanentEffectTarget; how?: HoldHow; change: Omit<ChangeStatic, 'kind' | 'to' | 'if' | 'per'>; keywords?: Keyword[] } & Side
+  /** Its power, toughness or both become equal to the other's until end of turn; `swap`: they exchange them. */
+  | { kind: 'swapSizes'; target: PermanentEffectTarget; of: PermanentEffectTarget; what: 'power' | 'toughness' | 'both'; swap?: boolean }
   | { kind: 'goad'; target: PermanentEffectTarget; how?: HoldHow } & Side
   | { kind: 'phaseOut'; target: PermanentEffectTarget; how?: HoldHow; tapped?: boolean } & Side
   /** Everything phased out phases in as everything with phasing phases out. */
@@ -47,7 +51,7 @@ export type RulesEffect =
   /** Blocks the attacker (default the source) this turn if able. */
   | { kind: 'mustBlockIt'; target: PermanentEffectTarget; attacker?: PermanentEffectTarget } & Side
   /** The player taps any number of matching permanents, which are then the ones spoken of. */
-  | { kind: 'tapAnyNumber'; q: QueryKind; act?: 'untap'; player?: EffectTarget; max?: number }
+  | { kind: 'tapAnyNumber'; q: QueryKind; act?: 'untap'; player?: EffectTarget; max?: number; /** Mana paid for each. */ each?: string }
   /** Power, toughness, or both become this until end of turn. */
   | { kind: 'doubleSize'; target: PermanentEffectTarget; what: 'power' | 'toughness' | 'both' };
 
@@ -55,6 +59,8 @@ export type RulesCond =
   /** The source hasn't dealt damage since it entered. */
   | { k: 'neverDealt' }
   | { k: 'dungeonDone' }
+  /** The source attacked during its controller's last turn. */
+  | { k: 'attackedLast'; who: 'self' | 'host' }
   /** Your life total is at least this much above the starting life total. */
   | { k: 'overStartLife'; by: number }
   /** This is the first combat phase of the turn. */
@@ -67,7 +73,7 @@ export type RulesCond =
   /** The attacking player has more of these than you. */
   | { k: 'fewerThanAttacker'; q: QueryKind };
 
-export type RulesChoice = { kind: 'rulesPick'; player: PlayerId; op: 'staysTapped' | 'untapSome' | 'band' | 'tapAny'; key?: string; ids?: string[]; act?: 'untap' };
+export type RulesChoice = { kind: 'rulesPick'; player: PlayerId; op: 'staysTapped' | 'untapSome' | 'band' | 'tapAny'; key?: string; ids?: string[]; act?: 'untap'; each?: string };
 
 export type RulesEvent =
   | { type: 'permanentPhased'; player: PlayerId; card: string; permanentId: string; out: boolean }
@@ -85,11 +91,19 @@ export const blockerOf = (key: string): string => { const at = key.indexOf('+');
 
 const REFS: Record<string, (ctx: Partial<EffectCtx>) => string | undefined> = {
   '@chosen0': (c) => c.targets?.[0], '@chosen1': (c) => c.targets?.[1], '@chosen2': (c) => c.targets?.[2], '@subject': (c) => c.subject, '@paid': (c) => c.paid?.[0], '@mem': (c) => c.mem?.[0],
+  '@who': (c) => c.subjectPlayer, '@you': (c) => c.controller,
 };
+/** The kind without its ties to other targets, to list what could be chosen at all. */
+export function looseKind<T extends string>(kind: T): T {
+  const q = JSON.parse(kind.slice(2)) as Query;
+  const rel = q.rel?.filter((r) => !r.to.startsWith('@chosen'));
+  if (rel?.length) q.rel = rel; else delete q.rel;
+  return `q:${JSON.stringify(q)}` as T;
+}
 /** Fill in the objects a query of a resolving effect is about. */
 export function bindRefs<T extends string>(kind: T, ctx: Partial<EffectCtx>): T {
   if (!kind.includes('"@') && !kind.includes('"xv"')) return kind;
-  let out: string = kind.replace(/"(@(?:chosen\d|subject|paid|mem))"/g, (_m, r: string) => JSON.stringify(REFS[r]?.(ctx) ?? ''));
+  let out: string = kind.replace(/"(@(?:chosen\d|subject|paid|mem|who|you))"/g, (_m, r: string) => JSON.stringify(REFS[r]?.(ctx) ?? ''));
   if (out.includes('"xv"')) out = `q:${JSON.stringify(withX(JSON.parse(out.slice(2)) as Query, ctx.x ?? 0))}`;
   return out as T;
 }
@@ -108,6 +122,8 @@ function related(state: GameState, perm: Permanent, is: NonNullable<Query['rel']
   const pairs = Object.entries(state.combat?.blocks ?? {});
   switch (is) {
     case 'not': return perm.id !== id;
+    case 'is': return perm.id === id;
+    case 'controlledBy': return perm.controller === id;
     case 'blocking': return pairs.some(([b, a]) => a === id && blockerOf(b) === perm.id);
     case 'blockedBy': return pairs.some(([b, a]) => a === perm.id && blockerOf(b) === id);
     case 'foughtWith': return pairs.some(([b, a]) => (a === id && blockerOf(b) === perm.id) || (a === perm.id && blockerOf(b) === id));
@@ -167,6 +183,10 @@ export function rulesCond(state: GameState, c: Cond, ctx: Partial<EffectCtx> & {
   const me = permOrLeft(state, ctx.sourceId);
   switch (c.k) {
     case 'neverDealt': return !!me && !me.dealt;
+    case 'attackedLast': {
+      const perm = c.who === 'self' ? me : permOrLeft(state, me?.attachedTo);
+      return !!perm?.lastAttack && perm.lastAttack === state.lastTurnOf?.[perm.controller];
+    }
     case 'dungeonDone': return !!state.players[ctx.controller].dungeonsDone;
     case 'overStartLife': return state.players[ctx.controller].life >= (state.startLife ?? 20) + c.by;
     case 'firstCombat': return (state.combats ?? 0) <= 1;
@@ -203,6 +223,10 @@ export function endHeld(state: GameState, events: GameEvent[]): void {
       if (perm.modifiers?.some((m) => m.held && !stillHeld(state, m.held, perm))) {
         perm.modifiers = perm.modifiers.filter((m) => !m.held || stillHeld(state, m.held, perm));
         if (!perm.modifiers.length) delete perm.modifiers;
+      }
+      if (perm.changes?.some((c) => c.held && !stillHeld(state, c.held, perm))) {
+        perm.changes = perm.changes.filter((c) => !c.held || stillHeld(state, c.held, perm));
+        if (!perm.changes.length) delete perm.changes;
       }
     }
     for (const perm of [...(state.players[p].phased ?? [])]) if (perm.phasedUntil && !stillHeld(state, perm.phasedUntil, perm)) { delete perm.phasedUntil; phaseIn(state, perm, events); }
@@ -291,7 +315,8 @@ export function endTurnPhased(state: GameState): void {
     delete perm.regen;
     delete perm.fought;
     delete perm.abilityUses;
-    delete perm.changes;
+    if (perm.changes) perm.changes = perm.changes.filter((c) => c.stays || c.held);
+    if (!perm.changes?.length) delete perm.changes;
     perm.damage = 0;
     perm.deathtouchDamage = false;
     perm.modifiers = perm.modifiers?.filter((m) => m.expires !== 'endOfTurn');
@@ -315,6 +340,13 @@ export function nextPlayer(state: GameState, events: GameEvent[]): PlayerId {
     from = p;
   }
   return opponentOf(from);
+}
+
+/** Called as a turn ends: remember it as its player's last one, with what attacked during it. */
+export function noteTurnEnd(state: GameState): void {
+  const p = state.activePlayer;
+  (state.lastTurnOf ??= {})[p] = state.turn;
+  for (const perm of state.players[p].battlefield) if (perm.attackedTurn === state.turn) perm.lastAttack = state.turn;
 }
 
 export function newTurnRules(state: GameState): void {
@@ -450,12 +482,54 @@ export function attackersError(state: GameState, player: PlayerId, attackers: re
     if (attackers.length > 1 && hasKeyword(state, perm, 'attacksAlone')) return 'That creature can only attack alone';
     if (walker(id) && paramsOf(keywordsOf(state, perm), 'goaded').includes(player)) return 'A creature you goaded attacks your opponent if able';
   }
+  for (const id of attackers) if (lacksCompany(state, id, attackers, 'attackWith')) return 'That creature can only attack together with others';
   const most = maxAttackers(state, player);
   if (attackers.length > most) return `No more than ${most} creature${most === 1 ? '' : 's'} can attack`;
   return null;
 }
 export function maxAttackers(state: GameState, player: PlayerId): number {
   return Math.min(Infinity, ...rulesOn(state, player, 'maxAttackers').map(({ st }) => st.n ?? 1));
+}
+
+function lacksCompany(state: GameState, id: string, all: readonly string[], what: 'attackWith' | 'blockWith'): boolean {
+  const perm = findPermanent(state, id)?.perm;
+  return !!perm && paramsOf(keywordsOf(state, perm), what).some((p) => {
+    const need = JSON.parse(p) as { q: Query; n: number };
+    return all.filter((x) => x !== id && permMatches(state, findPermanent(state, x)!.perm, need.q, perm.controller, perm.id)).length < need.n;
+  });
+}
+export function maxBlockers(state: GameState, player: PlayerId): number {
+  return Math.min(Infinity, ...rulesOn(state, player, 'maxBlockers').map(({ st }) => st.n ?? 1));
+}
+/** What these blocks cost, in generic mana or in life. */
+export function blockTaxOf(state: GameState, player: PlayerId, blocks: Record<string, string>, life: boolean): number {
+  let n = 0;
+  for (const { st, source, controller } of rulesOn(state, player, 'blockTax')) {
+    if (!!st.life !== life) continue;
+    const paid = new Set<string>();
+    for (const [key, a] of Object.entries(blocks)) {
+      const b = findPermanent(state, blockerOf(key))?.perm, at = findPermanent(state, a)?.perm;
+      if (!b || !at || paid.has(b.id) || (st.q && !permMatches(state, b, parseQuery(st.q), controller, source.id)) || (st.vs && !permMatches(state, at, parseQuery(st.vs), controller, source.id))) continue;
+      paid.add(b.id);
+      n += (st.n ?? 1) * evalAmt(state, st.per, { controller, sourceId: source.id });
+    }
+  }
+  return n;
+}
+export function payBlockTax(state: GameState, player: PlayerId, blocks: Record<string, string>, events: GameEvent[]): void {
+  const mana = blockTaxOf(state, player, blocks, false), life = blockTaxOf(state, player, blocks, true);
+  if (mana > 0) payManaCost(state, player, `{${mana}}`, events);
+  if (life > 0) loseLife(state, player, life, events);
+}
+/** Why these creatures can't block together. */
+export function blockersError(state: GameState, player: PlayerId, blocks: Record<string, string>, ids: readonly string[]): string | null {
+  const most = maxBlockers(state, player);
+  if (ids.length > most) return `No more than ${most} creature${most === 1 ? '' : 's'} can block`;
+  if (ids.some((id) => lacksCompany(state, id, ids, 'blockWith'))) return 'That creature can only block together with others';
+  const mana = blockTaxOf(state, player, blocks, false);
+  if (mana > 0 && !canPayMana(state, player, `{${mana}}`)) return `You have to pay {${mana}} to block like that`;
+  if (blockTaxOf(state, player, blocks, true) > state.players[player].life) return 'You do not have enough life to block like that';
+  return null;
 }
 
 /** Leave out attackers until the rest may attack together. */
@@ -465,6 +539,7 @@ export function trimAttackers(state: GameState, player: PlayerId, attackers: str
   out = out.slice(0, maxAttackers(state, player));
   const alone = out.find((id) => hasKeyword(state, perm(id), 'attacksAlone'));
   if (alone && out.length > 1) out = must.includes(alone) ? [alone] : out.filter((id) => !hasKeyword(state, perm(id), 'attacksAlone'));
+  for (let again = true; again;) { again = false; const id = out.find((x) => lacksCompany(state, x, out, 'attackWith')); if (id) { out = out.filter((x) => x !== id); again = true; } }
   return attackers.filter((id) => out.includes(id));
 }
 
@@ -555,7 +630,9 @@ export function applyRulesEffect(state: GameState, ctx: EffectCtx, e: Effect, ev
   switch (e.kind) {
     case 'takeControl': {
       const to = resolvePlayerTargets(state, ctx, e.to ?? 'you')[0];
-      if (to) for (const perm of targets(e.target)) takeControl(state, ctx, perm, to, e, events);
+      const all = targets(e.target);
+      if (to) for (const perm of all) takeControl(state, ctx, perm, to, e, events);
+      if (e.note) ctx.mem = all.map((x) => x.id);
       break;
     }
     case 'ownersControl':
@@ -576,6 +653,28 @@ export function applyRulesEffect(state: GameState, ctx: EffectCtx, e: Effect, ev
         if (stillHeld(state, held, perm)) lasting(perm, { power: e.power ?? 0, toughness: e.toughness ?? 0, keywords: e.keywords, expires: 'permanent', held });
       }
       break;
+    case 'changeWhile': {
+      const stamp = nextStamp(state);
+      for (const perm of targets(e.target)) {
+        const held = e.how ? holdFor(ctx, e.how) : undefined;
+        if (held && !stillHeld(state, held, perm)) continue;
+        (perm.changes ??= []).push({ stamp, st: { ...e.change, kind: 'change', to: 'self' }, ...(held ? { held } : { stays: true }) });
+        if (e.keywords?.length) lasting(perm, { keywords: e.keywords, expires: 'permanent', ...(held ? { held } : {}) });
+      }
+      refreshDerived(state);
+      break;
+    }
+    case 'swapSizes': {
+      const b = targets(e.of)[0];
+      if (!b) break;
+      const [bp, bt] = [effectivePower(state, b), effectiveToughness(state, b)];
+      for (const a of targets(e.target)) {
+        const [ap, at] = [effectivePower(state, a), effectiveToughness(state, a)];
+        lasting(a, { ...(e.what === 'toughness' ? {} : { basePower: bp }), ...(e.what === 'power' ? {} : { baseToughness: bt }), expires: 'endOfTurn' });
+        if (e.swap) lasting(b, { ...(e.what === 'toughness' ? {} : { basePower: ap }), ...(e.what === 'power' ? {} : { baseToughness: at }), expires: 'endOfTurn' });
+      }
+      break;
+    }
     case 'goad':
       for (const perm of targets(e.target)) {
         const keywords: Keyword[] = ['mustAttack', `goaded:${ctx.controller}`];
@@ -654,10 +753,12 @@ export function applyRulesEffect(state: GameState, ctx: EffectCtx, e: Effect, ev
       if (!p) break;
       const ids = permsMatching(state, bindRefs(e.q, ctx), p, ctx.sourceId).filter((x) => x.controller === p && x.tapped === (e.act === 'untap')).map((x) => x.id);
       ctx.mem = [];
-      if (!ids.length) break;
+      let most = Math.min(ids.length, e.max ?? ids.length);
+      while (e.each && most > 0 && !canPayMana(state, p, e.each.repeat(most))) most--;
+      if (!most) break;
       requestChoice(state, events, {
-        player: p, kind: 'cards', purpose: 'tapAny', zone: 'battlefield', prompt: `Choose any number of permanents to ${e.act ?? 'tap'}`, candidates: refs(state, ids), min: 0, max: Math.min(ids.length, e.max ?? ids.length),
-        resume: { effect: { kind: 'rulesPick', player: p, op: 'tapAny', ...(e.act ? { act: e.act } : {}) }, ctx, remaining: run.remaining, after: run.after },
+        player: p, kind: 'cards', purpose: 'tapAny', zone: 'battlefield', prompt: `Choose ${most < ids.length ? `up to ${most}` : 'any number of'} permanents to ${e.act ?? 'tap'}${e.each ? ` (${e.each} each)` : ''}`, candidates: refs(state, ids), min: 0, max: most,
+        resume: { effect: { kind: 'rulesPick', player: p, op: 'tapAny', ...(e.act ? { act: e.act } : {}), ...(e.each ? { each: e.each } : {}) }, ctx, remaining: run.remaining, after: run.after },
       });
       break;
     }
@@ -688,6 +789,7 @@ export function finishRulesChoice(state: GameState, pending: PendingChoice, sele
     case 'tapAny': {
       const ctx = pending.resume.ctx;
       ctx.mem = [...selected];
+      if (e.each && selected.length) payManaCost(state, e.player, e.each.repeat(selected.length), events);
       for (const id of selected) { const p = findPermanent(state, id)?.perm; if (p) { if (e.act === 'untap') untapPerm(state, p, events); else tapPerm(state, p, events); } }
       break;
     }

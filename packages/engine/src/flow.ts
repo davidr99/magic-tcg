@@ -6,7 +6,7 @@ import {
   isLegalTarget, keywordsOf, opponentOf, reading,
 } from './core.js';
 import {
-  checkStateBasedActions, cleanupDiscard, clearEndOfTurnEffects, damagePermanent, damagePlayer, drawCards, endGame,
+  checkStateBasedActions, cleanupDiscard, clearEndOfTurnEffects, damagePermanent, damagePlayer, drawCards, endGame, loseLife,
   movePermToZone, payManaCost, putCardOntoBattlefield, runEffects, tapPerm, untapPerm, sacrificePermanent,
 } from './effects.js';
 import { combatPower } from './blocking.js';
@@ -19,7 +19,7 @@ import { advanceSagas, leaveStack, passDayAndNight, sacrificeFinishedSagas } fro
 import { caresAbout, collectTriggers, flushTriggers, hasUpkeepTriggers } from './triggers.js';
 import { applyLegendRule, endUntilNextTurn, isWalker } from './walkers.js';
 import { bump, markMoment } from './turn-facts.js';
-import { askBand, bandBlocks, blockerOf, divideBlockDamage, newTurnRules, nextPlayer, noteDuels, otherNextStep, spareVictim, staysTapped, untapChoices } from './r2-rules.js';
+import { noteTurnEnd, bindRefs, payBlockTax, askBand, bandBlocks, blockerOf, divideBlockDamage, newTurnRules, nextPlayer, noteDuels, otherNextStep, spareVictim, staysTapped, untapChoices } from './r2-rules.js';
 
 function emit(events: GameEvent[], e: GameEvent): void {
   events.push(e);
@@ -197,6 +197,7 @@ export function finishCleanup(state: GameState, events: GameEvent[]): void {
 }
 
 export function beginNextTurn(state: GameState, events: GameEvent[]): void {
+  noteTurnEnd(state);
   state.turn++;
   if (state.turn > state.turnLimit) {
     emit(events, { type: 'turnLimitReached' });
@@ -300,7 +301,7 @@ function recheckTargets(
     if (!id) return '';
     had++;
     const kind = kinds[i];
-    if (!kind || isLegalTarget(state, item.controller, kind, id, sourceId, colors, from)) {
+    if (!kind || isLegalTarget(state, item.controller, bindRefs(kind, { targets: item.targets, subject: item.subject, subjectPlayer: item.subjectPlayer, mem: item.mem, paid: item.paid }), id, sourceId, colors, from)) {
       legal++;
       return id;
     }
@@ -407,6 +408,8 @@ export function performDeclareAttackers(state: GameState, player: PlayerId, atta
   const combat = { attackers: [...attackers], ...targets, blocks: {}, blocksDeclared: false, damageDone: false };
   state.combat = combat;
   const tax = attackTax(state, player, attackers.length, attackers);
+  const life = attackTax(state, player, attackers.length, attackers, true);
+  if (life > 0) loseLife(state, player, life, events);
   if (tax > 0) payManaCost(state, player, `{${tax}}`, events);
   for (const id of attackers) {
     const perm = findPermanent(state, id)?.perm;
@@ -435,6 +438,7 @@ export function performDeclareAttackers(state: GameState, player: PlayerId, atta
 
 export function performDeclareBlockers(state: GameState, player: PlayerId, blocks: Record<string, string>, events: GameEvent[]): void {
   if (!state.combat) return;
+  payBlockTax(state, player, blocks, events);
   blocks = bandBlocks(state, blocks);
   noteDuels(state, blocks);
   state.combat.blocks = { ...blocks };

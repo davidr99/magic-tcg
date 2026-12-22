@@ -1943,7 +1943,10 @@ export function clearEndOfTurnEffects(state: GameState): void {
         perm.modifiers = perm.modifiers.filter((m) => m.expires !== 'endOfTurn');
         if (perm.modifiers.length === 0) delete perm.modifiers;
       }
-      delete perm.changes;
+      if (perm.changes) {
+        perm.changes = perm.changes.filter((c) => c.stays || c.held);
+        if (!perm.changes.length) delete perm.changes;
+      }
       delete perm.abilityUses;
     }
   }

@@ -257,15 +257,15 @@ export function makeStatics(c) {
   function restriction(s) {
     let m;
     if (FLAGS[s]) return FLAGS[s];
-    if ((m = s.match(/^can't be blocked by (.+)$/))) { const q = c.noun(m[1]); return q ? [param('notBy', q)] : null; }
+    if ((m = s.match(/^can't be blocked by (.+)$/))) { const q = c.noun(m[1]); return q ? [param('notBy', q)] : c.rules.restriction(s); }
     if ((m = s.match(/^can't be blocked except by (.+)$/))) {
-      if (m[1] === 'creatures with flying or reach') return null;
-      const q = c.noun(m[1].replace(/^(?:creatures )?with /, 'creatures with ').replace(/ and\/or /, ' or ')); return q ? [param('onlyBy', q)] : null;
+      if (m[1] === 'creatures with flying or reach') return c.rules.restriction(s);
+      const q = c.noun(m[1].replace(/^(?:creatures )?with /, 'creatures with ').replace(/ and\/or /, ' or ')); return q ? [param('onlyBy', q)] : c.rules.restriction(s);
     }
     if ((m = s.match(/^can't block (.+)$/)) && !/ unless | if /.test(s)) { const q = c.noun(m[1]); return q ? [param('cantBlock', q)] : null; }
-    if ((m = s.match(/^can block only (.+)$/))) return null;
-    if ((m = s.match(/^can't be the target of (.+)$/))) return sourceList('shroudfrom', m[1]);
-    return null;
+    if ((m = s.match(/^can block only (.+)$/))) return c.rules.restriction(s);
+    if ((m = s.match(/^can't be the target of (.+)$/))) return sourceList('shroudfrom', m[1]) ?? c.rules.restriction(s);
+    return c.rules.restriction(s);
   }
 
   const ROLE = `(?:enchanted|equipped) (?:creature|permanent|land|artifact|equipment|vehicle|forest|plains|island|swamp|mountain)`;
@@ -356,6 +356,7 @@ export function makeStatics(c) {
     if ((m = s.match(/^can't have or gain (.+)$/))) { const keywords = c.keywordList(m[1]); if (keywords) return change({ lose: keywords, forever: true }); }
     if (/^(?:isn't|aren't) (?:a )?creatures?$/.test(s)) return change({ notTypes: ['creature'] });
     if ((m = s.match(/^(?:is|are) (.+)$/))) { const b = becoming(m[1]); if (b) return change(b); }
+    { const more = c.rules.verbs(s, base); if (more) return more; }
     for (const sep of [', and ', ' and ', ', ']) {
       for (let at = s.indexOf(sep); at > 0; at = s.indexOf(sep, at + 1)) {
         const left = verbs(s.slice(0, at), said, base, had);
@@ -408,10 +409,13 @@ export function makeStatics(c) {
 
   /** Subject and verbs, a rule for players, or a replacement effect. */
   function body(s, said, base) {
-    const known = rule(s) ?? replacement(s, base);
+    const known = rule(s) ?? replacement(s, base) ?? c.rules.rule(s, base);
     if (known) return known;
     const pumped = c.statics(s, base);
-    if (pumped && !said.length) return pumped;
+    if (pumped && !said.length) {
+      if (pumped[0]?.to === 'attached' || pumped[0]?.to === 'self') base.last ??= pumped[0].to;
+      return pumped;
+    }
     // Try each point where the subject may end.
     for (const v of s.matchAll(/ (?=(?:gets?|has|have|loses?|is|are|isn't|aren't|can|can't|doesn't|don't|attacks?|blocks?|must|assigns?) )/g)) {
       const to = subject(s.slice(0, v.index), base);
@@ -757,5 +761,5 @@ export function makeStatics(c) {
     return (!text.includes('$color') || has('color')) && (!text.includes('$type') || has('type')) && (!text.includes('$land') || has('land'));
   }
 
-  return { quotes, noun, keyword, amount, each, condition, line, choice, temporary, follows, mana, sound, fixFrom, keywordAbility: (p) => keyword(p) ?? (/^~ can't /.test(p) ? null : null) };
+  return { quotes, noun, keyword, amount, each, condition, line, choice, temporary, follows, mana, sound, fixFrom, verbs, subject, sentences, becoming, being, victims, keywordAbility: (p) => keyword(p) ?? (/^~ can't /.test(p) ? null : null) };
 }

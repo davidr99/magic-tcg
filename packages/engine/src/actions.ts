@@ -92,7 +92,7 @@ const VALID_EFFECTS = new Set([
   'unless', 'forPlayers', 'choose', 'reflex', 'removeFromCombat', 'skipUntap', 'provoke', 'cantBlockMe',
   'doubleCounters', 'moveCounters', 'removeCounters', 'playerCounters', 'proliferate', 'populate', 'amass', 'bolster', 'explore', 'connive', 'incubate', 'divide',
   'takeControl', 'ownersControl', 'exchangeControl', 'whileHeld', 'goad', 'phaseOut', 'phaseSwap', 'extraPhases', 'skipNext', 'winGame', 'lifeSwap', 'becomeBlocked',
-  'moveAttachment', 'mustBlockIt', 'tapAnyNumber', 'doubleSize',
+  'moveAttachment', 'mustBlockIt', 'tapAnyNumber', 'doubleSize', 'changeWhile', 'swapSizes',
   'cumulative', 'become', 'switchPT', 'basePT', 'roleToken', 'payX', 'nameChoice',
   'gather', 'gatherUntil', 'take', 'place', 'moveAll', 'eachDoes', 'playerMay', 'flip', 'roll', 'vote', 'clash', 'copySpell', 'returnSpell',
   'castFree', 'mayPlay', 'becomeCopy', 'exileIfDies', 'haste', 'untilNextTurn', 'drawReveal', 'link', 'recall', 'showMem', 'venture', 'initiative',

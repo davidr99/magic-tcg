@@ -36,9 +36,9 @@ export type Keyword =
  * Keywords with a parameter: a query as JSON, or a number. "pro" protection from; "hexfrom" can't be targeted by
  * opponents' matching sources, "shroudfrom" by anyone's; "cantBlock" can't block matching creatures; "notBy" / "onlyBy" what can('t) block it;
  * "minBlockers" / "maxBlockers"; "ward" a cost; "walk" landwalk of matching lands; "moreBlocks" can block that many more creatures;
- * "goaded" by that player ("you" in a static ability); "notByMore" can't be blocked by creatures with at least / at most that much power ("p2" / "-2").
+ * "goaded" by that player ("you" in a static ability); "attackWith" / "blockWith" only attacks or blocks together with `n` others matching `q`.
  */
-export type ParamKeyword = `${'pro' | 'hexfrom' | 'shroudfrom' | 'cantBlock' | 'notBy' | 'onlyBy' | 'minBlockers' | 'maxBlockers' | 'ward' | 'walk' | 'moreBlocks' | 'goaded' | 'notByMore'}:${string}`;
+export type ParamKeyword = `${'pro' | 'hexfrom' | 'shroudfrom' | 'cantBlock' | 'notBy' | 'onlyBy' | 'minBlockers' | 'maxBlockers' | 'ward' | 'walk' | 'moreBlocks' | 'goaded' | 'attackWith' | 'blockWith'}:${string}`;
 
 export type ManaColor = Color | 'C' | 'any';
 
@@ -123,7 +123,7 @@ export interface Query {
   xv?: { of: 'mv' | 'power'; is: '=' | '<=' };
 }
 export type QueryKind = `q:${string}`;
-export type Relation = 'blocking' | 'blockedBy' | 'foughtWith' | 'blockedNow' | 'blockedByNow' | 'sharesType' | 'sharesColor' | 'sameName' | 'attachedTo' | 'not' | 'powerUpTo' | 'powerBelow' | 'mvUpTo' | 'shareCardType';
+export type Relation = 'blocking' | 'blockedBy' | 'foughtWith' | 'blockedNow' | 'blockedByNow' | 'is' | 'controlledBy' | 'sharesType' | 'sharesColor' | 'sameName' | 'attachedTo' | 'not' | 'powerUpTo' | 'powerBelow' | 'mvUpTo' | 'shareCardType';
 
 /** A number read from the game; effects multiply their printed amount by it. */
 export type Amt =
@@ -659,7 +659,9 @@ export interface RuleStatic {
     /** `who` can't attack this controller with matching creatures (`walkers`: nor their planeswalkers); at most `n` attackers; at most `n` matching permanents untap. */
     | 'noAttackYou' | 'maxAttackers' | 'untapLimit' | 'skipUntap' | 'skipUpkeep'
     /** Doesn't lose for having 0 life; can't win; has protection from matching sources (`own`: not from your own); damage doesn't cause life loss. */
-    | 'zeroLife' | 'cantWin' | 'proPlayer' | 'damageNoLoss';
+    | 'zeroLife' | 'cantWin' | 'proPlayer' | 'damageNoLoss'
+    /** At most `n` creatures block; blocking with a matching creature costs {n} (or `n` life with `life`). */
+    | 'maxBlockers' | 'blockTax';
   who: 'you' | 'opp' | 'any';
   q?: QueryKind;
   n?: number;
@@ -668,6 +670,11 @@ export interface RuleStatic {
   turn?: 'own' | 'other';
   walkers?: boolean;
   own?: boolean;
+  /** Attack and block costs: paid in life; only for blocks of attackers matching this. */
+  life?: boolean;
+  vs?: QueryKind;
+  /** Only the player this is attached to. */
+  host?: boolean;
   if?: Cond;
 }
 
@@ -1079,12 +1086,14 @@ export interface Permanent {
   usedModes?: number[];
   /** Attacked this turn. */
   attackedTurn?: number;
+  /** The last turn it attacked in, noted as that turn ended. */
+  lastAttack?: number;
   /** When it entered or was last attached, to order continuous effects. */
   stamp?: number;
   /** When it was last turned into a creature by an effect that ends this turn. */
   animatedAt?: number;
   /** Changes that last until end of turn. */
-  changes?: { stamp: number; st: ChangeStatic }[];
+  changes?: { stamp: number; st: ChangeStatic; /** It lasts for good, or as long as this holds. */ stays?: boolean; held?: Hold }[];
   /** What was chosen as it entered. */
   chosen?: Partial<Record<'color' | 'type' | 'land' | 'word', string>>;
   /** How it was cast. */
@@ -1365,6 +1374,8 @@ export interface GameState {
   /** Combat phases that began this turn; the active player has none this turn. */
   combats?: number;
   noCombat?: boolean;
+  /** Each player's last turn. */
+  lastTurnOf?: Partial<Record<PlayerId, number>>;
   /** When it isn't 20. */
   startLife?: number;
   /** What stays tapped in the untap step being worked out, and the questions already answered. */

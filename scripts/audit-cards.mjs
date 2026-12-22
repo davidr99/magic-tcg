@@ -16,7 +16,9 @@ function check(label, targets, effects, aura = false) {
     return undefined;
   });
   nested.forEach((x, i) => { for (const part of x.modes ?? [x]) check(`${label} nested ${i + 1}`, part.targets, part.effects); });
-  const used = new Set([...text.matchAll(/"(?:chosen|controllerOf|ownerOf)(\d)"/g)].map((m) => Number(m[1])));
+  const used = new Set([...text.matchAll(/"@?(?:chosen|controllerOf|ownerOf)(\d)\\?"/g)].map((m) => Number(m[1])));
+  // A target may be described by an earlier one.
+  for (const m of JSON.stringify(targets ?? []).matchAll(/@chosen(\d)/g)) used.add(Number(m[1]));
   // These effects always act on their targets by position.
   if (/"kind":"fight"/.test(text) && !/"a":"self"/.test(text)) { used.add(0); used.add(1); }
   if (/"kind":"counter(Spell|UnlessPay)"(?!,"target":"subject")/.test(text)) used.add(0);

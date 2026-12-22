@@ -12,7 +12,7 @@ import { attackTargetsError, loyaltyBlockReason, loyaltyOf, sorceryOnly } from '
 import { castWays, craftMaterials, faceDef, hasCastFaces, isSpecialAction, landFaces, otherCastable, timingAllows, type CastWay } from './multipart.js';
 import { countersOn } from './amounts.js';
 import { blockCap, blockFloor, paramBlockReason } from './blocking.js';
-import { attackersError, barredFromAttack, blockerOf, sameBlockerError, trimAttackers } from './r2-rules.js';
+import { looseKind, blockersError, bindRefs, attackersError, barredFromAttack, blockerOf, sameBlockerError, trimAttackers } from './r2-rules.js';
 import { attackTax, castForbidden, castWithFlash, hasRule, paramQuery, paramsOf } from './rules.js';
 
 /** All target kinds a card's cast action must satisfy (spell targets plus ETB targets, in order). */
@@ -34,8 +34,10 @@ export function targetCombos(
 ): string[][] {
   if (kinds.length === 0) return [[]];
   // An optional slot (an enters-the-battlefield trigger's target) with no legal choice is left empty ('').
+  // A slot may depend on what an earlier one chose ("target creature that player controls").
+  const tied = kinds.map((k) => k.includes('"@chosen'));
   const lists = kinds.map((k, i) => {
-    const l = targetCandidates(state, player, k, sourceId, colors, from);
+    const l = targetCandidates(state, player, tied[i] ? looseKind(k) : k, sourceId, colors, from);
     const q = isQuery(k) ? parseQuery(k) : null;
     if (q?.opt) return [...l, ''];
     return l.length === 0 && optional?.[i] ? [''] : l;
@@ -58,6 +60,7 @@ export function targetCombos(
       const rep = reps[i];
       if (rep && i > 0 && chosen[i - 1] !== id && (lists[i]!.indexOf(id) < lists[i]!.indexOf(chosen[i - 1]!) || new Set([...chosen, id]).size > rep)) continue;
       if (differ[i] && id !== '' && chosen.includes(id)) continue;
+      if (tied[i] && id !== '' && !targetCandidates(state, player, bindRefs(kinds[i]!, { targets: chosen }), sourceId, colors, from).includes(id)) continue;
       if (single[i] && id !== '' && i > 0 && state.players.p1.graveyard.includes(id) !== state.players.p1.graveyard.includes(chosen[0]!)) continue;
       // Leaving out an earlier optional target instead of a later one is the same choice.
       if (differ[i] && id !== '' && i > 0 && chosen[i - 1] === '') continue;
@@ -547,7 +550,7 @@ export function requiredAttackers(state: GameState, player: PlayerId): string[] 
   const able = possibleAttackers(state, player);
   const need = able.filter((id) => {
     const kws = keywordsOf(state, findPermanent(state, id)!.perm);
-    return kws.has('mustAttack') && !(kws.has('cantAttackAlone') && able.length === 1) && attackTax(state, player, 1, [id]) === 0 && !barredFromAttack(state, findPermanent(state, id)!.perm, null);
+    return kws.has('mustAttack') && !(kws.has('cantAttackAlone') && able.length === 1) && attackTax(state, player, 1, [id]) === 0 && attackTax(state, player, 1, [id], true) === 0 && !barredFromAttack(state, findPermanent(state, id)!.perm, null);
   });
   // As many as may attack together.
   return need.length > 1 ? trimAttackers(state, player, need, need) : need;
@@ -599,6 +602,7 @@ export function validateDeclareAttackers(state: GameState, player: PlayerId, att
   }
   const together = attackersError(state, player, attackers, targets);
   if (together) return together;
+  if (attackTax(state, player, attackers.length, attackers, true) > state.players[player].life) return 'You do not have enough life to attack with that many creatures';
   const tax = attackTax(state, player, attackers.length, attackers);
   if (tax > 0 && !canPayMana(state, player, `{${tax}}`)) return `Attacking with these creatures costs {${tax}}`;
   if (requiredUnmet(state, player, seen)) return 'A creature that attacks each combat if able must attack';
@@ -636,6 +640,8 @@ export function validateDeclareBlockers(state: GameState, player: PlayerId, bloc
   if (twice) return twice;
   const ids = [...new Set(Object.keys(blocks).map(blockerOf))];
   if (ids.length === 1 && hasKeyword(state, findPermanent(state, ids[0]!)!.perm, 'cantBlockAlone')) return "That creature can't block alone";
+  const together = blockersError(state, player, blocks, ids);
+  if (together) return together;
   if (requiredBlocks(state, player, blocks)) return 'A creature must block if able';
   return null;
 }

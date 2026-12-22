@@ -520,6 +520,8 @@ function freshBonuses(state: GameState, perm: Permanent): StaticBonus {
   const out: StaticBonus = { power: 0, toughness: 0, keywords: [], cantAttackOrBlock: false };
   const def = defOf(state, perm.id);
   const add = (keywords: Keyword[], source: Permanent): void => {
+    // "Goaded" is about the player whose permanent says so.
+    if (keywords.includes('goaded:you')) keywords = keywords.map((k) => (k === 'goaded:you' ? (`goaded:${source.controller}` as Keyword) : k));
     if (def.lostAt === undefined && !def.lost) out.keywords.push(...keywords);
     else for (const k of keywords) if (keepsKeyword(def, k, source.stamp ?? 0)) out.keywords.push(k);
   };

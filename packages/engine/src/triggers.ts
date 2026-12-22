@@ -13,7 +13,7 @@ import { asItWas } from './multipart.js';
 import { isCrime, momentOf, noteFacts } from './turn-facts.js';
 import { lastDef } from './layers.js';
 import { paramsOf } from './rules.js';
-import { blockerOf, hostPlayer } from './r2-rules.js';
+import { bindRefs, blockerOf, hostPlayer } from './r2-rules.js';
 
 /** How far each event list has been read. */
 const cursors = new WeakMap<GameEvent[], number>();
@@ -216,6 +216,7 @@ function matches(state: GameState, t: TriggerDef, source: Permanent, o: Occurren
   if (o.walker && !t.walkers) return false;
   if (o.copied && !t.copies) return false;
   if (t.atPlayer && o.subject && state.combat?.targets?.[o.subject]) return false;
+  if (t.atPlayer && t.on === 'youAttack' && state.combat && state.combat.attackers.every((id) => state.combat!.targets?.[id])) return false;
   if (t.attackers && ((o.nth ?? 0) < t.attackers.min || (o.nth ?? 0) > (t.attackers.max ?? Infinity))) return false;
   if (t.chapters && !t.chapters.includes(o.nth ?? 0)) return false;
   if (t.how && !o.how?.[t.how]) return false;
@@ -458,6 +459,7 @@ export function flushTriggers(state: GameState, events: GameEvent[]): boolean {
       return true;
     }
     if (t.chosen.length < t.targets.length) {
+      if (t.targets.some((k) => k.includes('"@'))) t.targets = t.targets.map((k, n) => (n === t.chosen.length ? bindRefs(k, { targets: t.chosen, subject: t.subject, subjectPlayer: t.subjectPlayer, mem: t.mem, paid: t.paid }) : k));
       const kind = t.targets[t.chosen.length]!;
       const ids = targetCandidates(state, t.controller, kind, t.source, colors).filter((id) => allowedNext(kind, t.chosen, id));
       const upTo = t.upTo || (isQuery(kind) && parseQuery(kind).opt);
