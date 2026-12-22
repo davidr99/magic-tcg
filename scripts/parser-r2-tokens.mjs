@@ -19,6 +19,9 @@ const OTHER_TYPES = ['Aura', 'Blood', 'Junk', 'Map', 'Powerstone', 'Gold', 'Incu
 const SMALL = new Set(['of', 'the', 'and', 'a', 'an', 'to', 'in', 'on', 'for', 'from', 'with', 'by']);
 const title = (t) => t.split(' ').map((w, i) => (i && SMALL.has(w) ? w : w.replace(/(^|-)([a-zà-ü])/g, (_x, a, b) => a + b.toUpperCase()))).join(' ');
 
+/** Creature types that only tokens have. */
+export const TOKEN_SUBTYPES = ['Pincher', 'Gorilla', 'Deserter', 'Sand', 'Attendee', 'Officer'];
+
 export function makeR2Tokens(h) {
   const { N, num, query, COLORS, singular, A } = h;
   const COUNT = `(?:${N}|(x)|(that many)|(twice that many|twice x)|(a number of))`;
@@ -273,11 +276,19 @@ export function makeR2Tokens(h) {
   wideNow = isWide;
   let cards = null;
   const more = makeR2More(h, { copies, words: words3, describe, list, isWide, creators, title, WHO, card: (name) => !!cards?.(name) });
+  /** "Threshold - Create four of them instead if ..." on a line of its own changes the line before it. */
+  const joinInstead = (lines) => (isWide() ? lines.reduce((all, l) => {
+    if (all.length && /^(?:[^.]+ instead if [^.]+|if [^.]+?, (?:instead [^.]+|[^.]+ instead))\.?$/.test(l) && !/\bwould\b/.test(l) && !/^•|—|:/.test(all.at(-1))) all[all.length - 1] = `${all.at(-1).replace(/\.?$/, '.')} ${l}`;
+    else all.push(l);
+    return all;
+  }, []) : lines);
+  /** Copying a spell again and again for nothing need never end (Chain of Smog): the computer could not stop. One that destroys something each time runs out (Chain of Acid). */
+  const endless = (def) => !def.spellEffects?.some((e) => e.kind === 'destroy') && !!def.spellEffects?.some((e) => e.kind === 'may' && !e.cost && e.effects.some((x) => x.kind === 'copySpell' && x.target === 'this'));
   /** Sentences read before anything else, on the second try. */
   const first = (l, out, env) => (isWide() ? more.first(l, out, env) : 0);
   const line = (bare, def, base) => copies.line(bare, def, base) || (isWide() && more.line(bare, def, base));
   const cost = (p, c) => isWide() && more.cost(p, c);
   const words = (l) => (isWide() ? more.unlabel(l) : l);
   void singular;
-  return { printed: more.printed, setCards: (f) => { cards = f; }, xIs: (b) => (isWide() ? more.xIs(b) : null), nicknames: more.nicknames, payment: more.payment, clause, effects, first, follow, condition: (s, env) => condition(s, env) ?? (isWide() ? more.condition(s, env) : null), amount, each, eventOf: (s) => eventOf(s) ?? (isWide() ? more.eventOf(s) : null), line, cost, words, noun, widen, isWide, finish: copies.finish };
+  return { printed: more.printed, setCards: (f) => { cards = f; }, xIs: (b) => (isWide() ? more.xIs(b) : null), nicknames: more.nicknames, payment: more.payment, clause, effects, first, follow, condition: (s, env) => condition(s, env) ?? (isWide() ? more.condition(s, env) : null), amount, each, eventOf: (s) => eventOf(s) ?? (isWide() ? more.eventOf(s) : null), line, cost, words, noun, widen, isWide, joinInstead, finish: (def) => copies.finish(def) && !endless(def) };
 }

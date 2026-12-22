@@ -153,7 +153,7 @@ export function makeR2Words(h, lib) {
     }
     if (/^players? who lost life this turn$/.test(s)) return { n: 'sum', all: [{ n: 'truth', if: amt({ n: 'turn', f: 'lost', who: 'you' }, 1) }, { n: 'truth', if: amt({ n: 'turn', f: 'lost', who: 'opp' }, 1) }] };
     if ((m = s.match(/^(?:of )?your opponents with (\w+) or more cards in hand$/)) && num(m[1])) return { n: 'truth', if: amt({ n: 'handOf', who: 'opponent' }, num(m[1])) };
-    if (/^other spell you've cast this turn$|^spell you've cast this turn other than the first$/.test(s)) return { n: 'minus', a: { n: 'spells', who: 'you' }, b: 1 };
+    if (/^other spell you've cast this turn$|^spell you've cast this turn other than the first$/.test(s)) return { n: 'minus', a: { n: 'spells', q: query({}), who: 'you' }, b: 1 };
 
     if (/^card you've discarded this turn$/.test(s)) return { n: 'turn', f: 'discarded', who: 'you' };
     if ((m = s.match(/^experience counters? you have$/))) return { n: 'experience', who: 'you' };

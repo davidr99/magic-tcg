@@ -15,7 +15,7 @@ import { makeZones } from './parser-zones.mjs';
 
 import { makeWays } from './parser-castways.mjs';
 
-import { makeR2Tokens } from './parser-r2-tokens.mjs';
+import { makeR2Tokens, TOKEN_SUBTYPES } from './parser-r2-tokens.mjs';
 
 const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fifteen: 15, twenty: 20 };
 const N = '(a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fifteen|twenty|\\d+)';
@@ -40,7 +40,7 @@ const query = (o) => `q:${JSON.stringify(o)}`;
 export function makeParser(subtypes) {
   const singular = new Map();
   const irregular = { elves: 'elf', dwarves: 'dwarf', wolves: 'wolf', werewolves: 'werewolf', mice: 'mouse', oxen: 'ox', thieves: 'thief', allies: 'ally', faeries: 'faerie', zombies: 'zombie', sphinxes: 'sphinx', foxes: 'fox', octopuses: 'octopus', plains: 'plains', treefolk: 'treefolk', merfolk: 'merfolk', kithkin: 'kithkin', pegasi: 'pegasus', cyclopes: 'cyclops', homunculi: 'homunculus', sheep: 'sheep', fish: 'fish', eldrazi: 'eldrazi', myr: 'myr', samurai: 'samurai', ninja: 'ninja', phyrexians: 'phyrexian' };
-  for (const st of subtypes) {
+  for (const st of [...subtypes, ...TOKEN_SUBTYPES]) {
     const l = st.toLowerCase();
     if (!/^[a-z'-]+$/.test(l)) continue;
     singular.set(l, st);
@@ -1305,6 +1305,7 @@ export function makeParser(subtypes) {
     failed.clear();
     let lines = zones.joinRows(text.split('\n').map((l) => l.trim().replace(new RegExp(`^(?:${ABILITY_WORDS}) — `), '')).map(tx.unword).map(A.words).filter((l) => l && l !== '.'));
     lines = ways.prepare(lines, base).map(r2t.words);
+    if (spell) lines = r2t.joinInstead(lines);
     const spellLines = [];
 
     const def = { ...meta, keywords: [] };

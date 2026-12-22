@@ -44,7 +44,7 @@ function matching(q: Query): CardDef {
   if (q.mc && cardTypes.length === 0) cardTypes = ['creature'];
   const colors = q.cl ? [] : q.mc ? (['G', 'W'] as const).slice() : q.c ? [q.c[0]!] : q.nc ? (['G', 'W', 'R', 'U', 'B'] as const).filter((c) => !q.nc!.includes(c)).slice(0, 1) : (['G'] as const).slice();
   const mv = q.mvmin ?? Math.min(q.mvmax ?? 2, 2);
-  const power = q.pmin ?? Math.min(q.pmax ?? 2, 2);
+  const power = q.pmin ?? (q.pcmp === 'lt' ? 1 : Math.min(q.pmax ?? 2, 2));
   const toughness = q.tmin ?? Math.min(q.tmax ?? 3, 3);
   return {
     id: `t${made++}`, name: q.name?.[0] ?? q.nm ?? 'Test Object', manaCost: mv ? `{${mv}}` : '{0}', manaValue: mv, colors: [...colors], typeLine: 'Test', cardTypes: [...cardTypes], supertypes: q.sup ?? (q.hist ? ['legendary'] : []),
@@ -53,7 +53,9 @@ function matching(q: Query): CardDef {
   } as CardDef;
 }
 
-const queriesOf = (def: CardDef): Query[] => [...new Set([...JSON.stringify(def).matchAll(/"(q:\{.*?\})"(?=[,}\]])/g)].map((m) => JSON.parse(`"${m[1]}"`) as string))].map((k) => parseQuery(k as `q:${string}`));
+/** "An artifact creature or a black creature": something for each half. */
+const halves = (q: Query): Query[] => (q.any ? q.any.flatMap((x) => halves({ ...q, any: undefined, ...x })) : [q]);
+const queriesOf = (def: CardDef): Query[] => [...new Set([...JSON.stringify(def).matchAll(/"(q:\{.*?\})"(?=[,}\]])/g)].map((m) => JSON.parse(`"${m[1]}"`) as string))].flatMap((k) => halves(parseQuery(k as `q:${string}`)));
 
 /** A mid-game board with something for everything the card mentions. */
 export function world(def: CardDef): GameState {
@@ -73,9 +75,12 @@ export function world(def: CardDef): GameState {
   }
   // Costs paid with several things of one kind, or with things from the hand or graveyard.
   for (const cost of [def.cast?.additional, ...(def.activated ?? []).map((a) => a.cost), ...(def.static ?? []).flatMap((st) => (st.kind === 'change' ? st.activated ?? [] : [])).map((a) => a.cost)]) {
-    if (cost?.tapOther) for (let i = 0; i < cost.tapOther.count; i++) board(s, 'p1', matching(parseQuery(cost.tapOther.q)), parseQuery(cost.tapOther.q).tok ? { isToken: true } : {});
+    if (cost?.tapOther) for (let i = 0; i < cost.tapOther.count; i++) {
+      const id = board(s, 'p1', matching(parseQuery(cost.tapOther.q)), parseQuery(cost.tapOther.q).tok ? { isToken: true } : {});
+      if (parseQuery(cost.tapOther.q).atk) (s.combat ??= { attackers: [], blocks: {}, blocksDeclared: true, damageDone: true } as unknown as NonNullable<GameState['combat']>).attackers.push(id);
+    }
     if (cost?.sac && !parseQuery(cost.sac.q).att) for (let i = 0; i < cost.sac.count; i++) board(s, 'p1', matching(parseQuery(cost.sac.q)), parseQuery(cost.sac.q).tok ? { isToken: true } : {});
-    if (cost?.discardQ) for (let i = 0; i < (cost.discard ?? 1); i++) s.players.p1.hand.push(put(s, matching(parseQuery(cost.discardQ))));
+    if (cost?.discardQ) for (let i = 0; i < (cost.discard ?? 1); i++) s.players.p1.hand.push(put(s, matching(halves(parseQuery(cost.discardQ))[0]!)));
     if (cost?.exileGy) for (let i = 0; i < cost.exileGy.count; i++) s.players.p1.graveyard.push(put(s, cost.exileGy.q ? matching(parseQuery(cost.exileGy.q)) : VANILLA[0]!));
   }
   // Things to pay with, where the cost wants them.
@@ -93,7 +98,12 @@ export function world(def: CardDef): GameState {
   for (const q of queriesOf(def)) {
     for (const p of ['p1', 'p2'] as const) for (let i = 0; i < 3; i++) {
       const m = matching(q);
-      if (q.z === 'gy') s.players[p].graveyard.push(put(s, m));
+      if (q.z === 'gy') {
+        const id = put(s, m);
+        s.players[p].graveyard.push(id);
+        // "That was put there from the battlefield this turn".
+        if (q.gyNow) ((s.turnFacts ??= {}).log ??= []).push({ ev: 'toGy', p, id });
+      }
       else if (q.z !== 'stack' && !m.cardTypes.some((t) => t === 'instant' || t === 'sorcery')) {
         const id = board(s, p, m, { tapped: q.tap === true, plus1Counters: q.ctr || q.cn === '+1' || q.cn === 'any' || q.anyctr || q.mod ? 2 : q.cn === '-1' ? -1 : 0, ...(q.cn && !/^[+-]1$|^any$/.test(q.cn) ? { counters: { [q.cn]: 2 } } : {}), ...(q.raided ? { attackedTurn: s.turn } : {}), ...(q.fresh === false ? { enteredTurn: s.turn - 2 } : {}), ...(q.tok ? { isToken: true } : {}) });
         // "That was dealt damage this turn".
@@ -110,6 +120,7 @@ export function world(def: CardDef): GameState {
     if (q.atk || q.blk) {
       // Something is fighting: attack with our match, blocked by theirs.
       const mine = board(s, 'p1', matching(q), { tapped: q.tap === true, ...(q.tok ? { isToken: true } : {}), plus1Counters: q.ctr ? 2 : 0 });
+      if (q.eqp) s.players.p1.battlefield.find((x) => x.id === mine)!.attachments.push(board(s, 'p1', { ...matching({ t: ['artifact'] }), subtypes: ['Equipment'] }, { attachedTo: mine }));
       const theirs = board(s, 'p2', matching(q), { tapped: q.tap === true });
       s.combat ??= { attackers: [], blocks: {}, blocksDeclared: true, damageDone: true } as unknown as NonNullable<GameState['combat']>;
       s.combat.attackers.push(q.ctl === 'opp' ? theirs : mine);
@@ -121,7 +132,7 @@ export function world(def: CardDef): GameState {
   }
   // Costs paid with certain cards from the hand or graveyard.
   for (const c of [def.cast?.additional, ...(def.activated ?? []).map((a) => a.cost)]) {
-    for (let i = 0; i < 3; i++) if (c?.discardQ) s.players.p1.hand.push(put(s, matching(parseQuery(c.discardQ))));
+    for (let i = 0; i < 3; i++) if (c?.discardQ) s.players.p1.hand.push(put(s, matching(halves(parseQuery(c.discardQ))[0]!)));
     for (let i = 0; i < (c?.exileGy?.count ?? 0); i++) s.players.p1.graveyard.push(put(s, matching(parseQuery(c!.exileGy!.q ?? 'q:{}'))));
   }
   return s;
@@ -135,7 +146,7 @@ function apply(s: GameState, p: PlayerId, action: Action): GameState {
 
 /** Answer choices and pass until nothing is left to resolve. */
 export function settleAll(s: GameState, yes: boolean): GameState {
-  for (let i = 0; i < 120 && s.phase === 'play'; i++) {
+  for (let i = 0; i < 400 && s.phase === 'play'; i++) {
     const ch = s.pending;
     if (ch) {
       let action: Action;
@@ -195,6 +206,11 @@ function setTurn(s: GameState, def: CardDef, wantsStack: boolean): GameState {
   s.pending = null;
   s.triggerQueue = [];
   s.stack = s.stack.filter((x) => x.kind === 'spell');
+  // Or abilities of something that fits, one triggered and one activated.
+  if (q?.abil && q.abil !== 'spells') {
+    const src = board(s, 'p1', { ...matching({ ...q, z: undefined }), activated: [{ name: 'Gain 1 life', cost: { tap: true }, effects: [{ kind: 'gainLife', player: 'you', amount: 1 }] }] } as CardDef);
+    s.stack = [{ id: 'a1', kind: 'ability', controller: 'p1', card: src, targets: [], effects: [{ kind: 'gainLife', player: 'you', amount: 1 }] }, { id: 'a2', kind: 'ability', controller: 'p1', card: src, targets: [], abilityIndex: 0 }];
+  }
   s.priority = 'p1';
   return s;
 }
@@ -325,7 +341,13 @@ export function exercise(def: CardDef): string[] {
       s.combat!.attackers.push(id);
       for (const x of s.players.p2.battlefield) if (s.cardDefs[s.cardOf[x.id]!]!.cardTypes.includes('creature')) s.combat!.blocks[x.id] = id;
     }
-    s = setTurn(s, def, wantsStack(ab.sorcery || ab.cost.loyalty !== undefined ? ab.targets : ab));
+    // An imprinted card, for costs that depend on it.
+    if (ab.xIs) {
+      const card = put(s, VANILLA[/"instant"/.test(JSON.stringify(def.triggers ?? '').replace(/\\/g, '')) ? 2 : 0]!);
+      s.players.p1.exile.push(card);
+      (s.linked ??= {})[id] = [card];
+    }
+    s = setTurn(s, wantsStack(ab.targets) ? { ...def, targets: undefined, triggers: undefined, cast: undefined, activated: [ab] } : def, wantsStack(ab.sorcery || ab.cost.loyalty !== undefined ? ab.targets : ab));
     let acts = getLegalActions(s, 'p1').filter((a) => a.type === 'activateAbility' && a.permanent === id && a.ability === idx);
     if (acts.length === 0 && zone) for (const m of moments(def)) {
       const other = put(m, def);

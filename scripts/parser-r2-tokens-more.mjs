@@ -266,7 +266,7 @@ export function makeR2More(h, lib) {
   /** "Then that player may pay {R}{R}. If the player does, they may copy this spell and may choose a new target for that copy." */
   function chain(list, out, env) {
     if (env.permanent || env.trigger) return 0;
-    let m = list[0].match(/^(?:then )?(that player|that creature's controller|that permanent's controller|its controller|that land's controller) may (pay \{.+\}|sacrifice an? .+?|discard an? .+?)(?: of their choice)?$/);
+    const m = list[0].match(/^(?:then )?(that player|that creature's controller|that permanent's controller|its controller|that land's controller) may (pay \{.+\}|sacrifice an? .+?|discard an? .+?)(?: of their choice)?$/);
     const copy = /^(?:they|that player) may copy this spell and may choose (?:a new target|new targets) for (?:that|the) copy$/;
     if (m) {
       const k = list[1]?.match(/^if (?:the|that) player does, (.+)$/);
@@ -279,14 +279,7 @@ export function makeR2More(h, lib) {
         return true;
       }) ? 2 : 0;
     }
-    if ((m = list[0].match(/^(?:then )?(that player|that creature's controller|that permanent's controller|its controller|that land's controller) may copy this spell and may choose (?:a new target|new targets) for (?:that|the) copy$/))) {
-      return attempt(env, () => {
-        const who = h.player(m[1], env) ?? controllerOf(env, m[1]);
-        if (!who) return null;
-        out.push({ kind: 'may', who, prompt: h.sentence('copy ~', env), effects: [{ kind: 'copySpell', target: 'this', who, retarget: true }] });
-        return true;
-      }) ? 1 : 0;
-    }
+    // Without a cost a chain need never end: see `endless`.
     return 0;
   }
   const controllerOf = (env, w) => (/controller/.test(w) && /^chosen[01]$/.test(env.it ?? '') ? `controllerOf${env.it.slice(6)}` : null);
