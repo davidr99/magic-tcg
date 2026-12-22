@@ -913,7 +913,7 @@ export function makeRules(h) {
     if ((m = s.match(/^that player may (.+)$/)) && env.eventPlayer && env.eventPlayer !== 'you' && !/target/.test(s)) {
       const inner = { ...env, targets: [], who: undefined, eventPlayer: undefined, trigger: false, it: undefined, itKind: undefined };
       const e = !/~|\b(?:it|that)\b/.test(m[1]) && h.effects(`you may ${m[1].replace(/\btheir\b/g, 'your').replace(/\bthey control\b/g, 'you control')}`, inner);
-      if (e && !inner.targets.length) return [{ kind: 'forPlayers', who: env.eventPlayer, act: true, effects: e }];
+      if (e && !inner.targets.length && !/"gather"/.test(JSON.stringify(e))) return [{ kind: 'forPlayers', who: env.eventPlayer, act: true, effects: e }];
       back();
     }
     if ((m = s.match(/^each opponent who (doesn't )?controls? (.+?) (loses \d+ life|discards a card|sacrifices an? [a-z ]+)$/))) {
