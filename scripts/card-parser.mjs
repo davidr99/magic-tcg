@@ -215,12 +215,12 @@ export function makeParser(subtypes) {
       }
       if (m[1] && !env.permanent) return null;
       const q = noun((m[1] ? 'other ' : '') + m[2]);
-      if (!q) return null;
+      if (!q) return r2.obj(s, env, group);
       // Slots may legally share an object only when the printed text allows it; the same words twice do.
       return addTarget(env, query(q));
     }
-    if (group && (m = s.match(/^(?:each|all) (.+)$/))) { const q = noun(m[1]); return q ? query(q) : null; }
-    if (group && /s( |$)/.test(s) && !/^(?:target|each|all|up to|a|an|one|two|three) /.test(s)) { const q = noun(s); return q ? query(q) : null; }
+    if (group && (m = s.match(/^(?:each|all) (.+)$/))) { const q = noun(m[1]); return q ? query(q) : r2.obj(s, env, group); }
+    if (group && /s( |$)/.test(s) && !/^(?:target|each|all|up to|a|an|one|two|three) /.test(s)) { const q = noun(s); return q ? query(q) : r2.obj(s, env, group); }
     return r2.obj(s, env, group);
   }
 

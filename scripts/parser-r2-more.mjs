@@ -238,7 +238,7 @@ export function makeMore(h, k) {
       return who && a ? [{ kind: 'lifeBecomes', player: who, a }] : null;
     }
     // Keeping some, destroying the rest.
-    if ((m = s.match(new RegExp(`^choose (up to )?(an?|${N}) (.+?)(?:, then|\\.) (destroy|exile|sacrifice) (?:the rest|all other (.+))$`)))) {
+    if ((m = s.match(new RegExp(`^choose (up to )?(an?|${N.replace('(', '(?:')}) (.+?)(?:, then|\\.) (destroy|exile|sacrifice) (?:the rest|all other (.+))$`)))) {
       const q = noun(m[3]);
       if (!q || q.oth || q.z || (m[5] && m[5] !== m[3].replace(/creature or planeswalker/, 'creatures and planeswalkers').replace(/^(\w+)$/, '$1s'))) return null;
       const n = num(m[2]) ?? 1;
