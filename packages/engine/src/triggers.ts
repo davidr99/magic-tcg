@@ -62,7 +62,7 @@ function occurrences(state: GameState, e: GameEvent): Occurrence[] {
       const item = state.stack.find((x) => x.id === e.stackId);
       const n = (((state.turnFacts ??= {}).cast ??= {})[e.player] ?? 0) + 1;
       state.turnFacts.cast![e.player] = n;
-      return [{ on: 'cast', subject: item?.card, player: e.player, nth: n }];
+      return [{ on: 'cast', subject: item?.card, player: e.player, nth: n }, { on: 'castOrCopy', subject: item?.card, player: e.player }];
     }
     case 'lifeGained': return [{ on: 'gainLife', player: e.player, amount: e.amount }];
     case 'cardsDrawn': {
@@ -71,18 +71,21 @@ function occurrences(state: GameState, e: GameEvent): Occurrence[] {
       return Array.from({ length: e.count }, (_, i) => ({ on: 'draw' as const, player: e.player, nth: before + i + 1 }));
     }
     case 'cardDiscarded': return [{ on: 'discard', player: e.player }];
+    case 'explored': return [{ on: 'explored', subject: e.permanentId, player: e.player }];
+    case 'coinFlipped': return e.won ? [{ on: 'coinWon', player: e.player }] : [];
+    case 'spellCopied': return [{ on: 'castOrCopy', subject: state.stack.find((x) => x.id === e.stackId)?.card, player: e.player }];
     default: return [];
   }
 }
 
-const PLAYER_EVENTS: TriggerEvent[] = ['upkeep', 'endStep', 'beginCombat', 'cast', 'gainLife', 'draw', 'discard', 'youAttack'];
+const PLAYER_EVENTS: TriggerEvent[] = ['upkeep', 'endStep', 'beginCombat', 'cast', 'gainLife', 'draw', 'discard', 'youAttack', 'coinWon', 'castOrCopy'];
 
 function matches(state: GameState, t: TriggerDef, source: Permanent, o: Occurrence): boolean {
   if (t.on !== o.on || (t.nth !== undefined && t.nth !== o.nth)) return false;
   if (PLAYER_EVENTS.includes(t.on)) {
     const want = t.player ?? 'you';
     if (want !== 'any' && (o.player === source.controller) !== (want === 'you')) return false;
-    if (t.on === 'cast' && t.who && isQuery(t.who)) return !!o.subject && cardInZoneMatches(defOf(state, o.subject), parseQuery(t.who));
+    if ((t.on === 'cast' || t.on === 'castOrCopy') && t.who && isQuery(t.who)) return !!o.subject && cardInZoneMatches(defOf(state, o.subject), parseQuery(t.who));
     if (t.on === 'cast' && t.who === 'self') return false;
     return true;
   }
@@ -115,8 +118,12 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
     if (occs.length === 0) continue;
     if (e.type === 'stepChanged' && (e.step === 'end' || e.step === 'upkeep') && state.delayed?.length) {
       const now = state.delayed.filter((d) => (d.at === 'upkeep') === (e.step === 'upkeep'));
-      for (const d of now) queue(state, { controller: d.controller, source: d.source, text: 'Delayed effect', targets: [], chosen: d.targets, effects: d.effects });
+      for (const d of now) queue(state, { controller: d.controller, source: d.source, text: 'Delayed effect', targets: [], chosen: d.targets, effects: d.effects, ...(d.mem ? { mem: d.mem } : {}) });
       state.delayed = state.delayed.filter((d) => !now.includes(d));
+    }
+    if (e.type === 'stepChanged' && e.step === 'upkeep' && state.initiative === e.player) {
+      const mine = state.players[e.player].battlefield[0]?.id ?? state.players[e.player].graveyard[0] ?? state.players[e.player].exile[0] ?? state.players[opponentOf(e.player)].battlefield[0]?.id;
+      if (mine) queue(state, { controller: e.player, source: mine, text: 'You have the initiative: venture into the Undercity', targets: [], chosen: [], effects: [{ kind: 'venture', undercity: true }] });
     }
     if (e.type === 'stepChanged' && e.step === 'end' && state.monarch === e.player) {
       const mine = state.players[e.player].battlefield[0]?.id;
@@ -132,10 +139,20 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
       const together = e.type === 'permanentLeft' && at < i && events.slice(at, i).every((x) => x.type === 'permanentLeft' || x.type === 'creatureDestroyed');
       if (left && (at >= i || together) && !findPermanent(state, id) && (enteredAt.get(id) ?? -1) <= i) present.push(left);
     }
+    // Cards whose ability works from the graveyard.
+    const buried = new Set<Permanent>();
+    for (const p of ['p1', 'p2'] as const) for (const id of state.players[p].graveyard) {
+      if (!defOf(state, id).triggers?.some((t) => t.zone === 'graveyard')) continue;
+      const card: Permanent = { id, owner: p, controller: p, tapped: false, summoningSick: false, enteredTurn: 0, damage: 0, plus1Counters: 0, attachments: [] };
+      buried.add(card);
+      present.push(card);
+    }
     for (const src of present) {
-      const def = defOf(state, src.id);
+      const gone = state.left?.[src.id]?.as;
+      const def = (gone && !findPermanent(state, src.id) ? state.cardDefs[gone] : undefined) ?? defOf(state, src.id);
       if (!def.triggers) continue;
       def.triggers.forEach((t, idx) => {
+        if ((t.zone === 'graveyard') !== buried.has(src)) return;
         const hits = occs.filter((o) => matches(state, t, src, o));
         for (const o of hits) {
           const ctx = { controller: src.controller, sourceId: src.id, targets: [], ...(o.subject ? { subject: o.subject } : {}), amount: o.amount };
@@ -162,7 +179,8 @@ function queue(state: GameState, t: QueuedTrigger): void {
 
 /** Does anything care about the upkeep of `player`? */
 export function hasUpkeepTriggers(state: GameState, player: PlayerId): boolean {
-  if (state.delayed?.some((d) => d.at === 'upkeep')) return true;
+  if (state.delayed?.some((d) => d.at === 'upkeep') || state.initiative === player) return true;
+  if ((['p1', 'p2'] as const).some((p) => state.players[p].graveyard.some((id) => defOf(state, id).triggers?.some((t) => t.zone === 'graveyard' && t.on === 'upkeep')))) return true;
   return (['p1', 'p2'] as const).some((p) => state.players[p].battlefield.some((x) => defOf(state, x.id).triggers?.some((t) => {
     if (t.on !== 'upkeep') return false;
     const want = t.player ?? 'you';
@@ -234,7 +252,7 @@ export function flushTriggers(state: GameState, events: GameEvent[]): boolean {
       id: `s${state.nextStackId++}`, kind: 'ability', controller: t.controller, card: t.source, targets: t.chosen,
       abilityName: `${def.name}: ${t.text}`, effects: t.if ? [{ kind: 'cond', if: t.if, effects: t.effects }] : t.effects, targetKinds: t.targets,
       ...(t.subject ? { subject: t.subject } : {}), ...(t.subjectPlayer ? { subjectPlayer: t.subjectPlayer } : {}),
-      ...(t.amount !== undefined ? { amount: t.amount } : {}),
+      ...(t.amount !== undefined ? { amount: t.amount } : {}), ...(t.mem ? { mem: t.mem } : {}),
     };
     state.stack.push(item);
     events.push({ type: 'abilityTriggered', player: t.controller, permanent: t.source, card: def.id, name: item.abilityName!, targets: t.chosen.filter(Boolean) });

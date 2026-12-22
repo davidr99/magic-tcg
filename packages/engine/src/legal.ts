@@ -1,9 +1,9 @@
 // Legality checks shared by action validation, auto-pass logic, the views and the bot.
 import type {
-  Action, ActivatedAbility, AbilityCost, CardDef, Color, Effect, GameState, Permanent, PlayerId, TargetKind,
+  Action, ActivatedAbility, AbilityCost, CardDef, Color, Effect, GameState, Permanent, PlayerId, StaticEffect, TargetKind,
 } from './types.js';
 import {
-  addCosts, adjustCost, canAttackNow, canBlockNow, canPayMana, checkCond, costWithX, defOf, effectivePower, findPermanent, hasKeyword, hasSubtype, hasX, isCreatureCard,
+  addCosts, adjustCost, canAttackNow, canBlockNow, canPayMana, cardInZoneMatches, checkCond, costWithX, defOf, effectivePower, findPermanent, hasKeyword, hasSubtype, hasX, isCreatureCard,
   isInstantSpeed, isQuery, keywordsOf, manaSources, opponentOf, parseQuery, permMatches, permsMatching, sumStatic, targetCandidates,
 } from './core.js';
 
@@ -36,6 +36,7 @@ export function targetCombos(
   const out: string[][] = [];
   const chosen: string[] = [];
   const differ = kinds.map((k) => isQuery(k) && !!parseQuery(k).diff);
+  const single = kinds.map((k) => isQuery(k) && !!parseQuery(k).one);
   const rec = (i: number): void => {
     if (out.length >= 256) return;
     if (i === lists.length) {
@@ -44,6 +45,7 @@ export function targetCombos(
     }
     for (const id of lists[i]!) {
       if (differ[i] && id !== '' && chosen.includes(id)) continue;
+      if (single[i] && id !== '' && i > 0 && state.players.p1.graveyard.includes(id) !== state.players.p1.graveyard.includes(chosen[0]!)) continue;
       // Leaving out an earlier optional target instead of a later one is the same choice.
       if (differ[i] && id !== '' && i > 0 && chosen[i - 1] === '') continue;
       chosen.push(id);
@@ -85,7 +87,7 @@ export function spellParts(def: CardDef, modes?: readonly number[]): { kinds: Ta
 /** One way to cast a card: chosen X, modes, kicker and flashback, with the resulting mana cost. */
 export interface CastVariant { x?: number; modes?: number[]; kicked?: boolean; flashback?: boolean; cost: string }
 
-function modeSets(def: CardDef): (number[] | undefined)[] {
+export function modeSets(def: CardDef): (number[] | undefined)[] {
   const m = def.cast?.modes;
   if (!m) return [undefined];
   const out: number[][] = [];
@@ -111,12 +113,20 @@ function xValues(state: GameState, player: PlayerId, cost: string, exclude: read
 /** Every affordable way to cast the card from where it is (targets not considered). */
 export function castVariants(state: GameState, player: PlayerId, instanceId: string): CastVariant[] {
   const def = defOf(state, instanceId);
-  const flashback = state.players[player].graveyard.includes(instanceId);
+  const source = playSource(state, player, instanceId);
+  const flashback = !source && state.players[player].graveyard.includes(instanceId);
   const final = (c: string): string => adjustCost(state, player, instanceId, c);
   const help = def.cast?.help;
-  const base = flashback ? def.cast?.flashback : def.manaCost ?? '';
+  // From some places a card may be cast for nothing, or with mana of any type.
+  const plain = source?.free && !(source.zone === 'hand' && hasX(def.manaCost)) ? '' : source?.anyMana ? (def.manaCost ?? '').replace(/\{(?!X|\d)[^}]+\}/g, '{1}') : def.manaCost ?? '';
+  const base = flashback ? def.cast?.flashback : plain;
   if (base === undefined) return [];
   const out: CastVariant[] = [];
+  if (source?.zone === 'graveyard' && def.cast?.flashback) {
+    const cost = def.cast.flashback;
+    const paid: { x?: number; cost: string }[] = hasX(cost) ? xValues(state, player, cost, [], final, help).map((x) => ({ x, cost: final(costWithX(cost, x)) })) : canPayMana(state, player, final(cost), [], help) ? [{ cost: final(cost) }] : [];
+    for (const v of paid) for (const modes of modeSets(def)) out.push({ ...v, ...(modes ? { modes } : {}), flashback: true });
+  }
   // Evoke, dash and the like replace the mana cost; the choice travels as "kicked".
   const alt = !flashback && def.cast?.alt && checkCond(state, def.cast.alt.if, { controller: player, sourceId: instanceId }) ? def.cast.alt.cost : undefined;
   for (const kicked of def.cast?.kicker || alt !== undefined ? [false, true] : [false]) {
@@ -141,7 +151,7 @@ export function totalPower(state: GameState, ids: readonly string[]): number {
 }
 
 /** What may be sacrificed or discarded for a cost, and how many are needed; null when the cost has no such choice. */
-export function costChoices(state: GameState, player: PlayerId, cost: AbilityCost | undefined, card: string): { ids: string[]; count: number; power?: number; zone: 'battlefield' | 'hand'; prompt: string } | null {
+export function costChoices(state: GameState, player: PlayerId, cost: AbilityCost | undefined, card: string): { ids: string[]; count: number; power?: number; zone: 'battlefield' | 'hand' | 'graveyard'; prompt: string } | null {
   if (cost?.crew !== undefined) {
     const ids = state.players[player].battlefield.filter((x) => x.id !== card && !x.tapped && defOf(state, x.id).cardTypes.includes('creature')).map((x) => x.id);
     return { ids, count: 1, power: cost.crew, zone: 'battlefield', prompt: `Crew ${cost.crew}: tap creatures with total power ${cost.crew} or more (choose none to cancel).` };
@@ -150,8 +160,18 @@ export function costChoices(state: GameState, player: PlayerId, cost: AbilityCos
     const ids = permsMatching(state, cost.sac.q, player, card).filter((x) => x.controller === player).map((x) => x.id);
     return { ids, count: cost.sac.count, zone: 'battlefield', prompt: `Sacrifice ${cost.sac.count === 1 ? 'a permanent' : `${cost.sac.count} permanents`} to pay the cost (choose none to cancel).` };
   }
+  if (cost?.bounce) {
+    const ids = permsMatching(state, cost.bounce.q, player, card).filter((x) => x.controller === player).map((x) => x.id);
+    return { ids, count: cost.bounce.count, zone: 'battlefield', prompt: cost.bounce.exile ? 'Exile a permanent to pay the cost (choose none to cancel).' : `Return ${cost.bounce.count === 1 ? 'a permanent' : `${cost.bounce.count} permanents`} to its owner's hand to pay the cost (choose none to cancel).` };
+  }
+  if (cost?.exileCards) {
+    const q = parseQuery(cost.exileCards.q);
+    const ids = state.players[player].graveyard.filter((id) => !(id === card) && cardInZoneMatches(defOf(state, id), q));
+    return { ids, count: cost.exileCards.count, zone: 'graveyard', prompt: `Exile ${cost.exileCards.count === 1 ? 'a card' : `${cost.exileCards.count} cards`} from your graveyard to pay the cost (choose none to cancel).` };
+  }
   if (cost?.discard) {
-    const ids = state.players[player].hand.filter((id) => id !== card);
+    const want = cost.discardQ ? parseQuery(cost.discardQ) : null;
+    const ids = state.players[player].hand.filter((id) => id !== card && (!want || cardInZoneMatches(defOf(state, id), want)));
     return { ids, count: cost.discard, zone: 'hand', prompt: `Discard ${cost.discard === 1 ? 'a card' : `${cost.discard} cards`} to pay the cost (choose none to cancel).` };
   }
   return null;
@@ -162,7 +182,7 @@ export function isManaAbility(a: ActivatedAbility): boolean {
   return a.effects[0]?.kind === 'addMana' && !a.targets?.length;
 }
 
-function costBlockReason(state: GameState, player: PlayerId, cost: AbilityCost | undefined, card: string): string | null {
+export function costBlockReason(state: GameState, player: PlayerId, cost: AbilityCost | undefined, card: string): string | null {
   if (cost?.energy && (state.players[player].energy ?? 0) < cost.energy) return 'Not enough energy';
   if (cost?.counter) {
     const perm = findPermanent(state, card)?.perm;
@@ -172,7 +192,7 @@ function costBlockReason(state: GameState, player: PlayerId, cost: AbilityCost |
   if (cost?.life && state.players[player].life < cost.life) return 'Not enough life';
   const need = costChoices(state, player, cost, card);
   if (need?.power !== undefined && totalPower(state, need.ids) < need.power) return 'Not enough power to crew';
-  if (need && need.ids.length < need.count) return need.zone === 'hand' ? 'Not enough cards to discard' : 'Nothing to sacrifice';
+  if (need && need.ids.length < need.count) return need.zone === 'hand' ? 'Not enough cards to discard' : need.zone === 'graveyard' ? 'Not enough cards in your graveyard' : cost?.bounce ? 'Nothing to return' : 'Nothing to sacrifice';
   return null;
 }
 
@@ -185,8 +205,51 @@ export function castTargetCombos(state: GameState, player: PlayerId, def: CardDe
 /** Returns null if `player` may cast the card in hand right now, else a readable reason. */
 /** Cards in hand, and exiled cards an effect lets the player play. */
 export function inHandOrPlayable(state: GameState, player: PlayerId, id: string): boolean {
+  return playSource(state, player, id) !== null;
+}
+
+/** Where `player` may play or cast this card from, and on what terms (flashback aside). */
+export interface PlaySource { zone: 'hand' | 'exile' | 'graveyard' | 'library'; owner: PlayerId; free?: boolean; anyMana?: boolean; exileAfter?: boolean; castOnly?: boolean; via?: string }
+export function playSource(state: GameState, player: PlayerId, id: string): PlaySource | null {
   const ps = state.players[player];
-  return ps.hand.includes(id) || (ps.exile.includes(id) && !!ps.playable?.some((x) => x.id === id));
+  const zone = ps.hand.includes(id) ? 'hand' : ps.graveyard.includes(id) ? 'graveyard' : ps.library[0] === id ? 'library' : null;
+  if (!zone) {
+    const entry = ps.playable?.find((x) => x.id === id);
+    if (!entry) return ps.exile.includes(id) && castsSelf(state, player, id, 'exile') ? { zone: 'exile', owner: player, castOnly: true } : null;
+    const owner = (['p1', 'p2'] as const).find((p) => state.players[p].exile.includes(id));
+    if (!owner) return null;
+    return { zone: 'exile', owner, ...(entry.free ? { free: true } : {}), ...(entry.anyMana ? { anyMana: true } : {}), ...(entry.exileAfter ? { exileAfter: true } : {}), ...(entry.castOnly ? { castOnly: true } : {}) };
+  }
+  const from = zone === 'library' ? 'top' : zone;
+  for (const { st, id: via } of playFromStatics(state, player)) {
+    if (st.zone !== from || !cardInZoneMatches(defOf(state, id), parseQuery(st.q))) continue;
+    if (st.oncePerTurn && state.activePlayer !== player) continue;
+    if (st.oncePerTurn && state.turnFacts?.playedFrom?.includes(via)) continue;
+    if (!checkCond(state, st.if, { controller: player, sourceId: via })) continue;
+    return { zone, owner: player, ...(st.free ? { free: true } : {}), ...(st.exileAfter ? { exileAfter: true } : {}), ...(st.oncePerTurn ? { via } : {}) };
+  }
+  if (zone === 'graveyard' && castsSelf(state, player, id, 'graveyard')) return { zone, owner: player, castOnly: true };
+  return zone === 'hand' ? { zone, owner: player } : null;
+}
+
+const castsSelf = (state: GameState, player: PlayerId, id: string, zone: 'graveyard' | 'exile'): boolean => !!defOf(state, id).static?.some((s) => s.kind === 'castSelf' && s.zone === zone && checkCond(state, s.if, { controller: player, sourceId: id }));
+
+function playFromStatics(state: GameState, player: PlayerId): { st: Extract<StaticEffect, { kind: 'playFrom' }>; id: string }[] {
+  const out: { st: Extract<StaticEffect, { kind: 'playFrom' }>; id: string }[] = [];
+  for (const perm of state.players[player].battlefield) for (const st of defOf(state, perm.id).static ?? []) if (st.kind === 'playFrom') out.push({ st, id: perm.id });
+  return out;
+}
+
+/** Cards outside the hand that `player` may currently play or cast. */
+export function playableElsewhere(state: GameState, player: PlayerId): string[] {
+  const ps = state.players[player];
+  const ids = (ps.playable ?? []).map((x) => x.id);
+  const zones = new Set(playFromStatics(state, player).map((x) => x.st.zone));
+  if (zones.has('graveyard')) ids.push(...ps.graveyard);
+  else ids.push(...ps.graveyard.filter((id) => castsSelf(state, player, id, 'graveyard')));
+  ids.push(...ps.exile.filter((id) => castsSelf(state, player, id, 'exile')));
+  if (zones.has('top') && ps.library[0]) ids.push(ps.library[0]);
+  return [...new Set(ids)].filter((id) => playSource(state, player, id) !== null);
 }
 
 export function castBlockReason(state: GameState, player: PlayerId, instanceId: string, requirePriority = true): string | null {
@@ -221,6 +284,7 @@ export function playLandBlockReason(state: GameState, player: PlayerId, instance
   if (!inHandOrPlayable(state, player, instanceId)) return 'That card is not in your hand';
   const def = defOf(state, instanceId);
   if (!def.cardTypes.includes('land')) return 'That card is not a land';
+  if (playSource(state, player, instanceId)?.castOnly) return 'You may cast that card, not play it';
   if (state.players[player].landsPlayedThisTurn >= 1 + sumStatic(state, player, 'extraLand')) return 'You have already played a land this turn';
   return null;
 }
@@ -247,6 +311,7 @@ export function activationBlockReason(state: GameState, player: PlayerId, permId
     if (state.stack.length > 0) return 'You can only activate this when the stack is empty';
   }
   const cost = ability.cost;
+  if (cost.discardRandom && state.players[player].hand.length < cost.discardRandom) return 'Not enough cards to discard';
   if (cost.tap && perm) {
     if (perm.tapped) return 'This permanent is already tapped';
     if (isCreatureCard(def) && perm.summoningSick && !hasKeyword(state, perm, 'haste')) return 'This creature has summoning sickness';
@@ -281,7 +346,7 @@ export function abilitySources(state: GameState, player: PlayerId): string[] {
 
 export function castableCards(state: GameState, player: PlayerId): string[] {
   const ps = state.players[player];
-  return [...ps.hand, ...(ps.playable ?? []).map((x) => x.id).filter((id) => ps.exile.includes(id)), ...ps.graveyard.filter((id) => defOf(state, id).cast?.flashback !== undefined)];
+  return [...new Set([...ps.hand, ...playableElsewhere(state, player), ...ps.graveyard.filter((id) => defOf(state, id).cast?.flashback !== undefined)])];
 }
 
 /** Does `player` (who currently has priority) have any instant-speed spell or ability to use? */

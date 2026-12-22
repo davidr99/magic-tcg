@@ -58,7 +58,7 @@ export function addPermanent(state: GameState, player: PlayerId, nameOrId: strin
 
 export function freshGame(opts: ScenarioOptions = {}, seed = 12345): GameState {
   const mountains = Array(60).fill(CURATED_IDS['Mountain']!);
-  const { state } = createGame({ cards: ALL_CARDS, skipDeckValidation: true, skipMulligans: true, firstPlayer: opts.active ?? 'p1', turnLimit: 80 }, [mountains, mountains], seed);
+  const { state } = createGame({ cards: [CARDS_BY_ID[CURATED_IDS['Mountain']!]!], skipDeckValidation: true, skipMulligans: true, firstPlayer: opts.active ?? 'p1', turnLimit: 80 }, [mountains, mountains], seed);
   // Reset to a controlled main phase.
   const active = opts.active ?? 'p1';
   state.phase = 'play';

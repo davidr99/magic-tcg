@@ -1,6 +1,8 @@
 // Clause-by-clause rules text parser. Turns oracle text into engine data, and returns null as soon
 // as any part of the text is not understood, so a converted card never silently loses an ability.
 
+import { makeZones } from './parser-zones.mjs';
+
 const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 const N = '(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\\d+)';
 const num = (w) => (/^\d+$/.test(w) ? Number(w) : NUM[w] ?? null);
@@ -99,7 +101,8 @@ export function makeParser(subtypes) {
   }
 
   /** A number read from the game: "the number of ...", "its power". */
-  function amount(text, env) {
+  function amount(text, env) { return amountOne(text, env) ?? zones.amount(text.trim(), env); }
+  function amountOne(text, env) {
     const s = text.trim();
     let m;
     if (/^x$/.test(s)) return env.hasX ? { n: 'x' } : null;
@@ -116,7 +119,8 @@ export function makeParser(subtypes) {
     }
     return null;
   }
-  const each = (text) => { // "for each creature you control"
+  const each = (text, env) => eachOne(text) ?? zones.each(text.trim(), env);
+  const eachOne = (text) => { // "for each creature you control"
     const s = text.trim();
     let m;
     if (/^card in your hand$/.test(s)) return { n: 'hand', who: 'you' };
@@ -151,6 +155,7 @@ export function makeParser(subtypes) {
     let m;
     if (/^(?:~|this)$/.test(s)) { if (!env.permanent) return null; env.it = 'self'; env.itKind = 'perm'; return 'self'; }
     if (/^(?:it|that creature|that permanent|that artifact|that land|the creature)$/.test(s)) return env.itKind === 'perm' ? env.it : null;
+    if (/^(?:them|they|those creatures|those permanents|those tokens|the tokens|that token|the token|those lands)$/.test(s) && env.it === 'mem') return env.itKind === 'perm' ? 'mem' : null;
     if (/^(?:enchanted|equipped) (?:creature|permanent|land|artifact)$/.test(s)) return env.permanent ? 'attachedTo' : null;
     if ((m = s.match(/^up to one (other |another )?target (.+)$/)) && (!env.trigger || env.targets.length)) {
       if (m[1] && !env.targets.length && !env.permanent) return null;
@@ -193,8 +198,10 @@ export function makeParser(subtypes) {
       env.itKind = 'player';
       return set(`chosen${env.targets.length - 1}`);
     }
+    if (s === 'defending player') return env.trigger && env.it === 'self' && ['attacks', 'becomesBlocked', 'attacksAlone'].includes(env.on) ? set('opponent') : null;
+    if (s === "that spell's controller") return env.it === 'chosen0' && env.itKind === 'spell' ? set('controllerOf0') : null;
     if (s === 'that player') return env.who ?? (env.trigger ? env.eventPlayer ?? null : null);
-    if (/^(?:its|that creature's|that permanent's|that spell's) controller$/.test(s)) {
+    if (/^(?:its|that creature's|that permanent's|that spell's|that land's|that artifact's|that enchantment's) controller$/.test(s)) {
       if (env.it === 'chosen0' || env.it === 'chosen1') return s.includes('spell') ? null : set(`controllerOf${env.it.slice(6)}`);
       if (env.it === 'subject') return set('controllerOfSubject');
       return null;
@@ -248,10 +255,21 @@ export function makeParser(subtypes) {
     return out;
   }
 
+  // Texts already found unreadable on this card, so that trying every way to split a sentence stays quick.
+  const failed = new Set();
+  const failKey = (what, text, env) => `${what}|${text}|${JSON.stringify(env)}`;
+
   /** One clause. Returns effects or null; may add targets to env. */
   function clause(text, env) {
-    if (/\b(?:two|three) (?:other )?target /.test(text) && !/^you may /.test(text)) return multi(text.trim().replace(/^then /, ''), env);
-    return clauseOne(text, env);
+    const key = failKey('c', text, env);
+    if (failed.has(key)) return null;
+    const before = snapshot(env);
+    const tries = [() => (/\b(?:two|three) (?:other )?target /.test(text) && !/^you may /.test(text) ? multi(text.trim().replace(/^then /, ''), env) : clauseOne(text, env)), () => zones.clause(text, env)];
+    // Choosing no card is already a way to decline "you may put a card ...".
+    if (/^(?:then )?you may /.test(text.trim())) tries.reverse();
+    for (const go of tries) { const e = go(); if (e) return e; restore(env, before); }
+    failed.add(key);
+    return null;
   }
 
   function clauseOne(text, env) {
@@ -269,7 +287,7 @@ export function makeParser(subtypes) {
       return JSON.parse(JSON.stringify(effs).replaceAll('{"n":"x"}', JSON.stringify(per)));
     }
     if ((m = s.match(/^(.+) for each (.+)$/)) && !/^(?:search|look)/.test(s)) {
-      const per = each(m[2]);
+      const per = each(m[2], env);
       if (!per) return null;
       const effs = clause(m[1], env);
       if (!effs || effs.length !== 1 || effs[0].per || !['damage', 'pump', 'addCounters', 'draw', 'gainLife', 'loseLife', 'mill', 'createTokens', 'namedToken', 'counterUnlessPay', 'addMana'].includes(effs[0].kind)) return null;
@@ -301,7 +319,7 @@ export function makeParser(subtypes) {
         if (/^any target$/.test(t)) return addTarget(env, 'anyTarget');
         if (/^target creature or player$/.test(t)) return addTarget(env, 'anyTarget');
         if (/^any other target$/.test(t)) return null;
-        if (/^target (?:player|opponent)(?: or planeswalker)?$/.test(t) || /^(?:you|that player|each player|each opponent|its controller|that creature's controller)$/.test(t)) return player(t, env);
+        if (/^target (?:player|opponent)(?: or planeswalker)?$/.test(t) || /^(?:you|that player|each player|each opponent|its controller|that creature's controller|that (?:land|artifact|enchantment|permanent)'s controller|defending player)$/.test(t)) return player(t, env);
         return obj(t.replace(/^that player or .*$/, ''), env);
       };
       if (two) {
@@ -346,7 +364,8 @@ export function makeParser(subtypes) {
         if (!q) return null;
         t = addTarget(env, query({ ...q, ...(tg[1] ? { oth: true } : {}), ...(/^up to/.test(m[1]) ? { opt: true } : {}), ctl: 'you' }));
         if (!t) return null;
-        env.itKind = 'card';
+        env.itKind = m[2] === 'the battlefield' ? 'perm' : 'card';
+        env.mine = m[2] === 'the battlefield';
       }
       return [{ kind: 'fromGraveyard', target: t, to: m[2] === 'your hand' ? 'hand' : 'battlefield', ...(m[3] ? { tapped: true } : {}) }];
     }
@@ -355,7 +374,8 @@ export function makeParser(subtypes) {
       if (!q) return null;
       const t = addTarget(env, query({ ...q, ...(m[2] === 'your' ? { ctl: 'you' } : m[2] === 'a' ? {} : { ctl: 'opp' }) }));
       if (!t) return null;
-      env.itKind = 'card';
+      env.itKind = 'perm';
+      env.mine = true;
       return [{ kind: 'fromGraveyard', target: t, to: 'battlefield' }];
     }
     if ((m = s.match(/^put target (.+?) from your graveyard on (top|the bottom) of your library$/))) {
@@ -372,7 +392,8 @@ export function makeParser(subtypes) {
     }
     if ((m = s.match(/^return (.+?) to (?:its owner's hand|their owners' hands|their owner's hand)$/))) {
       const o = obj(m[1], env);
-      return o && !(o === 'self' && env.selfGone) ? [{ kind: 'returnToHand', target: o }] : null;
+      // An Aura is in the graveyard by now when what it enchanted has died.
+      return o && !(o === 'self' && env.selfGone) ? [{ kind: 'returnToHand', target: o }, ...(o === 'self' && env.hostGone ? [{ kind: 'fromGraveyard', target: 'self', to: 'hand' }] : [])] : null;
     }
     if ((m = s.match(/^put (.+?) on (?:the )?(top|bottom) of (?:its|their) owner's library$/))) { const o = obj(m[1], env, { group: false }); return o ? [{ kind: 'toLibrary', target: o, ...(m[2] === 'top' ? { top: true } : {}) }] : null; }
     if ((m = s.match(/^(?:its|that .+?'s) owner shuffles it into their library$/))) return env.itKind === 'perm' && env.it ? [{ kind: 'toLibrary', target: env.it, shuffle: true }] : null;
@@ -453,7 +474,7 @@ export function makeParser(subtypes) {
     if (/^take an extra turn after this one$/.test(s)) return [{ kind: 'extraTurn' }];
     if ((m = s.match(/^put a stun counter on (.+)$/))) { const o = obj(m[1], env); return o ? [{ kind: 'tap', target: o, stun: true }] : null; }
     // --- cards and life -------------------------------------------------
-    const P = "(?:(you|each player|each opponent|target player|target opponent|that player|its controller|that creature's controller|that permanent's controller) )?(?:may )?";
+    const P = "(?:(you|each player|each opponent|target player|target opponent|that player|its controller|that creature's controller|that permanent's controller|that (?:land|artifact|enchantment|spell)'s controller|defending player) )?(?:may )?";
     const who = (w, third) => (w ? player(w, env) : third ? env.who ?? null : 'you');
     if (!/ may /.test(` ${s} `)) {
       if ((m = s.match(new RegExp(`^${P}(draws?) (${N}|x|that many) (?:additional )?cards?$`)))) {
@@ -540,6 +561,8 @@ export function makeParser(subtypes) {
 
   /** A sentence: one clause, or several joined by "and" / "then". */
   function parseSentence(text, env) {
+    const key = failKey('s', text, env);
+    if (failed.has(key)) return null;
     const before = snapshot(env);
     const whole = clause(text, env);
     if (whole) return whole;
@@ -563,6 +586,7 @@ export function makeParser(subtypes) {
         at = text.indexOf(sep, at + 1);
       }
     }
+    failed.add(key);
     return null;
   }
 
@@ -591,12 +615,22 @@ export function makeParser(subtypes) {
     if ((m = s.match(/^you control no (.+)$/))) { const q = noun(m[1]); return q ? { k: 'count', q: query({ ...q, ctl: 'you' }), max: 0 } : null; }
     if ((m = s.match(/^you control (an?|another) (.+)$/))) { const q = noun((m[1] === 'another' ? 'other ' : '') + m[2]); return q ? { k: 'count', q: query({ ...q, ctl: 'you' }), min: 1 } : null; }
     if ((m = s.match(/^an opponent controls an? (.+)$/))) { const q = noun(m[1]); return q ? { k: 'count', q: query({ ...q, ctl: 'opp' }), min: 1 } : null; }
-    return null;
+    return zones.condition(s, env ?? {});
   }
 
   /** A whole effect: sentences, with the few patterns that span more than one. */
   function effects(text, env) {
+    const table = zones.table(text, env);
+    if (table !== undefined) return table;
+    const before = snapshot(env);
+    for (const zoned of [false, true]) { const e = effectsOne(text, env, zoned); if (e) return e; restore(env, before); }
+    return null;
+  }
+  /** `zoned`: read with the zone patterns first, instead of the fixed patterns below. */
+  function effectsOne(text, env, zoned) {
     let s = text.trim().replace(/\.$/, '');
+    const whole = s;
+    if (zoned) s = '';
     let m;
     const out = [];
     const rest = (t) => { if (!t) return true; const e = effects(t, env); if (!e) return false; out.push(...e); return true; };
@@ -661,9 +695,15 @@ export function makeParser(subtypes) {
       out.push({ kind: 'handPick', player: p, ...(Object.keys(q).length ? { q: query(q) } : {}), ...(m[3].startsWith('exile') ? { exile: true } : {}) });
       return rest(m[4]) ? out : null;
     }
-    const list = s.split(/\.\s+/);
+    const list = whole.split(/\.\s+/);
+    let skip = 0;
     const cantTrip = (line) => env.many && /\b(?:it|that creature|they|them|those creatures)\b/.test(line);
-    for (const line of list) {
+    for (const [at, line] of list.entries()) {
+      if (skip > 0) { skip--; continue; }
+      // "You may ... If you do, ..." after other sentences.
+      if (zoned && at > 0 && /^(?:then )?you may /.test(line) && /^(?:if|when) you do, /.test(list[at + 1] ?? '')) return rest(list.slice(at).join('. ').replace(/^then /, '')) ? out : null;
+      const z = zoned && zones.multi(list.slice(at), env, out);
+      if (z) { out.push(...z.effects); skip = z.used - 1; continue; }
       const prev = out[out.length - 1];
       if (/^(?:those creatures|they|those permanents) don't untap during their controllers?'?s? next untap steps?$/.test(line)) { if (!env.many || !out.length || out.some((e) => e.kind !== 'tap')) return null; for (const e of out) e.stun = true; continue; }
       if (cantTrip(line)) return null;
@@ -698,7 +738,8 @@ export function makeParser(subtypes) {
         continue;
       }
       const e = parseSentence(line, env);
-      if (!e) return null;
+      if (!e) parser.stuckAt = line;
+      if (!e) return zoned && at > 0 && rest(list.slice(at).join('. ')) ? out : null;
       out.push(...e);
     }
     return out.length ? out : null;
@@ -709,6 +750,8 @@ export function makeParser(subtypes) {
   // -------------------------------------------------------------------------
   /** Returns the engine events a trigger phrase stands for, plus how pronouns resolve. */
   function eventOf(text) {
+    const own = zones.eventOf(text.trim());
+    if (own) return own;
     const s = text.trim().replace(/a player or planeswalker$/, 'a player').replace(/^~ and at least two other creatures attack$/, '~ attacks with two others');
     let m;
     const self = (on, extra = {}) => ({ on, who: 'self', it: 'self', ...extra });
@@ -765,7 +808,8 @@ export function makeParser(subtypes) {
   function envFor(ev, base) {
     return {
       targets: [], trigger: true, permanent: true, it: ev.it, itKind: ev.it ? 'perm' : undefined, cardName: base.cardName, equipment: base.equipment, vehicle: base.vehicle, hasX: base.hasX && ev.on === 'enters' && ev.who === 'self',
-      eventPlayer: ev.eventPlayer, eventAmount: ev.eventAmount, selfGone: ev.selfGone || ev.left, subjectGone: ev.subjectGone,
+      eventPlayer: ev.eventPlayer, eventAmount: ev.eventAmount, selfGone: ev.selfGone || ev.left, subjectGone: ev.subjectGone, hostGone: ev.who === 'attachedTo' && ev.on === 'dies',
+      on: ev.on, left: ev.left, subjectMine: /"ctl":"you"/.test(ev.who ?? ''),
     };
   }
 
@@ -798,7 +842,14 @@ export function makeParser(subtypes) {
           continue;
         }
         if (bullets.length) return null;
-        const effs = effects(t, env);
+        let effs = effects(t, env);
+        if (!effs && /~ from your graveyard|~ is in your graveyard/.test(text) && ev.who !== 'self') {
+          // It works while the card is in the graveyard.
+          for (const k of Object.keys(env)) delete env[k];
+          Object.assign(env, envFor(ev, base), { permanent: false, fromGraveyard: true }, ev.it === 'self' ? { it: undefined, itKind: undefined } : {});
+          effs = effects(t, env);
+          def.zone = 'graveyard';
+        }
         if (!effs) return null;
         out.push({ ...def, ...(env.targets.length ? { targets: env.targets } : {}), ...(env.upTo ? { upTo: true } : {}), effects: effs });
       }
@@ -829,7 +880,7 @@ export function makeParser(subtypes) {
         const q = noun((m[1] === 'another' ? 'other ' : '') + m[3]);
         if (!q || cost.discard || cost.sac) return null;
         cost.sac = { q: query({ ...q, ctl: 'you' }), count: m[1] === 'another' ? 1 : num(m[2]) };
-      } else return null;
+      } else if (!zones.costPart(p, cost)) return null;
     }
     return { cost, zone };
   }
@@ -891,7 +942,7 @@ export function makeParser(subtypes) {
     if (!effs || env.upTo) return null;
     if (env.hasX && !JSON.stringify(effs).includes('{"n":"x"}')) return null;
     // Damage from a card that is not on the battlefield still names its source; abilities returning it must not have moved it first.
-    if (c.cost.exileSelf && JSON.stringify(effs).includes('"self"')) return null;
+    if ((c.cost.exileSelf || c.cost.returnSelf) && JSON.stringify(effs).includes('"self"')) return null;
     return { ability: { name: pretty(body, base), cost: c.cost, ...(env.targets.length ? { targets: env.targets } : {}), effects: effs, ...flags, ...(c.zone ? { zone: c.zone } : {}) } };
   }
 
@@ -903,7 +954,7 @@ export function makeParser(subtypes) {
     let m;
     let cond;
     if ((m = s.match(/^during your turn, (.+)$/))) { cond = { k: 'yourTurn' }; s = m[1]; } else if ((m = s.match(/^during turns other than yours, (.+)$/))) { cond = { k: 'not', c: { k: 'yourTurn' } }; s = m[1]; } else if ((m = s.match(/^as long as (.+?), (.+)$/))) { cond = condition(m[1], {}); if (!cond) return null; s = m[2]; } else if ((m = s.match(/^(.+) as long as (.+)$/))) { cond = condition(m[2], {}); if (!cond) return null; s = m[1]; }
-    if (cond && /kicked|died|attacked/.test(JSON.stringify(cond))) return null;
+    if (cond && /kicked|died|attacked|inGraveyard/.test(JSON.stringify(cond))) return null;
     if ((m = s.match(/^(.+?) spells (you cast|your opponents cast|cast)? ?cost \{(\d+)\} (less|more) to cast$/)) || (m = s.match(/^()spells (you cast|your opponents cast) cost \{(\d+)\} (less|more) to cast$/))) {
       const q = m[1] === '' || m[1] === 'all' ? {} : noun(`${m[1].replace(/ and /, ' or ')} spells`, { zone: 'stack' });
       if (!q) return null;
@@ -943,7 +994,7 @@ export function makeParser(subtypes) {
       const to = subject(s.slice(0, -words.length - 1));
       return to ? out({ to, keywords }) : null;
     }
-    return null;
+    return zones.statics(s, cond, base);
   }
 
   // -------------------------------------------------------------------------
@@ -1051,7 +1102,9 @@ export function makeParser(subtypes) {
     for (const n of [...new Set(names)].sort((a, b) => b.length - a.length)) text = text.replace(new RegExp(`(?<![A-Za-z])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z])`, 'g'), '~');
     text = text.toLowerCase().replace(/\bthis (?:creature|artifact|land|enchantment|aura|equipment|permanent|card|vehicle|spacecraft|saga|token)\b/g, '~').replace(/[ \t]+/g, ' ').replace(/ +([.,])/g, '$1').replace(/\benters the battlefield\b/g, 'enters');
     if (spell) text = text.replace(/\bthis spell deals\b/g, '~ deals').replace(/\bthis spell was kicked\b/g, '~ was kicked');
-    const lines = text.split('\n').map((l) => l.trim().replace(new RegExp(`^(?:${ABILITY_WORDS}) — `), '')).filter((l) => l && l !== '.');
+    parser.cardName = card.name.toLowerCase();
+    failed.clear();
+    const lines = zones.joinRows(text.split('\n').map((l) => l.trim().replace(new RegExp(`^(?:${ABILITY_WORDS}) — `), '')).filter((l) => l && l !== '.'));
 
     const def = { ...meta, keywords: [] };
     const env = { targets: [], permanent: false, cardName: card.name, hasX: base.hasX };
@@ -1078,7 +1131,7 @@ export function makeParser(subtypes) {
       let m;
       if ((m = bare.match(/^as an additional cost to cast this spell, (.+)$/))) {
         const c = costOf(m[1]);
-        if (!c || c.zone || c.cost.mana || c.cost.tap || c.cost.sacrifice) return null;
+        if (!c || c.zone || c.cost.mana || c.cost.tap || c.cost.sacrifice || c.cost.exileSelf || c.cost.returnSelf) return null;
         (def.cast ??= {}).additional = c.cost;
         continue;
       }
@@ -1130,6 +1183,7 @@ export function makeParser(subtypes) {
       if (/^~ can't be blocked$/.test(bare) && creature) { def.keywords.push('unblockable'); continue; }
       if (/^~ can't block$/.test(bare) && creature) { def.keywords.push('cantBlock'); continue; }
       if (/^~ doesn't untap during your untap step$/.test(bare)) { def.keywords.push('doesntUntap'); continue; }
+      if (!bullets.length && zones.line(bare, def, base)) continue;
       const t = trigger(line, bullets, base);
       if (t) { (def.triggers ??= []).push(...t); continue; }
       if (bullets.length) return null;
@@ -1170,12 +1224,18 @@ export function makeParser(subtypes) {
       def.power ??= 0;
       def.toughness ??= 0;
     }
+    if (!zones.linkUp(def, spell)) return null;
     def.keywords = [...new Set(def.keywords)];
     def.autoConverted = true;
     void ctlFix;
     return def;
   }
 
-  const parser = { convert, noun, effects, statics, rejected: null };
+  const scaled = (text, per, env) => {
+    const e = clause(text, env);
+    return e?.length === 1 && !e[0].per && ['damage', 'pump', 'addCounters', 'draw', 'gainLife', 'loseLife', 'mill', 'createTokens', 'namedToken', 'copyToken'].includes(e[0].kind) && !(e[0].kind === 'pump' && e[0].keywords) ? [{ ...e[0], per }] : null;
+  };
+  const zones = makeZones({ num, query, N, COUNTERS, COLORS, singular, noun, obj, player, addTarget, amount, each, clause, parseSentence, effects, condition, sentence, keywordList, scaled, selfName: () => parser.cardName });
+  const parser = { convert, noun, effects, statics, rejected: null, cardName: '' };
   return parser;
 }

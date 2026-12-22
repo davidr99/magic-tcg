@@ -43,7 +43,7 @@ function matching(q: Query): CardDef {
   const power = q.pmin ?? Math.min(q.pmax ?? 2, 2);
   const toughness = q.tmin ?? Math.min(q.tmax ?? 3, 3);
   return {
-    id: `t${made++}`, name: 'Test Object', manaCost: mv ? `{${mv}}` : '{0}', manaValue: mv, colors: [...colors], typeLine: 'Test', cardTypes: [...cardTypes], supertypes: q.sup ?? [],
+    id: `t${made++}`, name: q.nm?.[0] ?? 'Test Object', manaCost: mv ? `{${mv}}` : '{0}', manaValue: mv, colors: [...colors], typeLine: 'Test', cardTypes: [...cardTypes], supertypes: q.sup ?? [],
     subtypes: q.st ? [q.st[0]!] : [], keywords: q.k ? [q.k] : [], oracleText: '', power, toughness,
     ...(spellish && !cardTypes.includes('creature') ? { spellEffects: [{ kind: 'gainLife', player: 'you', amount: 1 }] } : {}),
   } as CardDef;
@@ -75,13 +75,18 @@ export function world(def: CardDef): GameState {
     }
     if (q.atk || q.blk) {
       // Something is fighting: attack with our match, blocked by theirs.
-      const mine = board(s, 'p1', matching(q), { tapped: q.tap === true });
+      const mine = board(s, 'p1', matching(q), { tapped: q.tap === true, ...(q.tok ? { isToken: true } : {}) });
       const theirs = board(s, 'p2', matching(q), { tapped: q.tap === true });
       s.combat ??= { attackers: [], blocks: {}, blocksDeclared: true, damageDone: true } as unknown as NonNullable<GameState['combat']>;
-      s.combat.attackers.push(mine);
+      s.combat.attackers.push(q.ctl === 'opp' ? theirs : mine);
       s.combat.blocks[theirs] = mine;
       s.combat.blocks[board(s, 'p1', matching(q))] = board(s, 'p2', matching(q), { tapped: q.tap === true });
     }
+  }
+  // Costs paid with certain cards from the hand or graveyard.
+  for (const c of [def.cast?.additional, ...(def.activated ?? []).map((a) => a.cost)]) {
+    for (let i = 0; i < 3; i++) if (c?.discardQ) s.players.p1.hand.push(put(s, matching(parseQuery(c.discardQ))));
+    for (let i = 0; i < (c?.exileCards?.count ?? 0); i++) s.players.p1.graveyard.push(put(s, matching(parseQuery(c!.exileCards!.q))));
   }
   return s;
 }
@@ -118,16 +123,18 @@ const isSpell = (def: CardDef): boolean => def.cardTypes.some((t) => t === 'inst
 function setTurn(s: GameState, def: CardDef, wantsStack: boolean): GameState {
   if (!wantsStack) return s;
   // Give a counterspell something to counter: the opponent casts a matching spell on their own turn.
-  s.activePlayer = 'p2';
-  s.priority = 'p2';
-  s.combat = null;
   const q = queriesOf(def).find((x) => x.z === 'stack');
+  // (Or we do, when it has to be our own.)
+  const caster: PlayerId = q?.ctl === 'you' ? 'p1' : 'p2';
+  s.activePlayer = caster;
+  s.priority = caster;
+  s.combat = null;
   const id = put(s, q ? matching(q) : VANILLA[0]!);
-  s.players.p2.hand.push(id);
+  s.players[caster].hand.push(id);
   const legacy = (def.targets ?? []).some((t) => t.kind === 'noncreatureSpell');
   const use = legacy ? put(s, VANILLA[1]!) : id;
   if (legacy) s.players.p2.hand.push(use);
-  s = apply(s, 'p2', getLegalActions(s, 'p2').find((a) => a.type === 'castSpell' && a.card === use)!);
+  s = apply(s, caster, getLegalActions(s, caster).find((a) => a.type === 'castSpell' && a.card === use)!);
   if (s.pending) s = settleAll(s, true);
   s.priority = 'p1';
   return s;

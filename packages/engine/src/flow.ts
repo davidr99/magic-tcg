@@ -10,6 +10,7 @@ import {
 } from './effects.js';
 import { blockerBlockReason, hasInstantActions, hasPossibleBlockers, possibleAttackers, spellParts } from './legal.js';
 import { collectTriggers, flushTriggers, hasUpkeepTriggers } from './triggers.js';
+import { rememberSpell } from './zones.js';
 
 function emit(events: GameEvent[], e: GameEvent): void {
   events.push(e);
@@ -193,6 +194,10 @@ export function beginNextTurn(state: GameState, events: GameEvent[]): void {
     delete perm.abilityUses;
   }
   for (const perm of state.players[opponentOf(p)].battlefield) delete perm.abilityUses;
+  for (const q of ['p1', 'p2'] as const) for (const perm of state.players[q].battlefield) {
+    if (!perm.modifiers?.some((m) => m.expires === 'nextTurn' && m.by === p)) continue;
+    perm.modifiers = perm.modifiers.filter((m) => m.expires !== 'nextTurn' || m.by !== p);
+  }
   ps.landsPlayedThisTurn = 0;
   state.step = 'main1';
   state.combat = null;
@@ -259,6 +264,8 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
     const { kinds, effects } = spellParts(def, item.modes);
     const { targets, fizzled } = recheckTargets(state, item, kinds);
     const how = { ...(item.x !== undefined ? { x: item.x } : {}), ...(item.kicked ? { kicked: true } : {}) };
+    // Cards go to their owner's zones; copies go nowhere.
+    const owner = item.owner ?? item.controller;
     const isPermanent = def.cardTypes.includes('creature') || def.cardTypes.includes('artifact') || def.cardTypes.includes('enchantment');
     if (isPermanent) {
       const isAura = def.subtypes.some((s) => s.toLowerCase() === 'aura') || !!def.static?.some((s) => s.kind === 'attachedPump' || s.kind === 'attachedCantAttackOrBlock');
@@ -266,17 +273,17 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
         const targetId = targets[0];
         const target = targetId ? findPermanent(state, targetId)?.perm : undefined;
         if (!target) {
-          state.players[item.controller].graveyard.push(item.card);
+          if (!item.copy) state.players[owner][item.flashback ? 'exile' : 'graveyard'].push(item.card);
           emit(events, { type: 'spellFizzled', player: item.controller, card: def.id });
           return;
         }
-        putCardOntoBattlefield(state, item.card, item.controller, { events, auraTarget: target.id, runEtb: false });
+        putCardOntoBattlefield(state, item.card, item.controller, { events, auraTarget: target.id, runEtb: false, owner });
         emit(events, { type: 'spellResolved', player: item.controller, card: def.id });
         return;
       }
       // A permanent spell only targets through its ETB trigger: the permanent always enters, and the
       // trigger simply skips any target that has become illegal.
-      putCardOntoBattlefield(state, item.card, item.controller, { events, runEtb: false, ...how });
+      putCardOntoBattlefield(state, item.card, item.controller, { events, runEtb: false, owner, ...how });
       emit(events, { type: 'spellResolved', player: item.controller, card: def.id });
       if (def.etb?.length && !fizzled) {
         runEffects(state, { controller: item.controller, sourceId: item.card, stackItemId: item.id, targets, ...how }, def.etb, 'finishResolution', events, 'spell');
@@ -285,9 +292,10 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
     }
     // Instant / sorcery: the card goes to the graveyard as the spell finishes resolving. A spell
     // whose targets are all illegal does not resolve at all.
-    if (item.flashback) state.players[item.controller].exile.push(item.card);
-    else if (item.kicked && def.cast?.buyback && !fizzled) state.players[item.controller].hand.push(item.card);
-    else state.players[item.controller].graveyard.push(item.card);
+    if (item.copy) { /* ceases to exist */ } else if (item.flashback) state.players[owner].exile.push(item.card);
+    else if (item.kicked && def.cast?.buyback && !fizzled) state.players[owner].hand.push(item.card);
+    else state.players[owner].graveyard.push(item.card);
+    rememberSpell(state, item);
     if (fizzled) {
       emit(events, { type: 'spellFizzled', player: item.controller, card: def.id });
       return;
@@ -307,7 +315,7 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
     }
     runEffects(state, {
       controller: item.controller, sourceId: item.card, stackItemId: item.id, targets, ...(item.subject ? { subject: item.subject } : {}),
-      ...(item.subjectPlayer ? { subjectPlayer: item.subjectPlayer } : {}), ...(item.amount !== undefined ? { amount: item.amount } : {}),
+      ...(item.subjectPlayer ? { subjectPlayer: item.subjectPlayer } : {}), ...(item.amount !== undefined ? { amount: item.amount } : {}), ...(item.mem ? { mem: item.mem } : {}),
     }, item.effects, 'finishResolution', events, 'ability');
     return;
   }

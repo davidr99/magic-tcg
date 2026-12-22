@@ -6,6 +6,7 @@ import {
   canAttackNow, canBlockNow, defOf, effectivePower, effectiveToughness, keywordsOf, opponentOf,
 } from './core.js';
 import { blockerBlockReason } from './legal.js';
+import { DUNGEONS } from './dungeons.js';
 
 export interface PermanentView {
   id: string;
@@ -43,6 +44,10 @@ export interface PlayerSideView {
   poison?: number;
   energy?: number;
   monarch?: boolean;
+  /** The top card of the library, when it is revealed or this viewer may look at it. */
+  top?: CardRef;
+  dungeon?: { name: string; room: string };
+  initiative?: boolean;
   /** Exiled cards this player may play right now. */
   playable?: string[];
   mulligans: number;
@@ -95,6 +100,18 @@ function cardRef(state: GameState, id: string): CardRef {
   return { instanceId: id, cardId: state.cardOf[id] ?? '' };
 }
 
+/** May `viewer` see the top card of this player's library? */
+function topVisible(state: GameState, p: PlayerId, viewer: PlayerId | null): boolean {
+  if (state.players[p].library.length === 0) return false;
+  return state.players[p].battlefield.some((x) => defOf(state, x.id).static?.some((s) => s.kind === 'topCard' && (s.who !== 'you' || p === viewer)))
+    || state.players[opponentOf(p)].battlefield.some((x) => defOf(state, x.id).static?.some((s) => s.kind === 'topCard' && s.who === 'each'));
+}
+
+/** May everyone see this player's hand? */
+function handVisible(state: GameState, p: PlayerId): boolean {
+  return (['p1', 'p2'] as const).some((q) => state.players[q].battlefield.some((x) => defOf(state, x.id).static?.some((s) => s.kind === 'openHand' && (s.who === 'all' || (s.who === 'you') === (q === p)))));
+}
+
 function isHiddenZone(zone: string | undefined): boolean {
   return zone === 'hand' || zone === 'library';
 }
@@ -114,7 +131,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
     const visibleDefs = new Set<string>();
     const side: PlayerSideView = {
       life: ps.life,
-      ...(viewer === p ? { hand: ps.hand.map((id) => cardRef(state, id)) } : {}),
+      ...(viewer === p || handVisible(state, p) ? { hand: ps.hand.map((id) => cardRef(state, id)) } : {}),
       handCount: ps.hand.length,
       libraryCount: ps.library.length,
       graveyard: ps.graveyard.map((id) => cardRef(state, id)),
@@ -135,7 +152,9 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
       }),
       landsPlayedThisTurn: ps.landsPlayedThisTurn,
       ...(ps.mana?.length ? { mana: [...ps.mana] } : {}), ...(ps.poison ? { poison: ps.poison } : {}), ...(ps.energy ? { energy: ps.energy } : {}),
-      ...(state.monarch === p ? { monarch: true } : {}), ...(ps.playable?.length ? { playable: ps.playable.map((x) => x.id).filter((id) => ps.exile.includes(id)) } : {}),
+      ...(state.monarch === p ? { monarch: true } : {}), ...(ps.playable?.length ? { playable: ps.playable.map((x) => x.id).filter((id) => state.players.p1.exile.includes(id) || state.players.p2.exile.includes(id)) } : {}),
+      ...(topVisible(state, p, viewer) ? { top: cardRef(state, ps.library[0]!) } : {}),
+      ...(ps.dungeon ? { dungeon: { name: ps.dungeon.id, room: DUNGEONS[ps.dungeon.id]?.[ps.dungeon.room]?.name ?? '' } } : {}), ...(state.initiative === p ? { initiative: true } : {}),
       mulligans: state.mulligan[p].count,
     };
     return side;
@@ -154,8 +173,9 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
     const { resume: _resume, ...rest } = state.pending;
     const hideCandidates = isHiddenZone(state.pending.zone) && state.pending.player !== viewer;
     if (hideCandidates) {
+      // The prompt can name the hidden cards too.
       const { candidates: _c, ...withoutCandidates } = rest;
-      return withoutCandidates;
+      return { ...withoutCandidates, prompt: 'Your opponent is choosing cards.' };
     }
     return rest;
   })() : null;
@@ -171,9 +191,9 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
   const visibleCardIds = new Set<string>();
   for (const p of ['p1', 'p2'] as const) {
     const side = players[p];
-    for (const c of [...side.battlefield.map((b) => b.cardId), ...side.graveyard.map((c) => c.cardId), ...side.exile.map((c) => c.cardId)]) visibleCardIds.add(c);
+    for (const c of [...side.battlefield.map((b) => b.cardId), ...side.graveyard.map((c) => c.cardId), ...side.exile.map((c) => c.cardId), ...(side.top ? [side.top.cardId] : [])]) visibleCardIds.add(c);
   }
-  for (const c of players[viewer ?? 'p1'].hand ?? []) visibleCardIds.add(c.cardId);
+  for (const c of [...(players.p1.hand ?? []), ...(players.p2.hand ?? [])]) visibleCardIds.add(c.cardId);
   for (const s of stack) visibleCardIds.add(s.cardId);
   if (pending && !(isHiddenZone(pending.zone) && pending.player !== viewer)) {
     for (const c of pending.candidates ?? []) visibleCardIds.add(c.cardId);

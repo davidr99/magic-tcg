@@ -16,8 +16,9 @@ export {
   costWithX, isQuery, parseQuery, permMatches, cardInZoneMatches, knownInfo,
 } from './core.js';
 export {
-  castBlockReason, playLandBlockReason, activationBlockReason, hasInstantActions, targetCombos, castTargetCombos,
+  playSource, playableElsewhere, castBlockReason, playLandBlockReason, activationBlockReason, hasInstantActions, targetCombos, castTargetCombos,
   possibleAttackers, requiredAttackers, evasionReason, hasPossibleBlockers, castVariants, spellParts, abilityCosts, costChoices, isManaAbility, castableCards, abilitySources, blockerBlockReason, validateDeclareAttackers as checkDeclareAttackers,
   validateDeclareBlockers as checkDeclareBlockers,
 } from './legal.js';
-export { nextRandom, seedToRng } from './rng.js';
+export { nextRandom, seedToRng, shuffle } from './rng.js';
+export { DUNGEONS } from './dungeons.js';

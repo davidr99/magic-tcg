@@ -16,10 +16,11 @@ import {
 import { collectTriggers, triggerWard } from './triggers.js';
 import {
   abilityCosts, abilitySources, abilityTargetKinds, activationBlockReason, castBlockReason, castVariants, castableCards, costChoices, isManaAbility, totalPower,
-  playLandBlockReason, requiredAttackers, targetCombos, variantTargets,
+  playLandBlockReason, playSource, playableElsewhere, requiredAttackers, targetCombos, variantTargets,
   validateDeclareAttackers, validateDeclareBlockers,
 } from './legal.js';
 import { nextRandom, seedToRng, shuffle } from './rng.js';
+import { moveObjects } from './zones.js';
 
 export { ENGINE_VERSION } from './core.js';
 
@@ -50,10 +51,13 @@ const VALID_EFFECTS = new Set([
   'gainLife', 'loseLife', 'mill', 'scry', 'createTokens', 'searchLand', 'counterSpell', 'counterUnlessPay',
   'returnFromGraveyardToHand', 'noop', 'toLibrary', 'namedToken', 'search', 'dig', 'fromGraveyard', 'exileGraveyard', 'sacrifice',
   'edict', 'attach', 'gainControl', 'regenerate', 'addMana', 'may', 'cond', 'delay', 'shuffle', 'fog', 'prevent', 'named', 'energy', 'monarch', 'impulse', 'animate', 'copyToken', 'handPick', 'extraTurn',
+  'gather', 'gatherUntil', 'take', 'place', 'moveAll', 'eachDoes', 'choose', 'playerMay', 'flip', 'roll', 'vote', 'clash', 'explore', 'copySpell', 'returnSpell',
+  'castFree', 'mayPlay', 'become', 'exileIfDies', 'haste', 'untilNextTurn', 'drawReveal', 'link', 'recall', 'showMem', 'reflex', 'venture', 'initiative',
 ]);
 const VALID_TRIGGERS = new Set([
   'enters', 'dies', 'leaves', 'toGraveyard', 'attacks', 'attacksAlone', 'youAttack', 'blocks', 'becomesBlocked', 'combatDamagePlayer',
   'damagePlayer', 'dealtDamage', 'upkeep', 'endStep', 'beginCombat', 'cast', 'gainLife', 'draw', 'discard', 'sacrificed',
+  'explored', 'coinWon', 'castOrCopy',
 ]);
 
 function validTargetKind(kind: unknown): boolean {
@@ -68,7 +72,11 @@ function validTargetKind(kind: unknown): boolean {
 
 /** Every chosenN an effect list mentions must have a matching target. */
 function checkChosen(effects: unknown, slots: number, where: string, errs: string[]): void {
-  for (const m of JSON.stringify(effects ?? []).matchAll(/"(?:chosen|controllerOf)(\d)"/g)) {
+  // A "when you do" ability has targets of its own.
+  const own: { targets: unknown[]; effects: unknown }[] = [];
+  const text = JSON.stringify(effects ?? [], (_k, v: { kind?: string; targets: unknown[]; effects: unknown } | null) => (v?.kind === 'reflex' ? (own.push(v), null) : v));
+  for (const r of own) checkChosen(r.effects, r.targets.length, where, errs);
+  for (const m of text.matchAll(/"(?:chosen|controllerOf)(\d)"/g)) {
     if (Number(m[1]) >= slots) errs.push(`${where}: uses target ${m[1]} but has ${slots}`);
   }
 }
@@ -87,6 +95,7 @@ function checkEffectList(list: unknown, where: string, errs: string[]): void {
     const eff = e as { kind: string; amount?: unknown; count?: unknown; target?: unknown; effects?: unknown; otherwise?: unknown };
     checkEffectList(eff.effects, where, errs);
     checkEffectList(eff.otherwise, where, errs);
+    if (eff.kind === 'choose') for (const o of (e as { options: { effects: unknown }[] }).options) checkEffectList(o.effects, where, errs);
     if (eff.kind === 'damage' && (typeof eff.amount !== 'number' || eff.amount < 0)) errs.push(`${where}: damage amount must be a non-negative number`);
     if ((eff.kind === 'draw' || eff.kind === 'discard' || eff.kind === 'mill' || eff.kind === 'scry') && (typeof eff.count !== 'number' || eff.count < 0)) errs.push(`${where}: ${eff.kind} count must be a non-negative number`);
   }
@@ -164,7 +173,7 @@ export function validateCardDef(def: unknown): string[] {
   if (d.static !== undefined) {
     if (!Array.isArray(d.static)) errs.push(`${where}: static must be an array`);
     else for (const s of d.static) {
-      if (!s || !['anthem', 'attachedPump', 'attachedCantAttackOrBlock', 'bonus', 'costLess', 'extraLand', 'noMaxHand', 'control'].includes((s as { kind?: string }).kind ?? '')) errs.push(`${where}: unknown static effect`);
+      if (!s || !['anthem', 'attachedPump', 'attachedCantAttackOrBlock', 'bonus', 'costLess', 'extraLand', 'noMaxHand', 'control', 'playFrom', 'topCard', 'castSelf', 'openHand'].includes((s as { kind?: string }).kind ?? '')) errs.push(`${where}: unknown static effect`);
     }
   }
   return errs;
@@ -371,11 +380,13 @@ function chosenPayment(state: GameState, player: PlayerId, action: Extract<Actio
   return null;
 }
 
-function payChosen(state: GameState, player: PlayerId, ids: string[], events: GameEvent[]): void {
+export function payChosen(state: GameState, player: PlayerId, ids: string[], events: GameEvent[], cost?: AbilityCost): void {
   const ps = state.players[player];
   for (const id of ids) {
     const perm = findPermanent(state, id)?.perm;
-    if (perm) sacrificePermanent(state, perm, events);
+    if (perm && cost?.bounce) movePermToZone(state, id, cost.bounce.exile ? 'exile' : 'hand', events, { reason: cost.bounce.exile ? 'exile' : 'returnToHand' });
+    else if (perm) sacrificePermanent(state, perm, events);
+    else if (ps.graveyard.includes(id)) moveObjects(state, [id], 'exile', undefined, player, events);
     else if (ps.hand.includes(id)) {
       ps.hand.splice(ps.hand.indexOf(id), 1);
       ps.graveyard.push(id);
@@ -463,13 +474,15 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       const why = playLandBlockReason(state, player, action.card);
       if (why) throw new ActionError(why);
       const ps = state.players[player];
-      const from = ps.hand.includes(action.card) ? ps.hand : ps.exile;
+      const source = playSource(state, player, action.card)!;
+      const from = state.players[source.owner][source.zone];
+      if (source.via) ((state.turnFacts ??= {}).playedFrom ??= []).push(source.via);
       const idx = from.indexOf(action.card);
       if (idx < 0) throw new ActionError('That card is not in your hand');
       const def = defOf(state, action.card);
       from.splice(idx, 1);
       ps.landsPlayedThisTurn++;
-      const perm = putCardOntoBattlefield(state, action.card, player, { events, runEtb: true, reason: 'land' });
+      const perm = putCardOntoBattlefield(state, action.card, player, { events, runEtb: true, reason: 'land', owner: source.owner });
       events.push({ type: 'landPlayed', player, card: def.id, permanentId: perm.id });
       state.consecutivePasses = 0;
       // Playing a land does not use the stack and keeps priority with the active player.
@@ -491,10 +504,12 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       const extra = def.cast?.additional;
       const pay = chosenPayment(state, player, action, extra, action.card, events);
       if (!pay) return;
+      const source = variant.flashback ? null : playSource(state, player, action.card);
       // Pay mana (auto-tap).
       if (!payManaCost(state, player, variant.cost, events, [], def.cast?.help)) throw new ActionError('Not enough mana');
       const ps = state.players[player];
-      const zone = variant.flashback ? ps.graveyard : ps.hand.includes(action.card) ? ps.hand : ps.exile;
+      const zone = source ? state.players[source.owner][source.zone] : ps.graveyard;
+      if (source?.via) ((state.turnFacts ??= {}).playedFrom ??= []).push(source.via);
       const idx = zone.indexOf(action.card);
       if (idx < 0) throw new ActionError('That card is not in your hand');
       zone.splice(idx, 1);
@@ -503,10 +518,11 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       const item: StackItem = {
         id: stackId, kind: 'spell', controller: player, card: action.card, targets: [...targets],
         ...(variant.x !== undefined ? { x: variant.x } : {}), ...(variant.modes ? { modes: variant.modes } : {}),
-        ...(variant.kicked ? { kicked: true } : {}), ...(variant.flashback ? { flashback: true } : {}),
+        ...(variant.kicked ? { kicked: true } : {}), ...(variant.flashback || source?.exileAfter ? { flashback: true } : {}),
+        ...(source && source.owner !== player ? { owner: source.owner } : {}),
       };
       state.stack.push(item);
-      payChosen(state, player, pay, events);
+      payChosen(state, player, pay, events, extra);
       events.push({ type: 'spellCast', player, card: def.id, stackId, targets: [...targets] });
       collectTriggers(state, events);
       triggerWard(state, item);
@@ -549,7 +565,11 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
         else perm.counters![cost.counter.name] = perm.counters![cost.counter.name]! - cost.counter.count;
       }
       if (cost.crew !== undefined) for (const id of pay) findPermanent(state, id)!.perm.tapped = true;
-      else payChosen(state, player, pay, events);
+      else payChosen(state, player, pay, events, cost);
+      if (cost.discardRandom) {
+        const hand = state.players[player].hand;
+        for (let i = 0; i < cost.discardRandom; i++) payChosen(state, player, [hand[Math.floor(nextRandom(state) * hand.length)]!], events);
+      }
       if (ability.zone && (cost.discardSelf || cost.exileSelf)) {
         const ps = state.players[player];
         ps[ability.zone].splice(ps[ability.zone].indexOf(action.permanent), 1);
@@ -562,6 +582,8 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
         }
       }
       let sacrificed: ReturnType<typeof movePermToZone> = null;
+      if (cost.exileSelf && perm) movePermToZone(state, perm.id, 'exile', events, { reason: 'exile' });
+      if (cost.returnSelf && perm) movePermToZone(state, perm.id, 'hand', events, { reason: 'returnToHand' });
       if (cost.sacrifice && perm) {
         sacrificed = movePermToZone(state, perm.id, 'graveyard', events, { reason: 'sacrifice' });
       }
@@ -607,7 +629,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
   }
 }
 
-function triggerSpellCast(state: GameState, player: PlayerId, castDef: CardDef, events: GameEvent[]): void {
+export function triggerSpellCast(state: GameState, player: PlayerId, castDef: CardDef, events: GameEvent[]): void {
   if (state.phase !== 'play' || state.pending) return;
   const isCreatureSpell = castDef.cardTypes.includes('creature');
   const isInstantOrSorcery = castDef.cardTypes.includes('instant') || castDef.cardTypes.includes('sorcery');
@@ -693,7 +715,7 @@ export function getLegalActions(state: GameState, player: PlayerId): Action[] {
   if (state.priority !== player) return [concede];
   const out: Action[] = [];
   const ps = state.players[player];
-  for (const id of [...ps.hand, ...(ps.playable ?? []).map((x) => x.id)]) if (playLandBlockReason(state, player, id) === null) out.push({ type: 'playLand', card: id });
+  for (const id of new Set([...ps.hand, ...playableElsewhere(state, player)])) if (playLandBlockReason(state, player, id) === null) out.push({ type: 'playLand', card: id });
   for (const id of castableCards(state, player)) {
     if (castBlockReason(state, player, id, true) !== null) continue;
     const def = defOf(state, id);

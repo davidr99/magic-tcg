@@ -56,6 +56,10 @@ export interface Query {
   ctl?: 'you' | 'opp';
   /** Also allows players. */
   pl?: 'any' | 'opp';
+  /** Any of these names (lower case). */
+  nm?: string[];
+  /** Target slots only: from the same graveyard as the first target. */
+  one?: boolean;
 }
 export type QueryKind = `q:${string}`;
 
@@ -64,7 +68,18 @@ export type Amt =
   | { n: 'count'; q: QueryKind }
   | { n: 'power' | 'toughness' | 'mv' | 'counters'; of: 'self' | 'subject' | 'chosen0' | 'chosen1' }
   | { n: 'x' } | { n: 'named'; name: string } | { n: 'event' }
-  | { n: 'hand'; who: 'you' | 'opponent' };
+  | { n: 'hand'; who: 'you' | 'opponent' }
+  /** Remembered cards matching `q`: how many, or the total of a characteristic. */
+  /** The remembered cards, or with `all` everything revealed until them. */
+  | { n: 'mem'; q?: QueryKind; sum?: 'mv' | 'power' | 'toughness'; all?: boolean }
+  /** Coins won or lost by the last flip, the last die roll, votes for an option. */
+  | { n: 'wins' } | { n: 'losses' } | { n: 'rolled' } | { n: 'votes'; i: number }
+  | { n: 'cardsIn'; zone: 'hand' | 'graveyard' | 'library'; of: EffectTarget; q?: QueryKind }
+  /** Permanents that player controls. */
+  | { n: 'controls'; of: EffectTarget; q: QueryKind }
+  /** Card types among cards in your graveyard. */
+  | { n: 'typesInGraveyard' }
+  | { n: 'sum'; a: Amt; plus: number; times?: number };
 
 export type Cond =
   | { k: 'kicked' } | { k: 'yourTurn' } | { k: 'died' } | { k: 'attacked' }
@@ -76,7 +91,19 @@ export type Cond =
   | { k: 'counters'; name: string; min?: number; max?: number }
   | { k: 'energy'; min: number }
   | { k: 'and'; all: Cond[] } | { k: 'or'; any: Cond[] }
-  | { k: 'noPlus' } | { k: 'noMinus' } | { k: 'not'; c: Cond };
+  | { k: 'noPlus' } | { k: 'noMinus' } | { k: 'not'; c: Cond }
+  /** A number read from the game, compared with fixed numbers or (with `cmp`) relative to another one. */
+  | { k: 'amt'; a: Amt; min?: number; max?: number; cmp?: Amt }
+  /** The source card is in its owner's graveyard. */
+  | { k: 'inGraveyard' }
+  /** The source is on the battlefield. */
+  | { k: 'here' }
+  /** The remembered card is still in this zone. */
+  | { k: 'memIn'; zone: 'library' | 'exile' | 'hand' | 'graveyard' }
+  /** A remembered card shares a creature type with the source. */
+  | { k: 'sharesType' }
+  /** An object of this ability, as it is or last was, has these printed qualities. */
+  | { k: 'objIs'; of: 'self' | 'subject' | 'mem' | 'chosen0' | 'chosen1' | 'chosen2'; q: QueryKind };
 
 export type TargetKind =
   | 'anyTarget' | 'creature' | 'creatureYouControl' | 'opponentCreature' | 'otherCreature'
@@ -97,12 +124,14 @@ export interface TargetSpec {
 export type EffectTarget =
   | 'you' | 'chosen0' | 'chosen1' | 'chosen2' | 'self' | 'triggerCreature'
   | 'opponent' | 'eachOpponent' | 'eachPlayer' | 'triggerPlayer'
-  | 'controllerOf0' | 'controllerOf1' | 'controllerOfSubject';
+  | 'controllerOf0' | 'controllerOf1' | 'controllerOfSubject'
+  /** The player an `eachDoes` effect is currently about. */
+  | 'each';
 
 export type PermanentEffectTarget =
   | 'chosen0' | 'chosen1' | 'chosen2' | 'self' | 'triggerCreature'
   | 'allCreatures' | 'allOtherCreatures' | 'eachCreature' | 'opponentsCreatures' | 'creaturesYouControl' | 'otherCreaturesYouControl'
-  | 'allArtifacts' | 'allEnchantments' | 'allNonlandPermanents' | 'subject' | 'attachedTo' | QueryKind;
+  | 'allArtifacts' | 'allEnchantments' | 'allNonlandPermanents' | 'subject' | 'attachedTo' | 'mem' | QueryKind;
 
 /** `per` multiplies the printed number by a value read from the game. */
 export type Effect =
@@ -122,8 +151,8 @@ export type Effect =
   | { kind: 'loseLife'; player: EffectTarget; amount: number; per?: Amt }
   | { kind: 'mill'; player: EffectTarget; count: number; per?: Amt }
   | { kind: 'scry'; player: EffectTarget; count: number; surveil?: boolean }
-  | { kind: 'createTokens'; attachSource?: boolean; count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[]; artifact?: boolean; enchantment?: boolean; tapped?: boolean; attacking?: boolean; per?: Amt; forPlayer?: EffectTarget }
-  | { kind: 'namedToken'; name: 'Treasure' | 'Food' | 'Clue' | 'Blood'; count: number; tapped?: boolean; per?: Amt }
+  | { kind: 'createTokens'; attachSource?: boolean; count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[]; artifact?: boolean; enchantment?: boolean; tapped?: boolean; attacking?: boolean; legendary?: boolean; per?: Amt; forPlayer?: EffectTarget }
+  | { kind: 'namedToken'; name: 'Treasure' | 'Food' | 'Clue' | 'Blood'; forPlayer?: EffectTarget; count: number; tapped?: boolean; per?: Amt }
   | { kind: 'searchLand'; count: number; tapped: boolean; oneToHand?: boolean }
   | { kind: 'search'; q: QueryKind; count: number; to: 'hand' | 'battlefield' | 'top'; tapped?: boolean }
   | { kind: 'dig'; count: number; take: number; q?: QueryKind; rest: 'bottom' | 'graveyard'; optional?: boolean }
@@ -148,19 +177,104 @@ export type Effect =
   | { kind: 'monarch' }
   /** Until end of turn it is also a creature with this size (its printed size when omitted). */
   | { kind: 'animate'; target: PermanentEffectTarget; power?: number; toughness?: number; keywords?: Keyword[]; subtypes?: string[]; colors?: Color[]; artifact?: boolean }
-  | { kind: 'copyToken'; of: PermanentEffectTarget; count: number; haste?: boolean; exileAtEnd?: boolean; tapped?: boolean }
+  | { kind: 'copyToken'; of: PermanentEffectTarget; count: number; haste?: boolean; exileAtEnd?: boolean; tapped?: boolean; except?: CopyExcept; attacking?: boolean }
   /** You choose a matching card from that player's hand. */
   | { kind: 'handPick'; player: EffectTarget; q?: QueryKind; exile?: boolean }
   | { kind: 'extraTurn'; player?: EffectTarget }
   /** Exile cards from the top of your library; you may play them until end of turn (or your next turn's end). */
   | { kind: 'impulse'; count: number; next?: boolean }
   | { kind: 'shuffle'; player: EffectTarget }
+  | ZoneEffect
   | { kind: 'noop' };
+
+/** Where cards go. 'library' shuffles them in; 'none' only remembers them. */
+export type Dest = 'hand' | 'battlefield' | 'graveyard' | 'discard' | 'exile' | 'top' | 'bottom' | 'bottomRandom' | 'library' | 'second' | 'none';
+
+/** How cards enter the battlefield. */
+export interface EnterHow {
+  tapped?: boolean;
+  attacking?: boolean;
+  /** +1/+1 counters. */
+  counters?: number;
+  named?: { name: string; count: number };
+  haste?: boolean;
+  /** Under its owner's control instead of yours. */
+  ownerControls?: boolean;
+  exileIfLeaves?: boolean;
+  /** An Aura or Equipment enters attached to this. */
+  attach?: 'self' | 'subject' | 'chosen0' | 'chosen1';
+  /** The permanent `attach` stands for ('' when it is gone). Filled in by the engine. */
+  host?: string;
+}
+
+/** Changes to a copy ("except it's a 1/1 and has flying"). */
+export interface CopyExcept {
+  power?: number; toughness?: number;
+  keywords?: Keyword[];
+  addTypes?: CardType[]; addSubtypes?: string[];
+  /** Replace the colours / creature types. */
+  colors?: Color[]; onlySubtypes?: string[];
+  nonlegendary?: boolean;
+  /** Enters with this many +1/+1 counters. */
+  counters?: number;
+}
+
+/**
+ * Moving cards between zones, copying and chance (see zones.ts). `gather` collects cards into a
+ * pool, `take` lets a player choose from it, and `place` moves the pool, the chosen ("mem") cards,
+ * or another object. All three work wherever the cards are.
+ */
+export type ZoneEffect =
+  | { kind: 'gather'; from: ('top' | 'hand' | 'randomHand' | 'library' | 'graveyard' | 'battlefield' | 'mem')[]; player?: EffectTarget; count?: number; per?: Amt; q?: QueryKind; reveal?: boolean }
+  /** Reveal from the top of the library until `count` matching cards are found (they are remembered; the rest is the pool). */
+  | { kind: 'gatherUntil'; player?: EffectTarget; q: QueryKind; count?: number; per?: Amt; hidden?: boolean }
+  | { kind: 'take'; q?: QueryKind; min?: number; max: number; per?: Amt; who?: EffectTarget; to: Dest; how?: EnterHow; random?: boolean; add?: boolean; reveal?: boolean; ordered?: boolean; totalMv?: number }
+  | { kind: 'place'; what: 'mem' | 'pool' | 'self' | 'card' | 'subject' | 'chosen0' | 'chosen1' | 'chosen2' | QueryKind; from?: Zone; to: Dest; how?: EnterHow; keep?: boolean }
+  | { kind: 'moveAll'; player: EffectTarget; from: ('hand' | 'graveyard' | 'library')[]; q?: QueryKind; to: Dest; how?: EnterHow }
+  /** Run the effects once for each of those players; 'each' then names that player. */
+  | { kind: 'eachDoes'; player: EffectTarget; effects: Effect[] }
+  | { kind: 'setEach'; id: PlayerId }
+  /** A player picks one of the options. */
+  | { kind: 'choose'; who: EffectTarget; prompt: string; options: { text: string; effects: Effect[]; if?: Cond }[] }
+  | { kind: 'playerMay'; who: EffectTarget; prompt: string; cost?: string; effects: Effect[]; otherwise?: Effect[] }
+  | { kind: 'flip'; count?: number; per?: Amt; untilLose?: boolean; who?: EffectTarget }
+  | { kind: 'roll'; sides: number; count?: number }
+  | { kind: 'vote'; options: string[]; effects?: Effect[][] }
+  | { kind: 'clash' }
+  | { kind: 'explore'; target: PermanentEffectTarget }
+  /** Copy a spell on the stack: the target, the spell that caused the trigger, or this one. */
+  | { kind: 'copySpell'; target: 'chosen0' | 'subject' | 'this'; count?: number; per?: Amt; retarget?: boolean; except?: CopyExcept; who?: EffectTarget }
+  | { kind: 'retarget'; item: string; slot: number }
+  | { kind: 'returnSpell'; target: 'chosen0' | 'subject'; to: Dest }
+  /** Cast a card without paying its mana cost. */
+  | { kind: 'castFree'; from: 'mem' | 'pool' | 'hand' | 'graveyard'; q?: QueryKind; count?: number; exileAfter?: boolean }
+  /** You may play the remembered cards from where they are: this turn, until your next turn ends, or as long as they stay exiled. */
+  | { kind: 'mayPlay'; until: 'turn' | 'next' | 'always'; free?: boolean; anyMana?: boolean; exileAfter?: boolean; castOnly?: boolean; what?: 'mem' | 'chosen0' }
+  /** Becomes a copy of something, until end of turn or for good. */
+  | { kind: 'become'; target: PermanentEffectTarget; of: PermanentEffectTarget; endOfTurn?: boolean; except?: CopyExcept }
+  /** If it would die this turn, it is exiled instead. */
+  | { kind: 'exileIfDies'; damaged?: boolean; target: PermanentEffectTarget }
+  | { kind: 'haste'; target: PermanentEffectTarget; keywords?: Keyword[] }
+  | { kind: 'enterAs'; card: string; controller: PlayerId; owner: PlayerId; how?: EnterHow; loose?: boolean }
+  | { kind: 'untilNextTurn'; target: PermanentEffectTarget; power: number; toughness: number; keywords?: Keyword[] }
+  /** Draw and reveal; the drawn cards are remembered. */
+  | { kind: 'drawReveal'; count: number }
+  /** Cards exiled with the source: remember them for its other abilities, or bring them back to mind. */
+  | { kind: 'link'; of: 'mem' | 'chosen0' | 'chosen1' | 'chosen2'; untilLeaves?: boolean }
+  | { kind: 'recall'; gone?: boolean; q?: QueryKind }
+  /** "When you do, ...": a new ability goes on the stack, choosing its own targets. */
+  | { kind: 'reflex'; text: string; targets: TargetKind[]; upTo?: boolean; effects: Effect[] }
+  /** Reveal the remembered cards. */
+  | { kind: 'showMem' }
+  | { kind: 'venture'; undercity?: boolean }
+  | { kind: 'enterRoom'; dungeon: string; room: number }
+  | { kind: 'initiative' };
 
 export type TriggerEvent =
   | 'enters' | 'dies' | 'leaves' | 'toGraveyard' | 'attacks' | 'attacksAlone' | 'youAttack' | 'blocks' | 'becomesBlocked'
   | 'combatDamagePlayer' | 'damagePlayer' | 'dealtDamage' | 'upkeep' | 'endStep' | 'beginCombat'
-  | 'cast' | 'gainLife' | 'draw' | 'discard' | 'sacrificed';
+  | 'cast' | 'gainLife' | 'draw' | 'discard' | 'sacrificed'
+  | 'explored' | 'coinWon' | 'castOrCopy';
 
 export interface AbilityMode { text: string; targets?: TargetKind[]; effects: Effect[] }
 
@@ -178,6 +292,8 @@ export interface TriggerDef {
   effects: Effect[];
   modes?: AbilityMode[];
   once?: boolean;
+  /** Works while the card is in its owner's graveyard instead of on the battlefield. */
+  zone?: 'graveyard';
   /** Only the nth time it happens each turn (draws and spells). */
   nth?: number;
   text?: string;
@@ -193,6 +309,14 @@ export type StaticEffect =
   | { kind: 'costLess'; q: QueryKind; n: number; who: 'you' | 'opp' | 'any'; if?: Cond }
   | { kind: 'extraLand'; n: number }
   | { kind: 'noMaxHand' }
+  /** You may play matching cards from your graveyard or the top of your library (`oncePerTurn`: once during each of your turns). */
+  | { kind: 'playFrom'; zone: 'graveyard' | 'top' | 'hand'; q: QueryKind; free?: boolean; if?: Cond; exileAfter?: boolean; oncePerTurn?: boolean }
+  /** The top card of your library is revealed to everyone, or you may look at it any time. */
+  | { kind: 'topCard'; who: 'all' | 'you' | 'each' }
+  /** Read on the card itself while it is in that zone: you may cast it from there. */
+  | { kind: 'castSelf'; zone: 'graveyard' | 'exile'; if?: Cond }
+  /** Players play with their hands revealed. */
+  | { kind: 'openHand'; who: 'you' | 'opp' | 'all' }
   /** You control what this is attached to. */
   | { kind: 'control' };
 
@@ -213,6 +337,15 @@ export interface AbilityCost {
   energy?: number;
   /** Tap other untapped creatures with this much total power. */
   crew?: number;
+  /** Return this permanent / other permanents you control to their owners' hands. */
+  returnSelf?: boolean;
+  bounce?: { q: QueryKind; count: number; exile?: boolean };
+  /** Exile cards from your graveyard. */
+  exileCards?: { q: QueryKind; count: number };
+  /** What the discarded cards must be. */
+  discardQ?: QueryKind;
+  /** Cards discarded at random. */
+  discardRandom?: number;
 }
 
 /** An extra or alternative way to cast a card. */
@@ -297,6 +430,10 @@ export interface CardDef {
   /** "Enchant X": what an Aura can be attached to is its first target; this marks it as an Aura. */
   ward?: string;
   entersCounters?: { name?: string; count: number; per?: Amt; if?: Cond };
+  /** May enter as a copy of a permanent matching the query. */
+  /** Enters tapped unless its controller reveals such a card from their hand. */
+  revealOrTapped?: QueryKind;
+  cloneOf?: { q: QueryKind; except?: CopyExcept; must?: boolean };
 }
 
 export interface CardInstanceMap {
@@ -307,7 +444,9 @@ export interface Modifier {
   power: number;
   toughness: number;
   keywords?: Keyword[];
-  expires: 'endOfTurn' | 'permanent';
+  /** 'nextTurn': until the start of `by`'s next turn. */
+  expires: 'endOfTurn' | 'permanent' | 'nextTurn';
+  by?: PlayerId;
   sourceId?: string;
 }
 
@@ -337,6 +476,8 @@ export interface Permanent {
   controlReturnsTo?: PlayerId;
   /** Cards exiled "until this leaves the battlefield". */
   exiledUntilLeaves?: string[];
+  /** The same, but these go back to their owner's hand. */
+  handUntilLeaves?: string[];
   /** Counters other than +1/+1 ones. */
   counters?: Record<string, number>;
   /** Damage that will be prevented this turn. */
@@ -344,6 +485,10 @@ export interface Permanent {
   /** An Aura that took control of this, and who gets it back. */
   /** The card it is again once a temporary change ends. */
   animatedFrom?: string;
+  /** The printed card of something that is (or became) a copy. */
+  copiedFrom?: string;
+  /** Exiled instead of dying this turn. */
+  exileIfDies?: boolean;
   exileIfLeaves?: boolean;
   heldBy?: { aura: string; from: PlayerId };
   /** How it was cast. */
@@ -366,7 +511,10 @@ export interface PlayerState {
   energy?: number;
   prevent?: number;
   /** Exiled cards this player may play. */
-  playable?: { id: string; until: number }[];
+  playable?: { id: string; until: number; free?: boolean; anyMana?: boolean; exileAfter?: boolean; castOnly?: boolean }[];
+  /** The dungeon this player is in and the room reached. */
+  dungeon?: { id: string; room: number };
+  dungeonsDone?: number;
 }
 
 export interface StackItem {
@@ -388,6 +536,12 @@ export interface StackItem {
   kicked?: boolean;
   modes?: number[];
   flashback?: boolean;
+  /** A copy: it is not a card and ceases to exist. */
+  copy?: boolean;
+  /** The card's owner, when someone else cast it. */
+  owner?: PlayerId;
+  /** Remembered cards of a delayed effect. */
+  mem?: string[];
 }
 
 export interface QueuedTrigger {
@@ -403,6 +557,7 @@ export interface QueuedTrigger {
   subject?: string;
   subjectPlayer?: PlayerId;
   amount?: number;
+  mem?: string[];
 }
 
 export interface CombatState {
@@ -430,7 +585,22 @@ export type ChoiceEffect =
   | { kind: 'dig'; player: PlayerId; count: number; rest: 'bottom' | 'graveyard' }
   | { kind: 'payCost'; player: PlayerId; count: number; action: Action }
   | { kind: 'mulliganBottom'; player: PlayerId; count: number }
-  | { kind: 'counterUnlessPay'; player: PlayerId; spellId: string; amount: number; cost: string };
+  | { kind: 'counterUnlessPay'; player: PlayerId; spellId: string; amount: number; cost: string }
+  | { kind: 'zone'; player: PlayerId; e: ZoneEffect; op: ZoneOp };
+
+/** What is being decided in a zone effect's choice. `good`: taking more is good for the chooser. */
+export type ZoneOp =
+  | { op: 'take'; good: boolean; from: PlayerId }
+  | { op: 'options'; effects: Effect[][] }
+  | { op: 'ifYes'; cost?: string; effects: Effect[]; otherwise: Effect[] }
+  | { op: 'vote'; votes: number[] }
+  | { op: 'retarget'; ids: string[] }
+  | { op: 'castCard' }
+  | { op: 'castModes'; card: string; sets: number[][] }
+  | { op: 'castTarget'; card: string; modes?: number[]; targets: string[]; ids: string[] }
+  | { op: 'castPay'; card: string; modes?: number[]; targets: string[] }
+  | { op: 'host' }
+  | { op: 'clone' } | { op: 'show' };
 
 export type AfterEffect = 'finishResolution' | 'finishCleanup' | 'finishMulligan' | 'none';
 
@@ -446,6 +616,16 @@ export interface EffectCtx {
   amount?: number;
   x?: number;
   kicked?: boolean;
+  /** Cards being looked at, and cards chosen or moved ("those cards"). */
+  pool?: string[];
+  /** Nothing has been chosen from the pool yet: all of it is remembered. */
+  whole?: boolean;
+  mem?: string[];
+  each?: PlayerId;
+  wins?: number;
+  losses?: number;
+  rolled?: number;
+  votes?: number[];
   /** Information about targets as the spell or ability began to resolve. */
   known?: Record<string, KnownInfo>;
 }
@@ -504,14 +684,21 @@ export interface GameState {
   endReason: EndReason | null;
   triggerQueue?: QueuedTrigger[];
   /** "At the beginning of the next end step" effects. */
-  delayed?: { controller: PlayerId; source: string; effects: Effect[]; targets: string[]; at?: 'upkeep' }[];
+  delayed?: { controller: PlayerId; source: string; effects: Effect[]; targets: string[]; at?: 'upkeep'; mem?: string[] }[];
+  /** Cards about to enter that need a decision first (what an Aura enchants, what a Clone copies). */
+  entering?: { card: string; controller: PlayerId; owner: PlayerId; how?: EnterHow }[];
+  initiative?: PlayerId;
+  /** Copies of spells that left the stack while an ability still refers to them. */
+  goneSpells?: Record<string, StackItem>;
   monarch?: PlayerId;
   /** Extra turns to take, next first. */
   extraTurns?: PlayerId[];
   /** Last known information about permanents that left this turn. */
-  left?: Record<string, { perm: Permanent; creature?: boolean } & KnownInfo>;
+  left?: Record<string, { perm: Permanent; creature?: boolean; as?: string; linked?: string[] } & KnownInfo>;
+  /** Cards exiled with a permanent, for its abilities that refer to them. */
+  linked?: Record<string, string[]>;
   /** Things that happened this turn. */
-  turnFacts?: { died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[] };
+  turnFacts?: { died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[]; playedFrom?: string[] };
 }
 
 export interface GameConfig {
@@ -548,8 +735,16 @@ export type GameEvent =
   | { type: 'stepChanged'; player: PlayerId; step: Step; turn: number }
   | { type: 'cardsDrawn'; player: PlayerId; cards: string[]; count: number }
   | { type: 'cardDiscarded'; player: PlayerId; card: string }
-  | { type: 'cardsMoved'; player: PlayerId; cards: string[]; from: 'library' | 'graveyard' | 'hand' | 'exile'; to: 'graveyard' | 'hand' | 'library' | 'battlefield' | 'exile'; count: number }
+  | { type: 'cardsMoved'; player: PlayerId; cards: string[]; from: 'library' | 'graveyard' | 'hand' | 'exile' | 'stack'; to: 'graveyard' | 'hand' | 'library' | 'battlefield' | 'exile'; count: number }
   | { type: 'libraryShuffled'; player: PlayerId }
+  /** Cards (definitions) shown to everyone. */
+  | { type: 'revealed'; player: PlayerId; cards: string[]; from: 'library' | 'hand' }
+  | { type: 'coinFlipped'; player: PlayerId; won: boolean }
+  | { type: 'dieRolled'; player: PlayerId; sides: number; result: number }
+  | { type: 'voted'; player: PlayerId; option: string }
+  | { type: 'explored'; player: PlayerId; permanentId: string }
+  | { type: 'spellCopied'; player: PlayerId; card: string; stackId: string }
+  | { type: 'dungeonRoom'; player: PlayerId; dungeon: string; room: string }
   | { type: 'scryed'; player: PlayerId; count: number }
   | { type: 'searched'; player: PlayerId; card: string; to: 'battlefield' | 'hand' }
   | { type: 'landPlayed'; player: PlayerId; card: string; permanentId: string }

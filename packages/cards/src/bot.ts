@@ -49,6 +49,7 @@ function answerChoice(state: GameState, player: PlayerId, pending: PendingChoice
     if (depth >= 2) return respond({ yes: true });
     return bestOf(state, player, [respond({ yes: true }), respond({ yes: false })], answer, depth + 1, !!state.combat)?.action ?? respond({ yes: false });
   }
+  if (eff.kind === 'zone') return answerZone(state, player, pending, eff, answer, depth);
   if (eff.kind === 'triggerTarget' || eff.kind === 'triggerMode') {
     const all = (pending.options ?? []).map((_, option) => respond({ option }));
     if (depth >= 2) return all[0]!;
@@ -140,6 +141,36 @@ function answerChoice(state: GameState, player: PlayerId, pending: PendingChoice
     return { type: 'resolveChoice', choiceId: pending.id, yes: false };
   }
   return { type: 'resolveChoice', choiceId: pending.id, option: 0 };
+}
+
+/** Decisions of the zone effects: looking at cards, copying, voting, casting for free. */
+function answerZone(
+  state: GameState, player: PlayerId, pending: PendingChoice, eff: Extract<PendingChoice['resume']['effect'], { kind: 'zone' }>,
+  answer: (s: GameState, p: PlayerId, c: PendingChoice, d: number) => Action, depth: number,
+): Action {
+  const respond = (extra: { yes?: boolean; option?: number; selected?: string[] }): Action => ({ type: 'resolveChoice', choiceId: pending.id, ...extra });
+  const judge = (all: Action[], most: number): Action => (depth >= 2 || all.length === 1 ? all[0]! : bestOf(state, player, thin(all, depth === 0 ? most : 5), answer, depth + 1, !!state.combat)?.action ?? all[0]!);
+  if (pending.kind === 'yesNo') return judge([respond({ yes: true }), respond({ yes: false })], 2);
+  if (pending.kind === 'option') return judge((pending.options ?? []).map((_, option) => respond({ option })), 16);
+  const min = pending.min ?? 0;
+  const max = pending.max ?? 1;
+  const ids = (pending.candidates ?? []).map((c) => c.instanceId).sort((a, b) => keepValue(state, b) - keepValue(state, a));
+  if (eff.op.op === 'take') {
+    const list = eff.op.good ? ids : ids.reverse();
+    const cap = eff.e.kind === 'take' ? eff.e.totalMv : undefined;
+    const want = eff.op.good ? max : min;
+    if (cap === undefined) return respond({ selected: list.slice(0, want) });
+    const picked: string[] = [];
+    let left = cap;
+    for (const id of list) {
+      const mv = defOf(state, id).manaValue;
+      if (picked.length < want && mv <= left) { picked.push(id); left -= mv; }
+    }
+    return respond({ selected: picked });
+  }
+  if (eff.op.op === 'castPay') return respond({ selected: ids.reverse().slice(0, min) });
+  // One of several objects, or none: a host, something to copy, a card to cast.
+  return judge([...ids.map((id) => respond({ selected: [id] })), ...(min === 0 ? [respond({ selected: [] })] : [])], 10);
 }
 
 function wantsKeep(state: GameState, player: PlayerId, difficulty: BotDifficulty): boolean {

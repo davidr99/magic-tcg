@@ -52,8 +52,13 @@ export function abilityCostText(cost: NonNullable<CardDef['activated']>[number][
   if (cost.sacrifice) parts.push('sacrifice this');
   if (cost.sac) parts.push(cost.sac.count === 1 ? 'sacrifice a permanent' : `sacrifice ${cost.sac.count} permanents`);
   if (cost.discard) parts.push(`discard ${cost.discard === 1 ? 'a card' : `${cost.discard} cards`}`);
+  if (cost.discardRandom) parts.push(cost.discardRandom === 1 ? 'discard a card at random' : `discard ${cost.discardRandom} cards at random`);
   if (cost.discardSelf) parts.push('discard this');
   if (cost.exileSelf) parts.push('exile this');
+  if (cost.returnSelf) parts.push("return this to its owner's hand");
+  if (cost.bounce?.exile) parts.push('exile a permanent');
+  else if (cost.bounce) parts.push(cost.bounce.count === 1 ? 'return a permanent to hand' : `return ${cost.bounce.count} permanents to hand`);
+  if (cost.exileCards) parts.push(cost.exileCards.count === 1 ? 'exile a card from your graveyard' : `exile ${cost.exileCards.count} cards from your graveyard`);
   return parts.join(', ');
 }
 
