@@ -12,7 +12,7 @@ const known = new WeakMap<CardDef, boolean>();
 export function needsSim(def: CardDef): boolean {
   let v = known.get(def);
   if (v === undefined) {
-    v = !!(def.triggers || def.cast || def.entersCounters || def.loyalty !== undefined || def.faces || def.faceOf) || /"q:|"kind":"(?:bonus|costLess|control|named|cond|may|per|animate|emblem|setLife|loseGame)"|"per":/.test(JSON.stringify([def.targets, def.spellEffects, def.static, def.activated]));
+    v = !!(def.triggers || def.cast || def.entersCounters || def.loyalty !== undefined || def.faces || def.faceOf || def.moreCounters) || /"q:|"kind":"(?:bonus|costLess|control|named|cond|may|per|animate|emblem|setLife|loseGame|doubleCounters|moveCounters|removeCounters|playerCounters|proliferate|populate|amass|bolster|explore|connive|incubate|divide|cumulative|switchPT|basePT|roleToken|payX|notCreature)"|"per":/.test(JSON.stringify([def.targets, def.spellEffects, def.static, def.activated]));
     known.set(def, v);
   }
   return v;
@@ -43,10 +43,10 @@ function baseValue(state: GameState, perm: Permanent, lasting: boolean): number 
     let v = 1.5 + (Math.max(0, power) * 1.3 + tough * 0.7) * stuck;
     for (const k of ['flying', 'deathtouch', 'lifelink', 'trample', 'firstStrike', 'doubleStrike', 'hexproof', 'indestructible', 'menace', 'unblockable', 'vigilance'] as const) if (kw.has(k)) v += 0.6 * stuck;
     if (def.mana || def.activated || def.triggers) v += 0.8;
-    return v + (perm.stunned ? -0.8 : 0) + (perm.tapped ? -0.05 : 0);
+    return v + (perm.stunned || perm.counters?.stun ? -0.8 : 0) + (perm.tapped ? -0.05 : 0);
   }
   if (def.cardTypes.includes('land')) return 2.2;
-  return (perm.isToken ? 0.8 : 1.6) + def.manaValue * 0.5;
+  return (perm.isToken ? 0.8 : 1.6) + def.manaValue * 0.5 + (perm.plus1Counters > 0 ? perm.plus1Counters * 0.8 : 0);
 }
 
 function sideValue(state: GameState, p: PlayerId, lasting: boolean): number {
@@ -54,7 +54,7 @@ function sideValue(state: GameState, p: PlayerId, lasting: boolean): number {
   // Life matters more the less there is of it.
   let v = 6 * Math.log2(Math.max(1, ps.life + 2)) + Math.min(ps.hand.length, 8) * 2;
   for (const perm of ps.battlefield) v += permValue(state, perm, lasting);
-  v += (ps.energy ?? 0) * 0.25 + (ps.playable?.length ?? 0) * 1.4 - (ps.poison ?? 0) * 1.2;
+  v += (ps.energy ?? 0) * 0.25 + (ps.playable?.length ?? 0) * 1.4 - (ps.poison ?? 0) * 1.2 + (ps.experience ?? 0) * 0.8;
   if (state.monarch === p) v += 2;
   if (ps.emblems) v += emblemsValue(state, p, lasting);
   if (ps.library.length < 5) v -= (5 - ps.library.length) * 2;

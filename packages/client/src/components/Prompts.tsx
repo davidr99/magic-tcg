@@ -64,6 +64,11 @@ const PURPOSE_TITLE: Record<string, string> = {
   choose: 'Choose one',
   dig: 'Look at the top of your library',
   handPick: "Your opponent's hand",
+  proliferate: 'Proliferate',
+  populate: 'Populate',
+  bolster: 'Choose a creature',
+  explore: 'Explore',
+  payX: 'Pay mana?',
 };
 
 export function ChoicePrompt({ choice, view, me, busy, onHide }: { choice: ChoiceView; view: PlayerView; me: PlayerId; busy: boolean; onHide: () => void }) {

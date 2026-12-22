@@ -36,6 +36,7 @@ function PlayerBar({ side, playerId, name, mine, active, away, targetable, onCli
       <span class="counts">
         {!!side.poison && <span class="count" title="Poison counters: ten lose the game">Poison <b class="low">{side.poison}/10</b></span>}
         {!!side.energy && <span class="count" title="Energy counters">Energy <b>{side.energy}</b></span>}
+        {!!side.experience && <span class="count" title="Experience counters">Experience <b>{side.experience}</b></span>}
         {side.monarch && <span class="count" title="The monarch draws an extra card each turn">♛ Monarch</span>}
         {(side.emblems ?? []).map((x) => <span key={x.id} class="count emblem" title={x.text}>✦ Emblem</span>)}
         {!!side.mana?.length && <span class="count" title="Unspent mana">Mana <ManaCost cost={side.mana.map((m) => `{${m}}`).join('')} size={14} /></span>}

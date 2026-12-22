@@ -62,9 +62,10 @@ export function noteFacts(state: GameState, events: GameEvent[]): void {
       case 'permanentLeft': {
         bump(state, 'left', e.controller);
         const def = state.cardDefs[e.card];
+        if (e.reason === 'sacrifice') bump(state, 'sacrificed', e.controller);
+        if (!def?.cardTypes.includes('land')) bump(state, 'leftNonland', e.controller);
         if (e.to === 'graveyard') {
           if (state.left?.[e.permanentId]?.creature ?? def?.cardTypes.includes('creature')) bump(state, 'died', e.controller);
-          if (e.reason === 'sacrifice') bump(state, 'sacrificed', e.controller);
           if (!e.token && lasting(def)) bump(state, 'descended', e.owner);
         }
         break;
@@ -82,6 +83,7 @@ export function noteFacts(state: GameState, events: GameEvent[]): void {
         const def = state.cardDefs[e.card];
         if (!def) break;
         const types = def.cardTypes;
+        bump(state, 'in', e.player);
         if (types.includes('creature')) bump(state, 'inCreature', e.player);
         if (types.includes('artifact')) bump(state, 'inArtifact', e.player);
         if (types.includes('enchantment')) bump(state, 'inEnchantment', e.player);

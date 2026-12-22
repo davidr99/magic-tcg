@@ -8,12 +8,12 @@ const COUNT = '(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\\d+)';
 /** Effects that can be limited to one player's permanents. */
 const SIDED = ['damage', 'destroy', 'exile', 'returnToHand', 'pump', 'tap', 'untap', 'gainControl'];
 
-/** Quoted abilities ("...") are swapped for «0», «1»... so that their full stops and commas stay out of the way. */
+/** Quoted abilities ("...") are swapped for ⟨0⟩, ⟨1⟩... so that their full stops and commas stay out of the way. */
 export function maskQuotes(raw) {
   const quotes = [];
   const text = raw.replace(/[“”]/g, '"').replace(/"([^"\n]+)"(\s+[A-Z])?/g, (_all, q, next) => {
     quotes.push(q);
-    return `«${quotes.length - 1}»${next && /[.!]$/.test(q) ? '.' : ''}${next ?? ''}`;
+    return `⟨${quotes.length - 1}⟩${next && /[.!]$/.test(q) ? '.' : ''}${next ?? ''}`;
   });
   return { text, quotes };
 }
@@ -51,10 +51,10 @@ export function makeWalkerRules(api) {
   };
   const usesOther = (o) => /\\"oth\\"/.test(JSON.stringify(o));
 
-  /** «0» and «1»: the abilities behind those quotes, as parts of a definition. */
+  /** ⟨0⟩ and ⟨1⟩: the abilities behind those quotes, as parts of a definition. */
   function quoted(text, env, base) {
-    const ids = [...text.matchAll(/«(\d+)»/g)].map((m) => Number(m[1]));
-    if (!ids.length || !env.quotes || text.replace(/«\d+»/g, '').replace(/\b(?:and|with)\b|,/g, '').trim()) return null;
+    const ids = [...text.matchAll(/⟨(\d+)⟩/g)].map((m) => Number(m[1]));
+    if (!ids.length || !env.quotes || text.replace(/⟨\d+⟩/g, '').replace(/\b(?:and|with)\b|,/g, '').trim()) return null;
     const out = {};
     const words = [];
     for (const id of ids) {
@@ -117,7 +117,7 @@ export function makeWalkerRules(api) {
       return nextTurn(clause(`${m[1]} until end of turn`, env));
     }
     // A token with abilities of its own.
-    if ((m = s.match(new RegExp(`^create ${COUNT} (.+? creature tokens?(?: named [a-z' ]+?)?)( with (?:[a-z, ]+ and )?)((?:«\\d+»(?: and )?)+)$`)))) {
+    if ((m = s.match(new RegExp(`^create ${COUNT} (.+? creature tokens?(?: named [a-z' ]+?)?)( with (?:[a-z, ]+ and )?)((?:⟨\\d+⟩(?: and )?)+)$`)))) {
       const keywords = m[3].trim() === 'with' ? '' : m[3].replace(/,? and $/, '');
       const named = m[2].match(/^(.+ creature tokens?) named ([a-z' ]+)$/);
       const sized = /^\d+\/\d+ /.test(m[2].replace(/^tapped /, ''));
@@ -131,7 +131,8 @@ export function makeWalkerRules(api) {
     // Limited to one player's side: "each creature target player controls".
     if ((m = s.match(/^(.*\b(?:each|all) [^,]*?) (target (?:player|opponent)|that player or that planeswalker's controller|that player) controls\b(.*)$/)) && !/ and each /.test(s) && !/\btarget\b/.test(m[1] + m[3]) && !/^(?:draw|create|you gain|for each)/.test(s) && !/ for each /.test(s)) {
       const who = sideOf(m[2], env);
-      const effs = who && clause(m[1] + m[3], env);
+      if (!who) return undefined;
+      const effs = clause(m[1] + m[3], env);
       if (!effs || !effs.every((e) => SIDED.includes(e.kind) && String(e.target).startsWith('q:') && !e.per)) return null;
       return effs.map((e) => ({ ...e, side: who }));
     }
@@ -153,7 +154,7 @@ export function makeWalkerRules(api) {
     }
     if ((m = s.match(/^(.+?) doesn't untap during its controller's next untap step$/)) && /^(?:up to one )?target /.test(m[1])) {
       const o = obj(m[1], env);
-      return o ? [{ kind: 'tap', target: o, stun: true, onlyStun: true }] : null;
+      return o ? [{ kind: 'tap', target: o, stun: true, keep: true }] : null;
     }
     if ((m = s.match(/^prevent all damage that would be dealt to and dealt by (.+?) this turn$/)) || (m = s.match(/^prevent all damage that would be dealt to and dealt by (.+?) until end of turn$/))) {
       const o = obj(m[1], env);
@@ -173,7 +174,7 @@ export function makeWalkerRules(api) {
     // "Those creatures gain ...": the group just mentioned.
     if (env.groupText && !env.many && (m = s.match(/^(untap )?(?:them|they|those creatures|those permanents)\b(.*)$/))) return clause(`${m[1] ?? ''}${env.groupText}${m[2]}`, env);
     // The amount may come last: "deals damage to target player or planeswalker equal to the number of ...".
-    if ((m = s.match(/^(~|it) deals damage to (.+?) equal to (.+)$/)) && !/\b(?:its|that|their)\b/.test(m[3])) return clause(`${m[1]} deals damage equal to ${m[3]} to ${m[2]}`, env);
+    if ((m = s.match(/^(~|it) deals damage to (.+?) equal to (.+)$/)) && !/\b(?:its|that|their)\b/.test(m[3])) return clause(`${m[1]} deals damage equal to ${m[3]} to ${m[2]}`, env) ?? undefined;
     if ((m = s.match(/^(?:~|it) deals that much damage to (.+)$/)) && env.eventAmount && (/^~/.test(s) || env.it === 'self')) {
       const effs = clause(`~ deals 1 damage to ${m[1]}`, env);
       return effs?.length === 1 && !effs[0].per ? [{ ...effs[0], per: { n: 'event' } }] : null;
@@ -233,7 +234,7 @@ export function makeWalkerRules(api) {
       .replace(/( becomes an? \d+\/\d+ (?:(?!until)[^.])*creature(?:(?!until)[^.])*)\. it's still a land\b/g, '$1 in addition to its other types')
       .replace(/ and (a|one|two|three|four|five) loyalty counters? on each /g, ' and put $1 loyalty counters on each ')
       .replace(/\b(on|to) each of (up to )?(two|three) (other )?target /g, '$1 $2$3 $4target ')
-      .replace(/ creature token\. it has («\d+»)/g, ' creature token with $1')
+      .replace(/ creature token\. it has (⟨\d+⟩)/g, ' creature token with $1')
       .replace(/\ball other permanents except for lands and tokens\b/g, 'all other nonland nontoken permanents')
       .replace(/\byou take an extra turn\b/g, 'take an extra turn')
       .replace(/\bsearch your library for any number of /g, 'search your library for up to 99 ');
@@ -322,7 +323,7 @@ export function makeWalkerRules(api) {
     if (!effs || env.upTo) return null;
     if (env.hasX && !JSON.stringify(effs).includes('{"n":"x"}')) return null;
     let name = pretty(body, base);
-    for (let i = 0; i < (base.quotes?.length ?? 0); i++) name = name.replace(`«${i}»`, `"${base.quotes[i].raw}"`);
+    for (let i = 0; i < (base.quotes?.length ?? 0); i++) name = name.replace(`⟨${i}⟩`, `"${base.quotes[i].raw}"`);
     return [{ name, cost: { loyalty: m[1] === '-x' ? 'X' : Number(m[1]) }, ...(env.targets.length ? { targets: env.targets } : {}), effects: effs, sorcery: true }];
   }
 

@@ -2,7 +2,7 @@
 // answers pending choices, so it always plays by the same rules as a human.
 import {
   applyAction, canAttackNow, canBlockNow, defOf, effectivePower, effectiveToughness, findPermanent, getLegalActions, hasKeyword,
-  keywordsOf, isWalker, loyaltyOf, manaSources, opponentOf, blockerBlockReason, checkDeclareAttackers, checkDeclareBlockers, evasionReason, isManaAbility, requiredAttackers, faceDef,
+  keywordsOf, isWalker, loyaltyOf, manaSources, opponentOf, blockerBlockReason, checkDeclareAttackers, checkDeclareBlockers, evasionReason, isManaAbility, leastUseful, requiredAttackers, faceDef,
   completeBlocks, requiredBlocks,
   type Action, type CardDef, type GameState, type Permanent, type PlayerId, type PendingChoice,
 } from '@magic-tcg/engine';
@@ -62,7 +62,7 @@ function answerChoice(state: GameState, player: PlayerId, pending: PendingChoice
     if (depth >= 2) return decline;
     return bestOf(state, player, [decline, pay], answer, depth + 1, !!state.combat)?.action ?? decline;
   }
-  if (eff.kind === 'triggerTarget' || eff.kind === 'triggerMode' || eff.kind === 'choose') {
+  if (eff.kind === 'triggerTarget' || eff.kind === 'triggerMode' || eff.kind === 'choose' || eff.kind === 'payX') {
     const all = (pending.options ?? []).map((_, option) => respond({ option }));
     if (depth >= 2) return all[0]!;
     return bestOf(state, player, thin(all, depth === 0 ? 20 : 6), answer, depth + 1, !!state.combat)?.action ?? all[0]!;
@@ -77,7 +77,11 @@ function answerChoice(state: GameState, player: PlayerId, pending: PendingChoice
     }
     if (eff.kind === 'edict') return respond({ selected: ids.slice(0, pending.min ?? 1) });
     if (eff.kind === 'payCost') {
-      if (eff.count > 0) return respond({ selected: ids.slice(0, eff.count) });
+      if (eff.count > 0) {
+        const cost = eff.action.type === 'activateAbility' ? defOf(state, eff.action.permanent).activated?.[eff.action.ability]?.cost : eff.action.type === 'castSpell' ? defOf(state, eff.action.card).cast?.additional : undefined;
+        // Tap what is not needed for mana.
+        return respond({ selected: cost?.tapOther ? leastUseful(state, ids, eff.count) : ids.slice(0, eff.count) });
+      }
       // Crew: the smallest creatures that are strong enough together.
       const need = (eff.action.type === 'activateAbility' ? defOf(state, eff.action.permanent).activated?.[eff.action.ability]?.cost.crew : 0) ?? 0;
       const picked: string[] = [];
@@ -90,6 +94,19 @@ function answerChoice(state: GameState, player: PlayerId, pending: PendingChoice
       return respond({ selected: picked });
     }
     return respond({ selected: ids.reverse().slice(0, pending.max ?? 1) });
+  }
+  if (eff.kind === 'proliferate') {
+    // More counters where they help: ours that are good, theirs that are bad.
+    const good = (id: string): boolean => {
+      const perm = findPermanent(state, id)!.perm;
+      const bad = perm.plus1Counters < 0 || !!perm.counters?.stun || !!perm.counters?.age;
+      return (perm.controller === player) !== bad;
+    };
+    return respond({ selected: (pending.candidates ?? []).map((c) => c.instanceId).filter(good) });
+  }
+  if (eff.kind === 'populate' || eff.kind === 'bolster') {
+    const ids = (pending.candidates ?? []).map((c) => c.instanceId).sort((a, b) => keepValue(state, b) - keepValue(state, a));
+    return respond({ selected: ids.slice(0, 1) });
   }
   if (pending.kind === 'cards') {
     const cands = pending.candidates ?? [];

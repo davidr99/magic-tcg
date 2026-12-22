@@ -6,7 +6,7 @@ import {
 } from './core.js';
 import {
   checkStateBasedActions, cleanupDiscard, clearEndOfTurnEffects, damagePermanent, damagePlayer, drawCards, endGame,
-  movePermToZone, putCardOntoBattlefield, runEffects, tapPerm,
+  movePermToZone, putCardOntoBattlefield, runEffects, tapPerm, untapPerm,
 } from './effects.js';
 import { blockerBlockReason, hasInstantActions, hasPossibleBlockers, possibleAttackers, spellParts } from './legal.js';
 import { advanceSagas, lastDef, leaveStack, passDayAndNight, sacrificeFinishedSagas } from './multipart.js';
@@ -205,10 +205,7 @@ export function beginNextTurn(state: GameState, events: GameEvent[]): void {
   const untapped: GameEvent[] = [];
   for (const perm of ps.battlefield) {
     if (perm.stunned) delete perm.stunned;
-    else if (!hasKeyword(state, perm, 'doesntUntap')) {
-      if (perm.tapped) untapped.push({ type: 'untapped', player: p, permanentId: perm.id });
-      perm.tapped = false;
-    }
+    else if (!hasKeyword(state, perm, 'doesntUntap')) untapPerm(state, perm, untapped);
     perm.summoningSick = false;
     delete perm.abilityUses;
   }
@@ -294,7 +291,7 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
   if (item.kind === 'spell') {
     const { kinds, effects } = spellParts(def, item.modes);
     const { targets, fizzled } = recheckTargets(state, item, kinds);
-    const how = { ...(item.x !== undefined ? { x: item.x } : {}), ...(item.kicked ? { kicked: true } : {}) };
+    const how = { ...(item.x !== undefined ? { x: item.x } : {}), ...(item.kicked ? { kicked: true } : {}), ...(item.paid ? { paid: item.paid } : {}) };
     const isPermanent = def.cardTypes.includes('creature') || def.cardTypes.includes('artifact') || def.cardTypes.includes('enchantment') || def.cardTypes.includes('planeswalker');
     if (isPermanent) {
       const isAura = def.subtypes.some((s) => s.toLowerCase() === 'aura') || !!def.static?.some((s) => s.kind === 'attachedPump' || s.kind === 'attachedCantAttackOrBlock');
@@ -306,7 +303,7 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
           emit(events, { type: 'spellFizzled', player: item.controller, card: def.id });
           return;
         }
-        putCardOntoBattlefield(state, item.card, item.controller, { events, auraTarget: target.id, runEtb: false, wasCast: item.fromHand ? 'hand' : 'other' });
+        putCardOntoBattlefield(state, item.card, item.controller, { events, auraTarget: target.id, runEtb: false, wasCast: item.fromHand ? 'hand' : 'other', ...how });
         emit(events, { type: 'spellResolved', player: item.controller, card: def.id });
         return;
       }
@@ -354,7 +351,7 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
       emit(events, { type: 'spellFizzled', player: item.controller, card: def.id });
       return;
     }
-    runEffects(state, { controller: item.controller, sourceId: item.card, stackItemId: item.id, targets, ...(item.x !== undefined ? { x: item.x } : {}) }, ability.effects, 'finishResolution', events, 'ability');
+    runEffects(state, { controller: item.controller, sourceId: item.card, stackItemId: item.id, targets, ...(item.x !== undefined ? { x: item.x } : {}), ...(item.paid ? { paid: item.paid } : {}) }, ability.effects, 'finishResolution', events, 'ability');
   }
 }
 
@@ -372,7 +369,9 @@ export function performDeclareAttackers(state: GameState, player: PlayerId, atta
     if (!perm) continue;
     if (!hasKeyword(state, perm, 'vigilance')) tapPerm(state, perm, events);
     perm.fought = 'attacked';
+    perm.attackedTurn = state.turn;
   }
+  bump(state, 'attackers', player, attackers.length);
   if (attackers.length) (state.turnFacts ??= {}).attacked = player;
   emit(events, { type: 'attacked', player, attackers: [...attackers], ...targets });
   // Attack triggers are non-targeted and resolve immediately.

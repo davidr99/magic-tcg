@@ -309,7 +309,7 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
           }
           queue(state, {
             controller: src.controller, source: src.id, text: t.text ?? `${def.name} trigger`, targets: t.targets ?? [], chosen: [], effects: t.effects,
-            ...(t.if ? { if: t.if } : {}), ...(t.upTo ? { upTo: true } : {}), ...(t.modes ? { modes: t.modes } : {}),
+            ...(t.if ? { if: t.if } : {}), ...(t.upTo ? { upTo: true } : {}), ...(t.modes ? { modes: t.modes } : {}), ...(t.choose ? { choose: t.choose } : {}),
             ...(t.exert ? { exert: true, modes: [{ text: `Exert ${def.name}: ${t.text ?? ''}`, ...(t.targets ? { targets: t.targets } : {}), effects: t.effects }, { text: 'Do not exert it', effects: [] }] } : {}),
             ...(subject ? { subject } : {}), subjectPlayer: o.player, ...(amount !== undefined ? { amount } : {}), ...(t.on === 'chapter' ? { chapter: true } : {}),
           });
@@ -356,6 +356,8 @@ export function queueDelayed(state: GameState, d: NonNullable<GameState['delayed
 /** Does anything care about the upkeep of `player`? */
 export function hasUpkeepTriggers(state: GameState, player: PlayerId): boolean {
   if (state.delayed?.some((d) => d.at === 'upkeep' || (d.at === 'yourUpkeep' && d.controller === player))) return true;
+  // Abilities that may only be used now also need the stop.
+  if (state.players[player].battlefield.some((x) => defOf(state, x.id).activated?.some((a) => JSON.stringify(a.if ?? '').includes('"at":["upkeep"]')))) return true;
   // "Becomes untapped" abilities that triggered in the untap step wait for the upkeep.
   return caresAbout(state, 'upkeep', player) || caresAbout(state, 'untaps', player);
 }
@@ -374,6 +376,11 @@ export function caresAbout(state: GameState, on: TriggerEvent, player: PlayerId)
 /** Triggered abilities one chain may put on the stack; a mandatory loop past this simply stops. */
 const MAX_CHAIN = 200;
 
+/** Modes a trigger may still choose. */
+function usableModes<T extends { idx: number }>(state: GameState, t: QueuedTrigger, usable: T[]): T[] {
+  const used = [...(t.taken ?? []), ...(t.choose?.fresh ? findPermanent(state, t.source)?.perm.usedModes ?? [] : [])];
+  return usable.filter((u) => !used.includes(u.idx));
+}
 function describeTarget(state: GameState, viewer: PlayerId, id: string): string {
   if (id === 'p1' || id === 'p2') return id === viewer ? 'You' : 'Your opponent';
   const item = state.stack.find((x) => x.id === id);
@@ -398,7 +405,7 @@ export function flushTriggers(state: GameState, events: GameEvent[]): boolean {
   }
   while (q.length > 0) {
     // Active player's triggers go on the stack first, so the other player's resolve first.
-    let i = q.findIndex((t) => t.chosen.length > 0 && t.targets.length > 0);
+    let i = q.findIndex((t) => (t.chosen.length > 0 && t.targets.length > 0) || (t.taken?.length ?? 0) > 0);
     if (i < 0) i = q.findIndex((t) => t.controller === state.activePlayer);
     if (i < 0) i = 0;
     const t = q[i]!;
@@ -406,6 +413,19 @@ export function flushTriggers(state: GameState, events: GameEvent[]): boolean {
     const colors: readonly Color[] = def.colors;
     if (t.modes) {
       const usable = t.modes.map((m, idx) => ({ m, idx })).filter(({ m }) => (m.targets ?? []).every((k) => (isQuery(k) && parseQuery(k).opt) || targetCandidates(state, t.controller, k, t.source, colors).length > 0));
+      const left = usableModes(state, t, usable);
+      if (t.choose && left.length === 0 && (t.taken?.length ?? 0) < t.choose.min) { q.splice(i, 1); continue; }
+      if (t.choose) {
+        const done = (t.taken?.length ?? 0) >= t.choose.min && (t.taken?.length ?? 0) > 0;
+        const none = t.choose.min === 0 || done || left.length === 0;
+        requestChoice(state, events, {
+          player: t.controller, kind: 'option', purpose: 'triggerMode', prompt: `${def.name}: choose ${t.taken?.length ? 'another mode' : 'a mode'}.`,
+          options: [...left.map(({ m }) => m.text), ...(none ? ['Nothing more'] : [])],
+          resume: { effect: { kind: 'triggerMode', player: t.controller, indices: [...left.map((u) => u.idx), ...(none ? [-1] : [])] }, ctx: { controller: t.controller, targets: [] }, remaining: [], after: 'none' },
+        });
+        q.splice(i, 1); q.unshift(t);
+        return true;
+      }
       if (usable.length === 0) { q.splice(i, 1); continue; }
       requestChoice(state, events, {
         player: t.controller, kind: 'option', purpose: 'triggerMode', prompt: `${def.name}: choose one.`,
@@ -417,7 +437,7 @@ export function flushTriggers(state: GameState, events: GameEvent[]): boolean {
     }
     if (t.chosen.length < t.targets.length) {
       const kind = t.targets[t.chosen.length]!;
-      const ids = targetCandidates(state, t.controller, kind, t.source, colors).filter((id) => !t.chosen.includes(id));
+      const ids = targetCandidates(state, t.controller, kind, t.source, colors).filter((id) => allowedNext(kind, t.chosen, id));
       const upTo = t.upTo || (isQuery(kind) && parseQuery(kind).opt);
       if (ids.length === 0) {
         if (!upTo) { q.splice(i, 1); continue; }
@@ -457,6 +477,13 @@ export function flushTriggers(state: GameState, events: GameEvent[]): boolean {
     state.consecutivePasses = 0;
   }
   return did;
+}
+
+/** Targets of one trigger differ, except where the text divides something among them. */
+function allowedNext(kind: string, chosen: string[], id: string): boolean {
+  const rep = isQuery(kind) ? parseQuery(kind).rep : undefined;
+  if (!rep) return !chosen.includes(id);
+  return chosen.includes(id) || new Set(chosen).size < rep;
 }
 
 /** Ward: counter a spell or ability an opponent aimed at the permanent unless they pay. */
