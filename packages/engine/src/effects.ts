@@ -1,7 +1,7 @@
 // Effect interpreter, pending choices, state-based actions and shared mutations.
 import type {
   Action, AfterEffect, Amt, CardDef, CardRef, Color, Color2, DamageKind, Effect, EffectCtx, EffectTarget, GameEvent,
-  GameState, Keyword, PendingChoice, Permanent, PermanentEffectTarget, PlayerId,
+  GameState, Keyword, PendingChoice, Permanent, PermanentEffectTarget, PlayerId, QueuedTrigger, TargetKind, TokenAbilities,
 } from './types.js';
 import {
   MAX_HAND_SIZE, canPayMana, cardInZoneMatches, cardNameOf, checkCond, defOf, effectivePower, effectiveToughness, evalAmt,
@@ -9,6 +9,9 @@ import {
   manaSources, parseQuery, permsMatching, planMana, sumStatic,
 } from './core.js';
 import { nextRandom, shuffle } from './rng.js';
+import { addDone, changeCounters, noteDone, spendCounter, tally, tallyEntered, untapPerm } from './amounts.js';
+import { rebaseTargets } from './legal.js';
+import { applyAmountEffect, cumulativeUpkeep, finishAmountChoice, updateDormant } from './amount-effects.js';
 
 function emit(events: GameEvent[], e: GameEvent): void {
   events.push(e);
@@ -57,6 +60,7 @@ export function drawCards(state: GameState, player: PlayerId, count: number, eve
   }
   // Events carry card definitions (not instance ids) so clients can name the cards the viewer drew;
   // redactEvents strips them for the opponent.
+  tally(state, 'drawn', player, drawn.length);
   if (drawn.length > 0) emit(events, { type: 'cardsDrawn', player, cards: drawn.map((id) => state.cardOf[id] ?? id), count: drawn.length });
   return drawn;
 }
@@ -65,6 +69,7 @@ export function gainLife(state: GameState, player: PlayerId, amount: number, eve
   if (amount <= 0) return;
   const ps = state.players[player];
   ps.life += amount;
+  tally(state, 'gained', player, amount);
   emit(events, { type: 'lifeGained', player, amount, total: ps.life });
   // "Whenever you gain life" triggers.
   if (!state.pending && state.phase === 'play') {
@@ -83,6 +88,7 @@ export function loseLife(state: GameState, player: PlayerId, amount: number, eve
   if (amount <= 0) return;
   const ps = state.players[player];
   ps.life -= amount;
+  tally(state, 'lost', player, amount);
   emit(events, { type: 'lifeLost', player, amount, total: ps.life });
 }
 
@@ -106,6 +112,7 @@ export function damagePermanent(
     const own = keywordsOf(state, perm);
     if (from.some((c) => own.has(`pro${c}`))) return;
   }
+  if (spendCounter(perm, 'shield')) return;
   if (src && (hasKeyword(state, src, 'infect') || hasKeyword(state, src, 'wither'))) perm.plus1Counters -= amount;
   else perm.damage += amount;
   if (src) {
@@ -138,7 +145,7 @@ export function damagePlayer(
   if (toxic) state.players[target].poison = (state.players[target].poison ?? 0) + toxic;
   if (src && kind === 'combat' && state.monarch === target) state.monarch = src.controller;
   if (src && hasKeyword(state, src, 'infect')) state.players[target].poison = (state.players[target].poison ?? 0) + amount;
-  else state.players[target].life -= amount;
+  else { state.players[target].life -= amount; tally(state, 'lost', target, amount); }
   emit(events, { type: 'damageDealt', target, source: sourceId, amount, kind, ...(controller ? { controller } : {}) });
   if (src && controller) {
     const kws = keywordsOf(state, src);
@@ -171,6 +178,7 @@ export function movePermToZone(
   const { perm, player } = found;
   if (perm.exileIfLeaves) to = 'exile';
   const def = defOf(state, perm.id);
+  if (to === 'graveyard' && perm.counters?.finality && def.cardTypes.includes('creature')) to = 'exile';
   const ps = state.players[player];
   // Remember how it last existed, for "when this dies" and "that creature's power".
   (state.left ??= {})[perm.id] = { perm: { ...perm }, creature: def.cardTypes.includes('creature'), ...knownInfo(state, perm) };
@@ -178,6 +186,14 @@ export function movePermToZone(
     state.cardOf[perm.id] = perm.animatedFrom;
     delete perm.animatedFrom;
   }
+  if (perm.dormantFrom) {
+    state.cardOf[perm.id] = perm.dormantFrom;
+    delete perm.dormantFrom;
+  }
+  tally(state, 'left', perm.controller);
+  if (!def.cardTypes.includes('land')) tally(state, 'leftNonland', perm.controller);
+  if (to === 'graveyard' && def.cardTypes.includes('creature')) tally(state, 'died', perm.controller);
+  if (opts.reason === 'sacrifice') tally(state, 'sacrificed', perm.controller);
   if (to === 'graveyard' && def.cardTypes.includes('creature')) (state.turnFacts ??= {}).died = true;
   const idx = ps.battlefield.findIndex((x) => x.id === perm.id);
   if (idx >= 0) ps.battlefield.splice(idx, 1);
@@ -224,7 +240,7 @@ export function movePermToZone(
 /** Put a card instance from a non-battlefield zone onto the battlefield. */
 export function putCardOntoBattlefield(
   state: GameState, instanceId: string, controller: PlayerId,
-  opts: { tapped?: boolean; isTokenDef?: boolean; auraTarget?: string; events?: GameEvent[]; reason?: string; runEtb?: boolean; owner?: PlayerId; x?: number; kicked?: boolean } = {},
+  opts: { tapped?: boolean; isTokenDef?: boolean; auraTarget?: string; events?: GameEvent[]; reason?: string; runEtb?: boolean; owner?: PlayerId; x?: number; kicked?: boolean; castFrom?: 'hand' | 'other' } = {},
 ): Permanent {
   const def = defOf(state, instanceId);
   const events = opts.events ?? [];
@@ -239,12 +255,13 @@ export function putCardOntoBattlefield(
     plus1Counters: 0,
     attachments: [],
     isToken: !!def.isToken,
+    ...(opts.castFrom ? { castFrom: opts.castFrom } : {}),
     ...(opts.kicked ? { kicked: true } : {}), ...(opts.x !== undefined ? { x: opts.x } : {}),
   };
-  if (def.entersCounters && checkCond(state, def.entersCounters.if, { controller, sourceId: instanceId, kicked: opts.kicked })) {
-    const n = def.entersCounters.count * evalAmt(state, def.entersCounters.per, { controller, sourceId: instanceId, x: opts.x });
-    if (def.entersCounters.name) perm.counters = { [def.entersCounters.name]: n };
-    else perm.plus1Counters = n;
+  for (const c of [def.entersCounters, ...(def.moreCounters ?? [])]) {
+    if (!c || !(c.if?.k === 'wasCast' ? (c.if.from ? opts.castFrom === c.if.from : !!opts.castFrom) : checkCond(state, c.if, { controller, sourceId: instanceId, kicked: opts.kicked }))) continue;
+    const n = c.count * evalAmt(state, c.per, { controller, sourceId: instanceId, x: opts.x ?? 0 });
+    changeCounters(perm, c.name ?? '+1', n);
   }
   if (opts.auraTarget) {
     const target = findPermanent(state, opts.auraTarget)?.perm;
@@ -253,6 +270,7 @@ export function putCardOntoBattlefield(
     target.attachments.push(perm.id);
   }
   state.players[controller].battlefield.push(perm);
+  tallyEntered(state, def, controller);
   emit(events, { type: 'permanentEntered', player: controller, card: def.id, permanentId: perm.id, token: !!def.isToken, tapped: perm.tapped });
   if (opts.auraTarget) emit(events, { type: 'permanentAttached', card: def.id, permanentId: perm.id, target: opts.auraTarget });
   if (def.cardTypes.includes('land') && opts.runEtb !== false) triggerLandfall(state, controller, perm.id, events);
@@ -264,12 +282,12 @@ export function putCardOntoBattlefield(
 
 /** Create a token permanent on the battlefield. */
 export function createToken(
-  state: GameState, controller: PlayerId, spec: { count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[]; artifact?: boolean; enchantment?: boolean; tapped?: boolean; attacking?: boolean },
+  state: GameState, controller: PlayerId, spec: { count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[]; artifact?: boolean; enchantment?: boolean; tapped?: boolean; attacking?: boolean; abilities?: TokenAbilities; legendary?: boolean },
   events: GameEvent[],
 ): void {
   const subtypeLabel = spec.subtypes.length ? spec.subtypes.join(' ') : 'Creature';
   const artifact = !!spec.artifact;
-  const defId = `token:${artifact ? 'artifact:' : ''}${spec.enchantment ? 'enchantment:' : ''}${spec.name ?? subtypeLabel}:${spec.power}:${spec.toughness}:${spec.colors.join('')}:${(spec.keywords ?? []).join(',')}`;
+  const defId = `token:${artifact ? 'artifact:' : ''}${spec.enchantment ? 'enchantment:' : ''}${spec.name ?? subtypeLabel}:${spec.power}:${spec.toughness}:${spec.colors.join('')}:${(spec.keywords ?? []).join(',')}${spec.legendary ? ':legendary' : ''}${spec.abilities ? `:${spec.abilities.text}` : ''}`;
   if (!state.cardDefs[defId]) {
     const def: CardDef = {
       id: defId,
@@ -280,6 +298,11 @@ export function createToken(
       power: spec.power, toughness: spec.toughness,
       keywords: spec.keywords ?? [], oracleText: '', isToken: true, tokenColors: spec.colors,
     };
+    if (spec.legendary) def.supertypes = ['legendary'];
+    if (spec.abilities) {
+      const { text, keywords, ...own } = spec.abilities;
+      Object.assign(def, own, { oracleText: text, keywords: [...new Set([...def.keywords, ...(keywords ?? [])])] });
+    }
     state.cardDefs[defId] = def;
   }
   for (let i = 0; i < spec.count; i++) {
@@ -290,21 +313,27 @@ export function createToken(
       damage: 0, plus1Counters: 0, attachments: [], isToken: true,
     };
     state.players[controller].battlefield.push(perm);
+    tallyEntered(state, state.cardDefs[defId]!, controller);
     if (spec.attacking && state.combat && state.activePlayer === controller && !state.combat.damageDone) state.combat.attackers.push(id);
     emit(events, { type: 'permanentEntered', player: controller, card: defId, permanentId: id, token: true, tapped: perm.tapped });
     emit(events, { type: 'tokenCreated', player: controller, permanentId: id, card: defId });
   }
 }
 
-const NAMED_TOKENS: Record<string, Partial<CardDef>> = {
+const NAMED_TOKENS: Record<Extract<Effect, { kind: 'namedToken' }>['name'], Partial<CardDef>> = {
   Treasure: { oracleText: '{T}, Sacrifice this artifact: Add one mana of any color.', mana: { colors: ['any'], sacrifice: true } },
   Food: { oracleText: '{2}, {T}, Sacrifice this artifact: You gain 3 life.', activated: [{ name: 'Gain 3 life', cost: { mana: '{2}', tap: true, sacrifice: true }, effects: [{ kind: 'gainLife', player: 'you', amount: 3 }] }] },
   Clue: { oracleText: '{2}, Sacrifice this artifact: Draw a card.', activated: [{ name: 'Draw a card', cost: { mana: '{2}', sacrifice: true }, effects: [{ kind: 'draw', player: 'you', count: 1 }] }] },
   Blood: { oracleText: '{1}, {T}, Discard a card, Sacrifice this artifact: Draw a card.', activated: [{ name: 'Draw a card', cost: { mana: '{1}', tap: true, sacrifice: true, discard: 1 }, effects: [{ kind: 'draw', player: 'you', count: 1 }] }] },
+  Gold: { oracleText: 'Sacrifice this artifact: Add one mana of any color.', activated: (['W', 'U', 'B', 'R', 'G'] as const).map((c) => ({ name: `Add {${c}}`, cost: { sacrifice: true }, effects: [{ kind: 'addMana' as const, mana: [c] }] })) },
+  Map: { oracleText: '{1}, {T}, Sacrifice this artifact: Target creature you control explores. Activate only as a sorcery.', activated: [{ name: 'Target creature you control explores', cost: { mana: '{1}', tap: true, sacrifice: true }, targets: ['q:{"t":["creature"],"ctl":"you"}'], effects: [{ kind: 'explore', target: 'chosen0' }], sorcery: true }] },
+  Lander: { oracleText: '{2}, {T}, Sacrifice this artifact: Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.', activated: [{ name: 'Search for a basic land', cost: { mana: '{2}', tap: true, sacrifice: true }, effects: [{ kind: 'search', q: 'q:{"sup":["basic"],"t":["land"]}', count: 1, to: 'battlefield', tapped: true }] }] },
+  Junk: { oracleText: '{T}, Sacrifice this artifact: Exile the top card of your library. You may play that card this turn. Activate only as a sorcery.', activated: [{ name: 'Exile the top card of your library; you may play it this turn', cost: { tap: true, sacrifice: true }, effects: [{ kind: 'impulse', count: 1 }], sorcery: true }] },
+  Mutagen: { oracleText: '{1}, {T}, Sacrifice this artifact: Put a +1/+1 counter on target creature. Activate only as a sorcery.', activated: [{ name: 'Put a +1/+1 counter on target creature', cost: { mana: '{1}', tap: true, sacrifice: true }, targets: ['q:{"t":["creature"]}'], effects: [{ kind: 'addCounters', target: 'chosen0', count: 1 }], sorcery: true }] },
 };
 
-/** Create Treasure, Food, Clue or Blood tokens. */
-export function createNamedToken(state: GameState, controller: PlayerId, name: string, count: number, tapped: boolean, events: GameEvent[]): void {
+/** Create Treasure, Food, Clue and similar tokens. */
+export function createNamedToken(state: GameState, controller: PlayerId, name: keyof typeof NAMED_TOKENS, count: number, tapped: boolean, events: GameEvent[]): void {
   const defId = `token:${name}`;
   state.cardDefs[defId] ??= {
     id: defId, name: `${name} Token`, manaCost: null, manaValue: 0, colors: [], typeLine: `Token Artifact - ${name}`, cardTypes: ['artifact'],
@@ -316,6 +345,7 @@ export function createNamedToken(state: GameState, controller: PlayerId, name: s
     state.players[controller].battlefield.push({
       id, owner: controller, controller, tapped, summoningSick: true, enteredTurn: state.turn, damage: 0, plus1Counters: 0, attachments: [], isToken: true,
     });
+    tallyEntered(state, state.cardDefs[defId]!, controller);
     emit(events, { type: 'permanentEntered', player: controller, card: defId, permanentId: id, token: true, tapped });
     emit(events, { type: 'tokenCreated', player: controller, permanentId: id, card: defId });
   }
@@ -341,7 +371,7 @@ function targetAt(ctx: EffectCtx, idx: number): string | undefined {
   return ctx.targets[idx];
 }
 
-function resolvePlayerTargets(state: GameState, ctx: EffectCtx, target: EffectTarget): PlayerId[] {
+export function resolvePlayerTargets(state: GameState, ctx: EffectCtx, target: EffectTarget): PlayerId[] {
   const opp = opponentOf(ctx.controller);
   switch (target) {
     case 'you':
@@ -362,8 +392,11 @@ function resolvePlayerTargets(state: GameState, ctx: EffectCtx, target: EffectTa
     }
     case 'chosen0':
     case 'chosen1':
-    case 'chosen2': {
-      const ref = targetAt(ctx, target === 'chosen0' ? 0 : target === 'chosen1' ? 1 : 2);
+    case 'chosen2':
+    case 'chosen3':
+    case 'chosen4':
+    case 'chosen5': {
+      const ref = targetAt(ctx, Number(target.slice(6)));
       return ref === 'p1' || ref === 'p2' ? [ref] : [];
     }
     default:
@@ -371,7 +404,7 @@ function resolvePlayerTargets(state: GameState, ctx: EffectCtx, target: EffectTa
   }
 }
 
-function resolvePermanentTargets(state: GameState, ctx: EffectCtx, target: string): Permanent[] {
+export function resolvePermanentTargets(state: GameState, ctx: EffectCtx, target: string): Permanent[] {
   const out: Permanent[] = [];
   const add = (id: string | undefined) => {
     if (!id) return;
@@ -383,7 +416,7 @@ function resolvePermanentTargets(state: GameState, ctx: EffectCtx, target: strin
   switch (target) {
     case 'chosen0': add(targetAt(ctx, 0)); break;
     case 'chosen1': add(targetAt(ctx, 1)); break;
-    case 'chosen2': add(targetAt(ctx, 2)); break;
+    case 'chosen2': case 'chosen3': case 'chosen4': case 'chosen5': add(targetAt(ctx, Number(target.slice(6)))); break;
     case 'self':
     case 'triggerCreature':
       add(ctx.sourceId);
@@ -449,7 +482,7 @@ function applyImmediateEffect(
       const toPerm = (p: Permanent): void => damagePermanent(state, p, amount, source, ctx.controller, stackKind, events, colors);
       const toPlayer = (p: PlayerId): void => damagePlayer(state, p, amount, source, ctx.controller, stackKind, events);
       const t = e.target;
-      if (t === 'chosen0' || t === 'chosen1' || t === 'chosen2') {
+      if (t === 'chosen0' || t === 'chosen1' || t === 'chosen2' || t === 'chosen3' || t === 'chosen4' || t === 'chosen5') {
         const ref = targetAt(ctx, Number(t.slice(6)));
         if (ref === 'p1' || ref === 'p2') toPlayer(ref);
         else resolvePermanentTargets(state, ctx, t).forEach(toPerm);
@@ -462,7 +495,8 @@ function applyImmediateEffect(
     }
     case 'destroy': {
       for (const perm of resolvePermanentTargets(state, ctx, e.target)) {
-        if (hasKeyword(state, perm, 'indestructible')) continue;
+        if (hasKeyword(state, perm, 'indestructible') || spendCounter(perm, 'shield')) continue;
+        if (!perm.regen || e.noRegen) addDone(ctx, 'destroyed', 1);
         perm.markedDestroyed = true;
         if (e.noRegen) delete perm.regen;
       }
@@ -497,13 +531,13 @@ function applyImmediateEffect(
     }
     case 'tap': {
       for (const perm of resolvePermanentTargets(state, ctx, e.target)) {
-        perm.tapped = true;
+        if (!e.keep) perm.tapped = true;
         if (e.stun) perm.stunned = true;
       }
       break;
     }
     case 'untap': {
-      for (const perm of resolvePermanentTargets(state, ctx, e.target)) perm.tapped = false;
+      for (const perm of resolvePermanentTargets(state, ctx, e.target)) untapPerm(perm);
       break;
     }
     case 'addCounters': {
@@ -557,7 +591,10 @@ function applyImmediateEffect(
       break;
     }
     case 'createTokens': {
-      for (const p of resolvePlayerTargets(state, ctx, e.forPlayer ?? 'you')) createToken(state, p, { ...e, count: times(state, ctx, e.count, e.per) }, events);
+      for (const p of resolvePlayerTargets(state, ctx, e.forPlayer ?? 'you')) {
+        const size = e.perPower ? evalAmt(state, e.perPower, ctx) : 1;
+        createToken(state, p, { ...e, power: e.power * size, toughness: e.toughness * size, count: times(state, ctx, e.count, e.per) }, events);
+      }
       if (e.attachSource) {
         // Living weapon and friends: the source is attached to the token just made.
         const me = ctx.sourceId ? findPermanent(state, ctx.sourceId)?.perm : undefined;
@@ -603,7 +640,7 @@ function applyImmediateEffect(
       break;
     }
     case 'namedToken':
-      createNamedToken(state, ctx.controller, e.name, times(state, ctx, e.count, e.per), !!e.tapped, events);
+      for (const p of resolvePlayerTargets(state, ctx, e.forPlayer ?? 'you')) createNamedToken(state, p, e.name, times(state, ctx, e.count, e.per), !!e.tapped, events);
       break;
     case 'toLibrary': {
       for (const perm of resolvePermanentTargets(state, ctx, e.target)) {
@@ -673,12 +710,12 @@ function applyImmediateEffect(
       break;
     }
     case 'named': {
-      const me = ctx.sourceId ? findPermanent(state, ctx.sourceId)?.perm : undefined;
-      if (me) (me.counters ??= {})[e.name] = Math.max(0, (me.counters[e.name] ?? 0) + times(state, ctx, e.count, e.per));
+      const n = times(state, ctx, e.count, e.per);
+      for (const perm of resolvePermanentTargets(state, ctx, e.target ?? 'self')) changeCounters(perm, e.name, n);
       break;
     }
     case 'energy':
-      state.players[ctx.controller].energy = (state.players[ctx.controller].energy ?? 0) + times(state, ctx, e.count, e.per);
+      { const ps = state.players[e.player ? opp : ctx.controller]; ps.energy = Math.max(0, (ps.energy ?? 0) + times(state, ctx, e.count, e.per)); }
       break;
     case 'animate':
       for (const perm of resolvePermanentTargets(state, ctx, e.target)) animate(state, perm, e);
@@ -717,11 +754,12 @@ function applyImmediateEffect(
     case 'noop':
       break;
     default:
+      applyAmountEffect(state, ctx, e, events, { remaining, after, stackKind });
       break;
   }
 }
 
-function shuffleLibrary(state: GameState, player: PlayerId, events: GameEvent[]): void {
+export function shuffleLibrary(state: GameState, player: PlayerId, events: GameEvent[]): void {
   state.players[player].library = shuffle(state.players[player].library, state);
   emit(events, { type: 'libraryShuffled', player });
 }
@@ -770,8 +808,8 @@ function animate(state: GameState, perm: Permanent, e: Extract<Effect, { kind: '
   perm.animatedFrom = base;
 }
 
-function copyToken(state: GameState, controller: PlayerId, of: Permanent | undefined, cardId: string, e: Extract<Effect, { kind: 'copyToken' }>, events: GameEvent[]): void {
-  const def = state.cardDefs[of?.animatedFrom ?? cardId];
+export function copyToken(state: GameState, controller: PlayerId, of: Permanent | undefined, cardId: string, e: Extract<Effect, { kind: 'copyToken' }>, events: GameEvent[]): void {
+  const def = state.cardDefs[of?.animatedFrom ?? of?.dormantFrom ?? cardId];
   if (!def) return;
   const id = `copy:${def.id.replace(/^copy:/, '')}`;
   state.cardDefs[id] ??= { ...def, id, isToken: true, art: def.art ?? def.id };
@@ -795,6 +833,7 @@ function moveFromGraveyard(state: GameState, ctx: EffectCtx, id: string, e: Extr
     emit(events, { type: 'cardsMoved', player: owner, cards: [card], from: 'graveyard', to: 'battlefield', count: 1 });
     const perm = putCardOntoBattlefield(state, id, e.ownerControls ? owner : ctx.controller, { events, owner, tapped: e.tapped });
     if (e.counters) perm.plus1Counters += e.counters;
+    if (e.with) changeCounters(perm, e.with.name, e.with.count);
     if (e.haste) (perm.modifiers ??= []).push({ power: 0, toughness: 0, keywords: ['haste'], expires: 'permanent' });
     if (e.exileIfLeaves) perm.exileIfLeaves = true;
     return;
@@ -846,7 +885,7 @@ export function requestChoice(
   emit(events, { type: 'choiceRequested', player: opts.player, choiceId: id, purpose: opts.purpose });
 }
 
-function refs(state: GameState, ids: string[]): CardRef[] {
+export function refs(state: GameState, ids: string[]): CardRef[] {
   return ids.map((id) => ({ instanceId: id, cardId: state.cardOf[id] ?? '' }));
 }
 
@@ -886,7 +925,7 @@ export function runEffects(
         const n = Math.min(times(state, ctx, e.count, e.per), hand.length);
         if (n <= 0) break;
         if (e.random || n === hand.length) {
-          randomDiscard(state, player, n, events);
+          { const at = events.length; randomDiscard(state, player, n, events); noteDone(ctx, events, at); }
           break;
         }
         requestChoice(state, events, {
@@ -998,7 +1037,7 @@ export function runEffects(
         const mine = permsMatching(state, e.q, player).filter((x) => x.controller === player);
         const n = Math.min(e.count, mine.length);
         if (mine.length <= n) {
-          for (const perm of mine) sacrificePermanent(state, perm, events);
+          { const at = events.length; for (const perm of mine) sacrificePermanent(state, perm, events); noteDone(ctx, events, at); }
           if (players.length > 1) return runEffects(state, ctx, remaining, after, events, stackKind);
           break;
         }
@@ -1010,7 +1049,11 @@ export function runEffects(
         return null;
       }
       default: {
+        if (e.kind === 'cumulative') return runEffects(state, ctx, [...cumulativeUpkeep(state, ctx, e), ...remaining], after, events, stackKind);
+        const at = events.length;
         applyImmediateEffect(state, ctx, e, events, stackKind, remaining, after);
+        noteDone(ctx, events, at);
+        if (!state.pending && e.kind === 'proliferate') return runEffects(state, ctx, remaining, after, events, stackKind);
         if (state.pending) return null;
         break;
       }
@@ -1027,13 +1070,14 @@ export function runEffects(
 // Resolving pending choices
 // ---------------------------------------------------------------------------
 
-function moveSelectedFromHandToGraveyard(state: GameState, player: PlayerId, selected: string[], events: GameEvent[]): void {
+export function moveSelectedFromHandToGraveyard(state: GameState, player: PlayerId, selected: string[], events: GameEvent[]): void {
   const ps = state.players[player];
   for (const id of selected) {
     const idx = ps.hand.indexOf(id);
     if (idx < 0) continue;
     ps.hand.splice(idx, 1);
     ps.graveyard.push(id);
+    tally(state, 'discarded', player);
     emit(events, { type: 'cardDiscarded', player, card: state.cardOf[id] ?? id });
   }
 }
@@ -1046,6 +1090,7 @@ export function completePendingEffect(state: GameState, action: Extract<Action, 
   const resume = { ...pending.resume };
   const ctx = resume.ctx;
   const effect = resume.effect;
+  const at = events.length;
 
   if (pending.kind === 'cards') {
     const selected = action.selected ?? [];
@@ -1103,6 +1148,7 @@ export function completePendingEffect(state: GameState, action: Extract<Action, 
       (effect.exile ? ps.exile : ps.graveyard).push(...selected);
       for (const id of selected) {
         const card = state.cardOf[id] ?? id;
+        if (!effect.exile) tally(state, 'discarded', effect.victim);
         emit(events, effect.exile ? { type: 'cardsMoved', player: effect.victim, cards: [card], from: 'hand', to: 'exile', count: 1 } : { type: 'cardDiscarded', player: effect.victim, card });
       }
     } else if (effect.kind === 'edict') {
@@ -1160,7 +1206,8 @@ export function completePendingEffect(state: GameState, action: Extract<Action, 
       throw new Error('Choose one of the listed options');
     }
     const next = state.triggerQueue?.[0];
-    if (next && effect.kind === 'triggerTarget') next.chosen.push(effect.ids[option]!);
+    if (effect.kind === 'payX') { /* finished below */ } else if (next?.choose && effect.kind === 'triggerMode') pickTriggerMode(state, next, effect.indices[option]!);
+    else if (next && effect.kind === 'triggerTarget') next.chosen.push(effect.ids[option]!);
     else if (next?.modes && effect.kind === 'triggerMode') {
       const mode = next.modes[effect.indices[option]!]!;
       next.targets = mode.targets ?? [];
@@ -1171,10 +1218,38 @@ export function completePendingEffect(state: GameState, action: Extract<Action, 
   }
 
   state.pending = null;
+  resume.remaining = [...finishAmountChoice(state, pending, { selected: action.selected ?? [], yes: action.yes === true, option: action.option ?? 0 }, events), ...resume.remaining];
+  noteDone(ctx, events, at);
   emit(events, { type: 'choiceResolved', player: pending.player, choiceId: pending.id });
   // Execute the rest of the interrupted effect list.
   if (resume.remaining.length === 0) return resume.after;
   return runEffects(state, ctx, resume.remaining, resume.after, events, 'spell');
+}
+
+/** One more mode of a trigger that lets you choose several; -1 ends the choosing. */
+function pickTriggerMode(state: GameState, t: QueuedTrigger, index: number): void {
+  const taken = (t.taken ??= []);
+  if (index >= 0) taken.push(index);
+  if (index >= 0 && taken.length < Math.min(t.choose!.max, t.modes!.length)) return;
+  const targets: TargetKind[] = [];
+  const effects: Effect[] = [];
+  const text: string[] = [];
+  for (const i of [...taken].sort((a, b) => a - b)) {
+    const mode = t.modes![i]!;
+    effects.push(...rebaseTargets(mode.effects, targets.length));
+    targets.push(...(mode.targets ?? []));
+    text.push(mode.text);
+  }
+  if (t.choose!.fresh) {
+    const perm = findPermanent(state, t.source)?.perm;
+    if (perm) (perm.usedModes ??= []).push(...taken);
+  }
+  t.targets = targets;
+  t.effects = effects;
+  t.text = text.join('; ');
+  delete t.modes;
+  delete t.choose;
+  delete t.taken;
 }
 
 /** Build a legal resolveChoice action for a pending "yes/no" prompt (helper for tests/UI). */
@@ -1218,6 +1293,7 @@ export function checkStateBasedActions(state: GameState, events: GameEvent[]): v
   if (state.phase !== 'play') return;
   let guard = 0;
   while (guard++ < 60 && state.phase === 'play') {
+    updateDormant(state, (c, perm) => checkCond(state, c, { controller: perm.controller, sourceId: perm.id }));
     // Player loss conditions.
     const lost: PlayerId[] = [];
     for (const p of ['p1', 'p2'] as const) {
@@ -1261,6 +1337,7 @@ export function checkStateBasedActions(state: GameState, events: GameEvent[]): v
           if (destroyed) perm.markedDestroyed = false;
           continue;
         }
+        if (lethalDamage && !destroyed && tough > 0 && spendCounter(perm, 'shield')) { changed = true; continue; }
         if ((lethalDamage || destroyed) && tough > 0 && perm.regen) {
           // A regeneration shield replaces the destruction: tap it, heal it, remove it from combat.
           perm.regen--;
@@ -1409,6 +1486,7 @@ export function randomDiscard(state: GameState, player: PlayerId, count: number,
     const idx = Math.floor(nextRandom(state) * ps.hand.length);
     const id = ps.hand.splice(idx, 1)[0]!;
     ps.graveyard.push(id);
+    tally(state, 'discarded', player);
     emit(events, { type: 'cardDiscarded', player, card: state.cardOf[id] ?? id });
   }
 }

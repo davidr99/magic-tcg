@@ -3,6 +3,8 @@ import type {
   Amt, CardDef, CardType, Color, Color2, Cond, EffectCtx, GameState, Keyword, KnownInfo, ManaColor, ManaProduction, Permanent, PlayerId, Query, TargetKind,
 } from './types.js';
 
+import { checkMore, counterKeywords, evalMore, extraPermMatch, objectId } from './amounts.js';
+
 export const ENGINE_VERSION = '1.0.0';
 export const DECK_SIZE = 60;
 export const MAX_COPIES = 4;
@@ -163,6 +165,7 @@ const NON_CREATURE_SUBTYPES = new Set([
 
 /** The parts of a query that only depend on the printed card. */
 export function cardMatches(def: CardDef, q: Query): boolean {
+  if (q.nm && def.name !== q.nm) return false;
   const types = def.cardTypes as string[];
   if (q.t && !q.t.some((t) => types.includes(t))) return false;
   if (q.all && !q.all.every((t) => types.includes(t))) return false;
@@ -205,6 +208,8 @@ export function permMatches(state: GameState, perm: Permanent, q: Query, player:
   if (q.tap !== undefined && perm.tapped !== q.tap) return false;
   if (q.tok !== undefined && !!perm.isToken !== q.tok) return false;
   if (q.ctr && perm.plus1Counters <= 0) return false;
+  if (!extraPermMatch(state, perm, q)) return false;
+  if (q.att && perm.attachedTo !== sourceId) return false;
   const atk = !!state.combat?.attackers.includes(perm.id);
   const blk = !!state.combat && Object.prototype.hasOwnProperty.call(state.combat.blocks, perm.id);
   if (q.atk && q.blk) { if (!atk && !blk) return false; } else if (q.atk && !atk) return false; else if (q.blk && !blk) return false;
@@ -261,11 +266,13 @@ export function evalAmt(state: GameState, a: Amt | undefined, ctx: Partial<Effec
     case 'x': return ctx.x ?? sourcePerm(state, ctx)?.x ?? 0;
     case 'event': return ctx.amount ?? 0;
     case 'hand': return state.players[a.who === 'you' ? ctx.controller : opponentOf(ctx.controller)].hand.length;
-    default: {
-      const id = a.of === 'self' ? ctx.sourceId : a.of === 'subject' ? ctx.subject : ctx.targets?.[a.of === 'chosen0' ? 0 : 1];
+    case 'power': case 'toughness': case 'mv': case 'counters': {
+      const id = objectId(state, ctx, a.of);
+      if (a.n === 'mv' && id && !findPermanent(state, id) && !state.left?.[id] && state.cardOf[id]) return defOf(state, id).manaValue;
       const info = infoAbout(state, ctx, id);
       return info ? Math.max(0, info[a.n]) : 0;
     }
+    default: return evalMore(state, a, ctx, printed);
   }
 }
 
@@ -303,6 +310,7 @@ export function checkCond(state: GameState, c: Cond | undefined, ctx: Partial<Ef
     case 'and': return c.all.every((x) => checkCond(state, x, ctx, printed));
     case 'or': return c.any.some((x) => checkCond(state, x, ctx, printed));
     case 'not': return !checkCond(state, c.c, ctx, printed);
+    default: return checkMore(state, c, ctx, printed);
   }
 }
 
@@ -353,24 +361,35 @@ export function staticBonuses(state: GameState, perm: Permanent): StaticBonus {
 export function effectivePower(state: GameState, perm: Permanent): number {
   const def = defOf(state, perm.id);
   if (!def.cardTypes.includes('creature')) return 0;
-  const bonus = staticBonuses(state, perm);
-  let p = (def.power ?? 0) + perm.plus1Counters + bonus.power;
-  for (const m of perm.modifiers ?? []) p += m.power;
-  return Math.max(0, p);
+  return Math.max(0, isSwitched(perm) ? rawToughness(state, perm, def) : rawPower(state, perm, def));
 }
 
 export function effectiveToughness(state: GameState, perm: Permanent): number {
   const def = defOf(state, perm.id);
   if (!def.cardTypes.includes('creature')) return 0;
-  const bonus = staticBonuses(state, perm);
-  let t = (def.toughness ?? 0) + perm.plus1Counters + bonus.toughness;
+  return Math.max(0, isSwitched(perm) ? rawPower(state, perm, def) : rawToughness(state, perm, def));
+}
+
+const isSwitched = (perm: Permanent): boolean => !!perm.modifiers && perm.modifiers.filter((m) => m.switched).length % 2 === 1;
+function rawPower(state: GameState, perm: Permanent, def: CardDef): number {
+  let p = def.power ?? 0;
+  for (const m of perm.modifiers ?? []) if (m.basePower !== undefined) p = m.basePower;
+  p += perm.plus1Counters + staticBonuses(state, perm).power;
+  for (const m of perm.modifiers ?? []) p += m.power;
+  return p;
+}
+function rawToughness(state: GameState, perm: Permanent, def: CardDef): number {
+  let t = def.toughness ?? 0;
+  for (const m of perm.modifiers ?? []) if (m.baseToughness !== undefined) t = m.baseToughness;
+  t += perm.plus1Counters + staticBonuses(state, perm).toughness;
   for (const m of perm.modifiers ?? []) t += m.toughness;
-  return Math.max(0, t);
+  return t;
 }
 
 export function keywordsOf(state: GameState, perm: Permanent): Set<Keyword> {
   const def = defOf(state, perm.id);
   const out = new Set<Keyword>(def.keywords);
+  for (const k of counterKeywords(perm)) out.add(k);
   for (const m of perm.modifiers ?? []) for (const k of m.keywords ?? []) out.add(k);
   const bonus = staticBonuses(state, perm);
   for (const k of bonus.keywords) out.add(k);

@@ -11,8 +11,9 @@ import {
 } from './flow.js';
 import {
   checkStateBasedActions, completePendingEffect, endGame, loseLife, movePermToZone, payManaCost,
-  putCardOntoBattlefield, requestChoice, requestMulliganBottom, runDiesTrigger, runEffects, sacrificePermanent,
+  putCardOntoBattlefield, randomDiscard, requestChoice, requestMulliganBottom, runDiesTrigger, runEffects, sacrificePermanent,
 } from './effects.js';
+import { changeCounters, tally } from './amounts.js';
 import { collectTriggers, triggerWard } from './triggers.js';
 import {
   abilityCosts, abilitySources, abilityTargetKinds, activationBlockReason, castBlockReason, castVariants, castableCards, costChoices, isManaAbility, totalPower,
@@ -50,6 +51,8 @@ const VALID_EFFECTS = new Set([
   'gainLife', 'loseLife', 'mill', 'scry', 'createTokens', 'searchLand', 'counterSpell', 'counterUnlessPay',
   'returnFromGraveyardToHand', 'noop', 'toLibrary', 'namedToken', 'search', 'dig', 'fromGraveyard', 'exileGraveyard', 'sacrifice',
   'edict', 'attach', 'gainControl', 'regenerate', 'addMana', 'may', 'cond', 'delay', 'shuffle', 'fog', 'prevent', 'named', 'energy', 'monarch', 'impulse', 'animate', 'copyToken', 'handPick', 'extraTurn',
+  'doubleCounters', 'moveCounters', 'removeCounters', 'playerCounters', 'proliferate', 'populate', 'amass', 'bolster', 'explore', 'connive', 'incubate', 'divide',
+  'cumulative', 'become', 'switchPT', 'basePT', 'roleToken', 'payX',
 ]);
 const VALID_TRIGGERS = new Set([
   'enters', 'dies', 'leaves', 'toGraveyard', 'attacks', 'attacksAlone', 'youAttack', 'blocks', 'becomesBlocked', 'combatDamagePlayer',
@@ -68,7 +71,8 @@ function validTargetKind(kind: unknown): boolean {
 
 /** Every chosenN an effect list mentions must have a matching target. */
 function checkChosen(effects: unknown, slots: number, where: string, errs: string[]): void {
-  for (const m of JSON.stringify(effects ?? []).matchAll(/"(?:chosen|controllerOf)(\d)"/g)) {
+  // The abilities of a token have targets of their own and are checked apart.
+  for (const m of JSON.stringify(effects ?? [], (k, v: unknown) => (k === 'abilities' ? undefined : v)).matchAll(/"(?:chosen|controllerOf)(\d)"/g)) {
     if (Number(m[1]) >= slots) errs.push(`${where}: uses target ${m[1]} but has ${slots}`);
   }
 }
@@ -84,11 +88,26 @@ function checkEffectList(list: unknown, where: string, errs: string[]): void {
       errs.push(`${where}: unknown effect ${JSON.stringify((e as { kind?: string })?.kind)}`);
       continue;
     }
+    if ((e as { kind?: string }).kind === 'createTokens') checkAbilities((e as { abilities?: Partial<CardDef> }).abilities, `${where} token`, errs);
     const eff = e as { kind: string; amount?: unknown; count?: unknown; target?: unknown; effects?: unknown; otherwise?: unknown };
     checkEffectList(eff.effects, where, errs);
     checkEffectList(eff.otherwise, where, errs);
     if (eff.kind === 'damage' && (typeof eff.amount !== 'number' || eff.amount < 0)) errs.push(`${where}: damage amount must be a non-negative number`);
     if ((eff.kind === 'draw' || eff.kind === 'discard' || eff.kind === 'mill' || eff.kind === 'scry') && (typeof eff.count !== 'number' || eff.count < 0)) errs.push(`${where}: ${eff.kind} count must be a non-negative number`);
+  }
+}
+
+/** Abilities given to a token are checked like a card's own. */
+function checkAbilities(d: Partial<CardDef> | undefined, where: string, errs: string[]): void {
+  for (const t of d?.triggers ?? []) {
+    if (!VALID_TRIGGERS.has(t.on)) errs.push(`${where}: unknown trigger "${t.on}"`);
+    checkEffectList(t.effects, where, errs);
+    checkChosen(t.effects, t.targets?.length ?? 0, where, errs);
+  }
+  for (const a of d?.activated ?? []) {
+    if (a.cost.mana && !parseManaCost(costWithX(a.cost.mana, 1)).valid) errs.push(`${where}: unsupported mana cost`);
+    checkEffectList(a.effects, where, errs);
+    checkChosen(a.effects, a.targets?.length ?? 0, where, errs);
   }
 }
 
@@ -164,7 +183,7 @@ export function validateCardDef(def: unknown): string[] {
   if (d.static !== undefined) {
     if (!Array.isArray(d.static)) errs.push(`${where}: static must be an array`);
     else for (const s of d.static) {
-      if (!s || !['anthem', 'attachedPump', 'attachedCantAttackOrBlock', 'bonus', 'costLess', 'extraLand', 'noMaxHand', 'control'].includes((s as { kind?: string }).kind ?? '')) errs.push(`${where}: unknown static effect`);
+      if (!s || !['anthem', 'attachedPump', 'attachedCantAttackOrBlock', 'bonus', 'costLess', 'extraLand', 'noMaxHand', 'control', 'notCreature'].includes((s as { kind?: string }).kind ?? '')) errs.push(`${where}: unknown static effect`);
     }
   }
   return errs;
@@ -371,14 +390,24 @@ function chosenPayment(state: GameState, player: PlayerId, action: Extract<Actio
   return null;
 }
 
-function payChosen(state: GameState, player: PlayerId, ids: string[], events: GameEvent[]): void {
+function payChosen(state: GameState, player: PlayerId, ids: string[], events: GameEvent[], cost?: AbilityCost): void {
   const ps = state.players[player];
   for (const id of ids) {
     const perm = findPermanent(state, id)?.perm;
+    if (cost?.tapOther) { if (perm) perm.tapped = true; continue; }
+    if (cost?.bounce) { movePermToZone(state, id, 'hand', events, { reason: 'returnToHand' }); continue; }
+    if (cost?.counterFrom) { if (perm) changeCounters(perm, cost.counterFrom.name, -1); continue; }
+    if (cost?.exileGy) {
+      ps.graveyard.splice(ps.graveyard.indexOf(id), 1);
+      ps.exile.push(id);
+      events.push({ type: 'cardsMoved', player, cards: [state.cardOf[id] ?? id], from: 'graveyard', to: 'exile', count: 1 });
+      continue;
+    }
     if (perm) sacrificePermanent(state, perm, events);
     else if (ps.hand.includes(id)) {
       ps.hand.splice(ps.hand.indexOf(id), 1);
       ps.graveyard.push(id);
+      tally(state, 'discarded', player);
       events.push({ type: 'cardDiscarded', player, card: state.cardOf[id] ?? id });
     }
   }
@@ -492,11 +521,13 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       const pay = chosenPayment(state, player, action, extra, action.card, events);
       if (!pay) return;
       // Pay mana (auto-tap).
-      if (!payManaCost(state, player, variant.cost, events, [], def.cast?.help)) throw new ActionError('Not enough mana');
+      if (!payManaCost(state, player, variant.cost, events, extra?.tapOther ? pay : [], def.cast?.help)) throw new ActionError('Not enough mana');
       const ps = state.players[player];
       const zone = variant.flashback ? ps.graveyard : ps.hand.includes(action.card) ? ps.hand : ps.exile;
       const idx = zone.indexOf(action.card);
       if (idx < 0) throw new ActionError('That card is not in your hand');
+      ((state.turnFacts ??= {}).spells ??= {})[player] = [...(state.turnFacts.spells?.[player] ?? []), def.id];
+      const from = zone === ps.hand ? undefined : 'other' as const;
       zone.splice(idx, 1);
       if (extra?.life) loseLife(state, player, extra.life, events);
       const stackId = `s${state.nextStackId++}`;
@@ -504,9 +535,10 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
         id: stackId, kind: 'spell', controller: player, card: action.card, targets: [...targets],
         ...(variant.x !== undefined ? { x: variant.x } : {}), ...(variant.modes ? { modes: variant.modes } : {}),
         ...(variant.kicked ? { kicked: true } : {}), ...(variant.flashback ? { flashback: true } : {}),
+        ...(from ? { from } : {}), ...(pay.length ? { paid: pay } : {}),
       };
       state.stack.push(item);
-      payChosen(state, player, pay, events);
+      payChosen(state, player, pay, events, extra);
       events.push({ type: 'spellCast', player, card: def.id, stackId, targets: [...targets] });
       collectTriggers(state, events);
       triggerWard(state, item);
@@ -536,25 +568,32 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       if (!paid) throw new ActionError('Not enough mana');
       const pay = chosenPayment(state, player, action, cost, action.permanent, events);
       if (!pay) return;
-      if (paid.mana && !payManaCost(state, player, paid.mana, events, cost.tap ? [action.permanent] : [])) throw new ActionError('Not enough mana');
+      if (paid.mana && !payManaCost(state, player, paid.mana, events, [...(cost.tap ? [action.permanent] : []), ...(cost.tapOther ? pay : [])])) throw new ActionError('Not enough mana');
       if (cost.life) loseLife(state, player, cost.life, events);
-      if (perm && ability.once) (perm.abilityUses ??= {})[`a${action.ability}`] = 1;
+      if (perm && (ability.once || ability.times)) (perm.abilityUses ??= {})[`a${action.ability}`] = (perm.abilityUses[`a${action.ability}`] ?? 0) + 1;
+      if (perm && ability.onceEver) (perm.usedModes ??= []).push(-1 - action.ability);
+      if (perm && cost.addCounter) changeCounters(perm, cost.addCounter.name, cost.addCounter.count);
+      if (perm && cost.counterX) changeCounters(perm, cost.counterX, -(paid.x ?? 0));
+      if (cost.discardRandom) randomDiscard(state, player, cost.discardRandom, events);
+      if (cost.discardHand) payChosen(state, player, [...state.players[player].hand], events);
       if (cost.tap && perm) {
         if (perm.tapped) throw new ActionError('This permanent is already tapped');
         perm.tapped = true;
       }
       if (cost.energy) state.players[player].energy = (state.players[player].energy ?? 0) - cost.energy;
       if (cost.counter && perm) {
-        if (cost.counter.name === '+1') perm.plus1Counters -= cost.counter.count;
-        else perm.counters![cost.counter.name] = perm.counters![cost.counter.name]! - cost.counter.count;
+        changeCounters(perm, cost.counter.name, -cost.counter.count);
       }
       if (cost.crew !== undefined) for (const id of pay) findPermanent(state, id)!.perm.tapped = true;
-      else payChosen(state, player, pay, events);
+      else payChosen(state, player, pay, events, cost);
+      if (perm && cost.bounceSelf) movePermToZone(state, perm.id, 'hand', events, { reason: 'returnToHand' });
+      if (perm && cost.exileHere) movePermToZone(state, perm.id, 'exile', events, { reason: 'exile' });
       if (ability.zone && (cost.discardSelf || cost.exileSelf)) {
         const ps = state.players[player];
         ps[ability.zone].splice(ps[ability.zone].indexOf(action.permanent), 1);
         if (cost.discardSelf) {
           ps.graveyard.push(action.permanent);
+          tally(state, 'discarded', player);
           events.push({ type: 'cardDiscarded', player, card: def.id });
         } else {
           ps.exile.push(action.permanent);
@@ -568,7 +607,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       if (isManaAbility(ability)) {
         // Mana abilities do not use the stack.
         if (sacrificed && def.cardTypes.includes('creature')) runDiesTrigger(state, sacrificed.controller, action.permanent, def, events);
-        runEffects(state, { controller: player, sourceId: action.permanent, targets: [] }, ability.effects, 'none', events, 'ability');
+        runEffects(state, { controller: player, sourceId: action.permanent, targets: [], ...(paid.x !== undefined ? { x: paid.x } : {}), ...(pay.length ? { paid: pay } : {}) }, ability.effects, 'none', events, 'ability');
         settle(state, events);
         return;
       }
@@ -576,7 +615,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       const abilityName = ability.name || `${def.name} ability`;
       const item: StackItem = {
         id: stackId, kind: 'ability', controller: player, card: action.permanent, targets: [...targets],
-        abilityIndex: action.ability, abilityName, ...(paid.x !== undefined ? { x: paid.x } : {}),
+        abilityIndex: action.ability, abilityName, ...(paid.x !== undefined ? { x: paid.x } : {}), ...(pay.length ? { paid: pay } : {}),
       };
       state.stack.push(item);
       triggerWard(state, item);

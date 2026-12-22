@@ -1,0 +1,259 @@
+// Dynamic amounts, turn tallies, counters with rules meaning and the conditions built on them.
+import type {
+  Amt, AmtObject, CardDef, Color, Cond, DoneFact, EffectCtx, EffectTarget, GameEvent, GameState, Keyword, Permanent, PlayerId, Query, TurnTally,
+} from './types.js';
+import {
+  cardInZoneMatches, checkCond, defOf, effectivePower, effectiveToughness, evalAmt, findPermanent, hasSubtype, infoAbout, isQuery,
+  opponentOf, parseQuery, permMatches, permsMatching,
+} from './core.js';
+
+type Ctx = Partial<EffectCtx> & { controller: PlayerId };
+
+// ---------------------------------------------------------------------------
+// Things counted during a turn
+// ---------------------------------------------------------------------------
+
+export function tally(state: GameState, fact: TurnTally, player: PlayerId, n = 1): void {
+  if (n <= 0) return;
+  const all = ((state.turnFacts ??= {}).tally ??= {});
+  const key = `${fact}:${player}`;
+  all[key] = (all[key] ?? 0) + n;
+}
+
+export function tallyEntered(state: GameState, def: CardDef, player: PlayerId): void {
+  tally(state, 'entered', player);
+  if (def.isToken) tally(state, 'tokens', player);
+  if (def.cardTypes.includes('creature')) tally(state, 'enteredCreature', player);
+  if (def.cardTypes.includes('artifact')) tally(state, 'enteredArtifact', player);
+  tally(state, def.cardTypes.includes('land') ? 'enteredLand' : 'enteredNonland', player);
+}
+
+const sides = (ctx: Ctx, who: 'you' | 'opp' | 'any'): PlayerId[] => (who === 'you' ? [ctx.controller] : who === 'opp' ? [opponentOf(ctx.controller)] : ['p1', 'p2']);
+
+/** Record what an effect did, for "... this way". Reads the events it produced. */
+export function noteDone(ctx: EffectCtx, events: readonly GameEvent[], from: number): void {
+  for (let i = from; i < events.length; i++) {
+    const e = events[i]!;
+    if (e.type === 'lifeLost') addDone(ctx, 'lifeLost', e.amount);
+    else if (e.type === 'lifeGained') addDone(ctx, 'lifeGained', e.amount);
+    else if (e.type === 'damageDealt') addDone(ctx, 'damage', e.amount);
+    else if (e.type === 'cardDiscarded') addDone(ctx, 'discarded', 1);
+    else if (e.type === 'cardsDrawn') addDone(ctx, 'drawn', e.count);
+    else if (e.type === 'permanentLeft') addDone(ctx, 'left', 1);
+    else if (e.type === 'cardsMoved' && e.from === 'library' && e.to === 'graveyard') addDone(ctx, 'milled', e.count);
+  }
+}
+export function addDone(ctx: EffectCtx, what: DoneFact, n: number): void {
+  if (n > 0) (ctx.done ??= {})[what] = (ctx.done[what] ?? 0) + n;
+}
+
+// ---------------------------------------------------------------------------
+// Amounts
+// ---------------------------------------------------------------------------
+
+/** The instance id an amount or condition is about. */
+export function objectId(state: GameState, ctx: Ctx, of: AmtObject): string | undefined {
+  if (of === 'self') return ctx.sourceId;
+  if (of === 'subject') return ctx.subject;
+  if (of === 'attachedTo') return ctx.sourceId ? (findPermanent(state, ctx.sourceId)?.perm ?? state.left?.[ctx.sourceId]?.perm)?.attachedTo : undefined;
+  return ctx.targets?.[Number(of.slice(6))];
+}
+
+function playerOf(state: GameState, ctx: Ctx, who: EffectTarget): PlayerId | undefined {
+  if (who === 'you' || who === 'self') return ctx.controller;
+  if (who === 'opponent' || who === 'eachOpponent') return opponentOf(ctx.controller);
+  if (who === 'triggerPlayer') return ctx.subjectPlayer ?? ctx.controller;
+  if (/^chosen/.test(who)) {
+    const ref = ctx.targets?.[Number(who.slice(6))];
+    return ref === 'p1' || ref === 'p2' ? ref : undefined;
+  }
+  const about = who === 'controllerOfSubject' ? ctx.subject : who === 'controllerOf0' ? ctx.targets?.[0] : who === 'controllerOf1' ? ctx.targets?.[1] : undefined;
+  return infoAbout(state, ctx, about)?.controller;
+}
+
+const PARTY = ['Cleric', 'Rogue', 'Warrior', 'Wizard'];
+function partySize(state: GameState, player: PlayerId): number {
+  const can = state.players[player].battlefield.map((x) => defOf(state, x.id)).filter((d) => d.cardTypes.includes('creature')).map((d) => PARTY.filter((r) => hasSubtype(d, r)));
+  const holder = new Map<string, number>();
+  const place = (i: number, seen: Set<string>): boolean => can[i]!.some((r) => {
+    if (seen.has(r)) return false;
+    seen.add(r);
+    const held = holder.get(r);
+    if (held !== undefined && !place(held, seen)) return false;
+    holder.set(r, i);
+    return true;
+  });
+  return can.reduce((n, _, i) => n + (place(i, new Set()) ? 1 : 0), 0);
+}
+
+export function devotion(state: GameState, player: PlayerId, colors: readonly Color[]): number {
+  let n = 0;
+  for (const perm of state.players[player].battlefield) {
+    for (const m of (defOf(state, perm.id).manaCost ?? '').matchAll(/\{([^}]+)\}/g)) if (m[1]!.split('/').some((x) => (colors as string[]).includes(x.toUpperCase()))) n++;
+  }
+  return n;
+}
+
+const BASIC_TYPES = ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'];
+
+/** Counters of one kind ('+1' = +1/+1, '-1' = -1/-1, 'any' = all kinds together). */
+export function countersOn(perm: Permanent | undefined, name: string): number {
+  if (!perm) return 0;
+  if (name === '+1') return Math.max(0, perm.plus1Counters);
+  if (name === '-1') return Math.max(0, -perm.plus1Counters);
+  if (name !== 'any') return perm.counters?.[name] ?? 0;
+  return Math.abs(perm.plus1Counters) + Object.entries(perm.counters ?? {}).reduce((n, [k, v]) => n + (MARKERS.has(k) ? 0 : v), 0);
+}
+/** Entries of `counters` that only remember something and are not real counters. */
+export const MARKERS = new Set(['monstrous', 'renowned']);
+
+const permOf = (state: GameState, id: string | undefined): Permanent | undefined => (id ? findPermanent(state, id)?.perm ?? state.left?.[id]?.perm : undefined);
+
+function valueOf(state: GameState, perm: Permanent, of: 'power' | 'toughness' | 'mv' | 'counters', printed: boolean): number {
+  const def = defOf(state, perm.id);
+  if (of === 'mv') return def.manaValue;
+  if (of === 'counters') return Math.max(0, perm.plus1Counters);
+  if (printed) return (of === 'power' ? def.power : def.toughness) ?? 0;
+  return of === 'power' ? effectivePower(state, perm) : effectiveToughness(state, perm);
+}
+
+/** Amounts that core's evalAmt does not work out itself. */
+export function evalMore(state: GameState, a: Amt, ctx: Ctx, printed: boolean): number {
+  const val = (x: Amt): number => evalAmt(state, x, ctx, printed);
+  switch (a.n) {
+    case 'const': return a.v;
+    case 'sum': return a.all.reduce((n, x) => n + val(x), 0);
+    case 'max': return Math.max(...a.all.map(val));
+    case 'min': return Math.min(...a.all.map(val));
+    case 'times': return a.by * val(a.a);
+    case 'half': return a.up ? Math.ceil(val(a.a) / 2) : Math.floor(val(a.a) / 2);
+    case 'life': case 'handOf': case 'library': case 'graveyard': case 'poison': case 'experience': {
+      const p = playerOf(state, ctx, a.who);
+      if (!p) return 0;
+      const ps = state.players[p];
+      if (a.n === 'life') return Math.max(0, ps.life);
+      if (a.n === 'handOf') return ps.hand.length;
+      if (a.n === 'library') return ps.library.length;
+      if (a.n === 'graveyard') return ps.graveyard.filter((id) => id !== ctx.card).length;
+      return (a.n === 'poison' ? ps.poison : ps.experience) ?? 0;
+    }
+    case 'greatest': case 'total': {
+      const q = parseQuery(a.q);
+      const values = q.z === 'gy'
+        ? (['p1', 'p2'] as const).filter((p) => !q.ctl || (p === ctx.controller) === (q.ctl === 'you')).flatMap((p) => state.players[p].graveyard)
+          .filter((id) => id !== ctx.card && cardInZoneMatches(defOf(state, id), q)).map((id) => { const d = defOf(state, id); return (a.of === 'mv' ? d.manaValue : a.of === 'power' ? d.power : a.of === 'toughness' ? d.toughness : 0) ?? 0; })
+        : permsMatching(state, a.q, ctx.controller, ctx.sourceId, printed).map((x) => valueOf(state, x, a.of, printed));
+      return a.n === 'total' ? values.reduce((n, v) => n + v, 0) : Math.max(0, ...values);
+    }
+    case 'distinct': {
+      const seen = new Set<string>();
+      const q = parseQuery(a.q);
+      const add = (def: CardDef, perm?: Permanent): void => {
+        if (a.of === 'color') for (const c of def.colors) seen.add(c);
+        else seen.add(String(a.of === 'name' ? def.name : a.of === 'mv' ? def.manaValue : perm ? valueOf(state, perm, 'power', printed) : def.power ?? 0));
+      };
+      if (q.z === 'gy') {
+        for (const p of ['p1', 'p2'] as const) if (!q.ctl || (p === ctx.controller) === (q.ctl === 'you')) for (const id of state.players[p].graveyard) if (id !== ctx.card && cardInZoneMatches(defOf(state, id), q)) add(defOf(state, id));
+      } else for (const x of permsMatching(state, a.q, ctx.controller, ctx.sourceId, printed)) add(defOf(state, x.id), x);
+      return seen.size;
+    }
+    case 'devotion': return devotion(state, ctx.controller, a.c);
+    case 'domain': return BASIC_TYPES.filter((t) => state.players[ctx.controller].battlefield.some((x) => defOf(state, x.id).cardTypes.includes('land') && hasSubtype(defOf(state, x.id), t))).length;
+    case 'party': return partySize(state, ctx.controller);
+    case 'cardTypes': return new Set(state.players[ctx.controller].graveyard.filter((id) => id !== ctx.card).flatMap((id) => typesOnCard(defOf(state, id)))).size;
+    case 'turn': return sides(ctx, a.who).reduce((n, p) => n + (state.turnFacts?.tally?.[`${a.fact}:${p}`] ?? 0), 0);
+    case 'spells': {
+      const q = parseQuery(a.q);
+      return sides(ctx, a.who).reduce((n, p) => n + (state.turnFacts?.spells?.[p] ?? []).filter((id) => { const d = state.cardDefs[id]; return !!d && cardInZoneMatches(d, q); }).length, 0);
+    }
+    case 'done': return ctx.done?.[a.what] ?? 0;
+    case 'paid': {
+      const ids = ctx.paid ?? [];
+      if (a.of === 'count') return ids.length;
+      return ids.reduce((n, id) => {
+        const left = state.left?.[id];
+        const def = defOf(state, id);
+        return n + Math.max(0, left ? left[a.of as 'power'] : (a.of === 'mv' ? def.manaValue : a.of === 'power' ? def.power : def.toughness) ?? 0);
+      }, 0);
+    }
+    case 'countersOn':
+      if (isQuery(a.of)) return permsMatching(state, a.of, ctx.controller, ctx.sourceId, printed).reduce((n, x) => n + countersOn(x, a.name), 0);
+      return countersOn(permOf(state, objectId(state, ctx, a.of as AmtObject)), a.name);
+    default: return 0;
+  }
+}
+
+/** Card types printed on a card, including kindred, which the engine otherwise leaves out. */
+function typesOnCard(def: CardDef): string[] {
+  return /\b(?:Kindred|Tribal)\b/.test(def.typeLine) ? [...def.cardTypes, 'kindred'] : def.cardTypes;
+}
+
+// ---------------------------------------------------------------------------
+// Conditions
+// ---------------------------------------------------------------------------
+
+/** Conditions that core's checkCond does not work out itself. */
+export function checkMore(state: GameState, c: Cond, ctx: Ctx, printed: boolean): boolean {
+  switch (c.k) {
+    case 'amt': {
+      const n = evalAmt(state, c.a, ctx, printed);
+      return n >= (c.min ?? -Infinity) && n <= (c.max ?? Infinity);
+    }
+    case 'more': return evalAmt(state, c.a, ctx, printed) > evalAmt(state, c.b, ctx, printed);
+    case 'step': return c.at.includes(state.step);
+    case 'beforeAttacks': return state.step === 'upkeep' || state.step === 'main1' || state.step === 'beginCombat' || (state.step === 'declareAttackers' && !state.combat);
+    case 'never': return false;
+    case 'wasCast': {
+      const from = permOf(state, ctx.sourceId)?.castFrom;
+      return c.from ? from === c.from : !!from;
+    }
+    case 'is': {
+      const id = objectId(state, ctx, c.what);
+      const perm = permOf(state, id);
+      if (perm) return permMatches(state, perm, parseQuery(c.q), ctx.controller, undefined, printed);
+      return !!id && !!state.cardOf[id] && cardInZoneMatches(defOf(state, id), parseQuery(c.q));
+    }
+    default: return checkCond(state, c, ctx, printed);
+  }
+}
+
+/** The parts of a query about counters and this turn's history. */
+export function extraPermMatch(state: GameState, perm: Permanent, q: Query): boolean {
+  if (q.cn && countersOn(perm, q.cn) <= 0) return false;
+  if (q.fresh !== undefined && (perm.enteredTurn === state.turn) !== q.fresh) return false;
+  if (q.raided !== undefined && (perm.attackedTurn === state.turn) !== q.raided) return false;
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Counters with a meaning of their own
+// ---------------------------------------------------------------------------
+
+const KEYWORD_COUNTERS: readonly string[] = ['flying', 'firstStrike', 'doubleStrike', 'deathtouch', 'haste', 'hexproof', 'indestructible', 'lifelink', 'menace', 'reach', 'trample', 'vigilance', 'shadow'];
+export function counterKeywords(perm: Permanent): Keyword[] {
+  if (!perm.counters) return [];
+  return KEYWORD_COUNTERS.filter((k) => (perm.counters![k] ?? 0) > 0) as Keyword[];
+}
+
+/** Add (or remove, when negative) counters of a kind; the number never goes below zero. */
+export function changeCounters(perm: Permanent, name: string, n: number): void {
+  // Taking away +1/+1 counters must not leave -1/-1 counters behind, and the other way round.
+  if (name === '+1') { perm.plus1Counters += n >= 0 ? n : -Math.min(-n, Math.max(0, perm.plus1Counters)); return; }
+  if (name === '-1') { perm.plus1Counters += n >= 0 ? -n : Math.min(-n, Math.max(0, -perm.plus1Counters)); return; }
+  const left = Math.max(0, (perm.counters?.[name] ?? 0) + n);
+  (perm.counters ??= {})[name] = left;
+}
+
+/** Use up one counter that replaces an event (stun, shield). */
+export function spendCounter(perm: Permanent, name: 'stun' | 'shield'): boolean {
+  if (!perm.counters?.[name]) return false;
+  perm.counters[name]--;
+  return true;
+}
+
+/** Untap it, unless a stun counter comes off instead. */
+export function untapPerm(perm: Permanent): void {
+  if (perm.tapped && spendCounter(perm, 'stun')) return;
+  perm.tapped = false;
+}
+

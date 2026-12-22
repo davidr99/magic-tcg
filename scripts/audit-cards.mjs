@@ -6,7 +6,13 @@ const issues = [];
 /** One spell, mode, trigger or ability: its targets and the effects that use them. */
 function check(label, targets, effects, aura = false) {
   const n = (targets ?? []).length;
-  const text = JSON.stringify(effects ?? []);
+  // A token's own abilities have their own targets: each is checked the same way.
+  const text = JSON.stringify(effects ?? [], (k, v) => {
+    if (k !== 'abilities' || !v) return v;
+    (v.activated ?? []).forEach((a, i) => check(`${label} token ability ${i + 1}`, a.targets, a.effects));
+    (v.triggers ?? []).forEach((t, i) => check(`${label} token trigger ${i + 1}`, t.targets, t.effects));
+    return undefined;
+  });
   const used = new Set([...text.matchAll(/"(?:chosen|controllerOf|ownerOf)(\d)"/g)].map((m) => Number(m[1])));
   // These effects always act on their targets by position.
   if (/"kind":"fight"/.test(text) && !/"a":"self"/.test(text)) { used.add(0); used.add(1); }

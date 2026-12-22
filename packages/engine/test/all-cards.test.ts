@@ -2,7 +2,7 @@
 // given legal targets, pending choices are answered, and every activated ability is activated.
 import { describe, expect, it } from 'vitest';
 import {
-  activationBlockReason, applyAction, castBlockReason, cloneState, createGame, getLegalActions, parseManaCost,
+  activationBlockReason, applyAction, castBlockReason, cloneState, createGame, effectiveToughness, getLegalActions, parseManaCost,
   type Action, type CardDef, type GameState,
 } from '../src/index.js';
 import { ALL_CARDS, CARDS_BY_ID, CURATED_IDS } from '@magic-tcg/cards';
@@ -198,6 +198,12 @@ function testCast(def: CardDef): void {
   if (isPermanent) {
     const onBoard = s.players.p1.battlefield.some((p) => p.id === handId);
     const zeroToughnessCreature = def.cardTypes.includes('creature') && (def.toughness ?? 1) <= 0;
+    // A size worked out from the game (domain, life, cards in hand) decides for itself whether the creature survives.
+    const own = s.players.p1.battlefield.find((p) => p.id === handId);
+    if (def.cardTypes.includes('creature') && /"per":/.test(JSON.stringify(def.static ?? null))) {
+      if (own ? effectiveToughness(s, own) <= 0 : !s.players.p1.graveyard.includes(handId)) throw new Error('its toughness and where it ended up do not agree');
+      return;
+    }
     if (!onBoard && !zeroToughnessCreature) {
       throw new Error(`permanent did not enter the battlefield (graveyard=${s.players.p1.graveyard.includes(handId)})`);
     }

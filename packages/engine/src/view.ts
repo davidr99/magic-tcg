@@ -42,6 +42,7 @@ export interface PlayerSideView {
   mana?: string[];
   poison?: number;
   energy?: number;
+  experience?: number;
   monarch?: boolean;
   /** Exiled cards this player may play right now. */
   playable?: string[];
@@ -135,6 +136,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
       }),
       landsPlayedThisTurn: ps.landsPlayedThisTurn,
       ...(ps.mana?.length ? { mana: [...ps.mana] } : {}), ...(ps.poison ? { poison: ps.poison } : {}), ...(ps.energy ? { energy: ps.energy } : {}),
+      ...(ps.experience ? { experience: ps.experience } : {}),
       ...(state.monarch === p ? { monarch: true } : {}), ...(ps.playable?.length ? { playable: ps.playable.map((x) => x.id).filter((id) => ps.exile.includes(id)) } : {}),
       mulligans: state.mulligan[p].count,
     };

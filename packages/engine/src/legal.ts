@@ -3,9 +3,10 @@ import type {
   Action, ActivatedAbility, AbilityCost, CardDef, Color, Effect, GameState, Permanent, PlayerId, TargetKind,
 } from './types.js';
 import {
-  addCosts, adjustCost, canAttackNow, canBlockNow, canPayMana, checkCond, costWithX, defOf, effectivePower, findPermanent, hasKeyword, hasSubtype, hasX, isCreatureCard,
+  addCosts, adjustCost, canAttackNow, canBlockNow, canPayMana, cardInZoneMatches, checkCond, evalAmt, reduceGeneric, costWithX, defOf, effectivePower, findPermanent, hasKeyword, hasSubtype, hasX, isCreatureCard,
   isInstantSpeed, isQuery, keywordsOf, manaSources, opponentOf, parseQuery, permMatches, permsMatching, sumStatic, targetCandidates,
 } from './core.js';
+import { countersOn } from './amounts.js';
 
 /** All target kinds a card's cast action must satisfy (spell targets plus ETB targets, in order). */
 export function spellTargetKinds(def: CardDef): TargetKind[] {
@@ -36,20 +37,25 @@ export function targetCombos(
   const out: string[][] = [];
   const chosen: string[] = [];
   const differ = kinds.map((k) => isQuery(k) && !!parseQuery(k).diff);
+  const reps = kinds.map((k) => (isQuery(k) ? parseQuery(k).rep : undefined));
+  const cap = reps.some(Boolean) || kinds.length > 3 ? 2000 : 256;
   const rec = (i: number): void => {
-    if (out.length >= 256) return;
+    if (out.length >= cap) return;
     if (i === lists.length) {
       out.push([...chosen]);
       return;
     }
     for (const id of lists[i]!) {
+      // Dividing among targets: the same ones may repeat, in list order, up to the allowed number of different ones.
+      const rep = reps[i];
+      if (rep && i > 0 && chosen[i - 1] !== id && (lists[i]!.indexOf(id) < lists[i]!.indexOf(chosen[i - 1]!) || new Set([...chosen, id]).size > rep)) continue;
       if (differ[i] && id !== '' && chosen.includes(id)) continue;
       // Leaving out an earlier optional target instead of a later one is the same choice.
       if (differ[i] && id !== '' && i > 0 && chosen[i - 1] === '') continue;
       chosen.push(id);
       rec(i + 1);
       chosen.pop();
-      if (out.length >= 256) return;
+      if (out.length >= cap) return;
     }
   };
   rec(0);
@@ -85,13 +91,13 @@ export function spellParts(def: CardDef, modes?: readonly number[]): { kinds: Ta
 /** One way to cast a card: chosen X, modes, kicker and flashback, with the resulting mana cost. */
 export interface CastVariant { x?: number; modes?: number[]; kicked?: boolean; flashback?: boolean; cost: string }
 
-function modeSets(def: CardDef): (number[] | undefined)[] {
+function modeSets(def: CardDef, kicked = false): (number[] | undefined)[] {
   const m = def.cast?.modes;
   if (!m) return [undefined];
   const out: number[][] = [];
   const rec = (from: number, cur: number[]): void => {
     if (cur.length >= m.min) out.push(cur);
-    if (cur.length < m.max) for (let i = from; i < m.list.length; i++) rec(i + 1, [...cur, i]);
+    if (cur.length < (kicked && m.kickedMax ? m.kickedMax : m.max)) for (let i = from; i < m.list.length; i++) rec(m.repeat ? i : i + 1, [...cur, i]);
   };
   rec(0, []);
   return out;
@@ -124,7 +130,7 @@ export function castVariants(state: GameState, player: PlayerId, instanceId: str
     const paid: { x?: number; cost: string }[] = hasX(cost)
       ? xValues(state, player, cost, [], final, help).map((x) => ({ x, cost: final(costWithX(cost, x)) }))
       : canPayMana(state, player, final(cost), [], help) ? [{ cost: final(cost) }] : [];
-    for (const v of paid) for (const modes of modeSets(def)) {
+    for (const v of paid) for (const modes of modeSets(def, kicked)) {
       out.push({ ...v, ...(modes ? { modes } : {}), ...(kicked ? { kicked: true } : {}), ...(flashback ? { flashback: true } : {}) });
     }
   }
@@ -141,7 +147,7 @@ export function totalPower(state: GameState, ids: readonly string[]): number {
 }
 
 /** What may be sacrificed or discarded for a cost, and how many are needed; null when the cost has no such choice. */
-export function costChoices(state: GameState, player: PlayerId, cost: AbilityCost | undefined, card: string): { ids: string[]; count: number; power?: number; zone: 'battlefield' | 'hand'; prompt: string } | null {
+export function costChoices(state: GameState, player: PlayerId, cost: AbilityCost | undefined, card: string): { ids: string[]; count: number; power?: number; zone: 'battlefield' | 'hand' | 'graveyard'; prompt: string; how?: 'tap' | 'bounce' | 'exile' | 'counter' } | null {
   if (cost?.crew !== undefined) {
     const ids = state.players[player].battlefield.filter((x) => x.id !== card && !x.tapped && defOf(state, x.id).cardTypes.includes('creature')).map((x) => x.id);
     return { ids, count: 1, power: cost.crew, zone: 'battlefield', prompt: `Crew ${cost.crew}: tap creatures with total power ${cost.crew} or more (choose none to cancel).` };
@@ -150,8 +156,28 @@ export function costChoices(state: GameState, player: PlayerId, cost: AbilityCos
     const ids = permsMatching(state, cost.sac.q, player, card).filter((x) => x.controller === player).map((x) => x.id);
     return { ids, count: cost.sac.count, zone: 'battlefield', prompt: `Sacrifice ${cost.sac.count === 1 ? 'a permanent' : `${cost.sac.count} permanents`} to pay the cost (choose none to cancel).` };
   }
+  if (cost?.tapOther) {
+    // Something that also makes the mana for this cost is only offered while the rest can still pay.
+    const ids = permsMatching(state, cost.tapOther.q, player, card).filter((x) => x.controller === player && !x.tapped && !(x.id === card && (cost.tap || cost.sacrifice))).map((x) => x.id)
+      .filter((id) => !cost.mana || !defOf(state, id).mana || canPayMana(state, player, costWithX(cost.mana, hasX(cost.mana) ? 1 : 0), [id, ...(cost.tap ? [card] : [])]));
+    return { ids, count: cost.tapOther.count, zone: 'battlefield', prompt: `Tap ${cost.tapOther.count === 1 ? 'a permanent' : `${cost.tapOther.count} permanents`} to pay the cost (choose none to cancel).`, how: 'tap' };
+  }
+  if (cost?.bounce) {
+    const ids = permsMatching(state, cost.bounce.q, player, card).filter((x) => x.controller === player).map((x) => x.id);
+    return { ids, count: cost.bounce.count, zone: 'battlefield', prompt: `Return ${cost.bounce.count === 1 ? 'a permanent' : `${cost.bounce.count} permanents`} to hand to pay the cost (choose none to cancel).`, how: 'bounce' };
+  }
+  if (cost?.exileGy) {
+    const q = cost.exileGy.q ? parseQuery(cost.exileGy.q) : null;
+    const ids = state.players[player].graveyard.filter((id) => id !== card && (!q || cardInZoneMatches(defOf(state, id), q)));
+    return { ids, count: cost.exileGy.count, zone: 'graveyard', prompt: `Exile ${cost.exileGy.count === 1 ? 'a card' : `${cost.exileGy.count} cards`} from your graveyard to pay the cost (choose none to cancel).`, how: 'exile' };
+  }
+  if (cost?.counterFrom) {
+    const ids = permsMatching(state, cost.counterFrom.q, player, card).filter((x) => x.controller === player && countersOn(x, cost.counterFrom!.name) > 0).map((x) => x.id);
+    return { ids, count: 1, zone: 'battlefield', prompt: 'Remove a counter from one of these to pay the cost (choose none to cancel).', how: 'counter' };
+  }
   if (cost?.discard) {
-    const ids = state.players[player].hand.filter((id) => id !== card);
+    const dq = cost.discardQ ? parseQuery(cost.discardQ) : null;
+    const ids = state.players[player].hand.filter((id) => id !== card && (!dq || cardInZoneMatches(defOf(state, id), dq)));
     return { ids, count: cost.discard, zone: 'hand', prompt: `Discard ${cost.discard === 1 ? 'a card' : `${cost.discard} cards`} to pay the cost (choose none to cancel).` };
   }
   return null;
@@ -162,17 +188,25 @@ export function isManaAbility(a: ActivatedAbility): boolean {
   return a.effects[0]?.kind === 'addMana' && !a.targets?.length;
 }
 
+/** The permanents whose tapping costs the least mana. */
+export function leastUseful(state: GameState, ids: readonly string[], count: number): string[] {
+  return [...ids].sort((a, b) => Number(!!defOf(state, a).mana) - Number(!!defOf(state, b).mana)).slice(0, count);
+}
+
 function costBlockReason(state: GameState, player: PlayerId, cost: AbilityCost | undefined, card: string): string | null {
   if (cost?.energy && (state.players[player].energy ?? 0) < cost.energy) return 'Not enough energy';
   if (cost?.counter) {
     const perm = findPermanent(state, card)?.perm;
-    const have = cost.counter.name === '+1' ? perm?.plus1Counters : perm?.counters?.[cost.counter.name];
-    if ((have ?? 0) < cost.counter.count) return 'Not enough counters';
+    const have = countersOn(perm, cost.counter.name);
+    if (have < cost.counter.count) return 'Not enough counters';
   }
+  if (cost?.counterX && countersOn(findPermanent(state, card)?.perm, cost.counterX) < 1) return 'Not enough counters';
+  if (cost?.discardRandom && state.players[player].hand.filter((id) => id !== card).length < cost.discardRandom) return 'Not enough cards to discard';
   if (cost?.life && state.players[player].life < cost.life) return 'Not enough life';
   const need = costChoices(state, player, cost, card);
   if (need?.power !== undefined && totalPower(state, need.ids) < need.power) return 'Not enough power to crew';
-  if (need && need.ids.length < need.count) return need.zone === 'hand' ? 'Not enough cards to discard' : 'Nothing to sacrifice';
+  if (need && need.ids.length < need.count) return need.zone === 'hand' ? 'Not enough cards to discard' : need.how ? 'Nothing to pay the cost with' : 'Nothing to sacrifice';
+  if (need?.how === 'tap' && need.count > 1 && cost?.mana && !canPayMana(state, player, costWithX(cost.mana, hasX(cost.mana) ? 1 : 0), [...leastUseful(state, need.ids, need.count), ...(cost.tap ? [card] : [])])) return 'Not enough mana';
   return null;
 }
 
@@ -237,8 +271,10 @@ export function activationBlockReason(state: GameState, player: PlayerId, permId
     if (!state.players[player][ability.zone].includes(permId)) return `That card is not in your ${ability.zone}`;
   } else {
     if (!perm) return 'That permanent is no longer on the battlefield';
-    if (perm.controller !== player) return 'You do not control that permanent';
+    if (perm.controller !== player && !ability.any) return 'You do not control that permanent';
     if (ability.once && perm.abilityUses?.[`a${idx}`]) return 'You can only activate this once each turn';
+    if (ability.times && (perm.abilityUses?.[`a${idx}`] ?? 0) >= ability.times) return `You can only activate this ${ability.times} times each turn`;
+    if (ability.onceEver && perm.usedModes?.includes(-1 - idx)) return 'You can only activate this once';
   }
   if (requirePriority && state.priority !== player) return 'You do not have priority';
   if (ability.sorcery) {
@@ -261,10 +297,27 @@ export function activationBlockReason(state: GameState, player: PlayerId, permId
   return null;
 }
 
+/** The printed mana cost of an ability after its own reductions. */
+function cheaper(state: GameState, player: PlayerId, permId: string, ability: ActivatedAbility): string {
+  let mana = ability.cost.mana ?? '';
+  let n = 0;
+  for (const l of ability.less ?? []) {
+    const ctx = { controller: player, sourceId: permId };
+    if (!checkCond(state, l.if, ctx)) continue;
+    if (l.to !== undefined) mana = l.to;
+    n += (l.n ?? 0) * evalAmt(state, l.per, ctx);
+  }
+  return reduceGeneric(mana, n);
+}
+
 /** Payable mana costs of an ability, one per value of X. */
 export function abilityCosts(state: GameState, player: PlayerId, permId: string, ability: ActivatedAbility): { x?: number; mana: string }[] {
-  const mana = ability.cost.mana ?? '';
+  const mana = cheaper(state, player, permId, ability);
   const exclude = ability.cost.tap ? [permId] : [];
+  if (ability.cost.counterX) {
+    if (!canPayMana(state, player, mana, exclude)) return [];
+    return Array.from({ length: Math.min(30, countersOn(findPermanent(state, permId)?.perm, ability.cost.counterX)) }, (_, i) => ({ x: i + 1, mana }));
+  }
   if (hasX(mana)) return xValues(state, player, mana, exclude).map((x) => ({ x, mana: costWithX(mana, x) }));
   return canPayMana(state, player, mana, exclude) ? [{ mana }] : [];
 }
@@ -274,6 +327,7 @@ export function abilitySources(state: GameState, player: PlayerId): string[] {
   const ps = state.players[player];
   return [
     ...ps.battlefield.map((x) => x.id),
+    ...state.players[opponentOf(player)].battlefield.map((x) => x.id).filter((id) => defOf(state, id).activated?.some((a) => a.any)),
     ...ps.hand.filter((id) => defOf(state, id).activated?.some((a) => a.zone === 'hand')),
     ...ps.graveyard.filter((id) => defOf(state, id).activated?.some((a) => a.zone === 'graveyard')),
   ];

@@ -51,6 +51,16 @@ export function abilityCostText(cost: NonNullable<CardDef['activated']>[number][
   if (cost.counter) parts.push(`remove ${cost.counter.count} ${cost.counter.name === '+1' ? '+1/+1' : cost.counter.name} counter${cost.counter.count === 1 ? '' : 's'}`);
   if (cost.sacrifice) parts.push('sacrifice this');
   if (cost.sac) parts.push(cost.sac.count === 1 ? 'sacrifice a permanent' : `sacrifice ${cost.sac.count} permanents`);
+  if (cost.counterX) parts.push(`remove X ${cost.counterX === '+1' ? '+1/+1' : cost.counterX} counters`);
+  if (cost.tapOther) parts.push(cost.tapOther.count === 1 ? 'tap an untapped permanent' : `tap ${cost.tapOther.count} untapped permanents`);
+  if (cost.bounce) parts.push(cost.bounce.count === 1 ? 'return a permanent to hand' : `return ${cost.bounce.count} permanents to hand`);
+  if (cost.exileGy) parts.push(`exile ${cost.exileGy.count === 1 ? 'a card' : `${cost.exileGy.count} cards`} from your graveyard`);
+  if (cost.counterFrom) parts.push(`remove a ${cost.counterFrom.name === '+1' ? '+1/+1' : cost.counterFrom.name === 'any' ? '' : cost.counterFrom.name} counter from a permanent`.replace('  ', ' '));
+  if (cost.addCounter) parts.push(`put ${cost.addCounter.count} ${/^[+-]1$/.test(cost.addCounter.name) ? `${cost.addCounter.name}/${cost.addCounter.name}` : cost.addCounter.name} counter${cost.addCounter.count === 1 ? '' : 's'} on this`);
+  if (cost.discardRandom) parts.push(`discard ${cost.discardRandom === 1 ? 'a card' : `${cost.discardRandom} cards`} at random`);
+  if (cost.discardHand) parts.push('discard your hand');
+  if (cost.bounceSelf) parts.push('return this to hand');
+  if (cost.exileHere) parts.push('exile this');
   if (cost.discard) parts.push(`discard ${cost.discard === 1 ? 'a card' : `${cost.discard} cards`}`);
   if (cost.discardSelf) parts.push('discard this');
   if (cost.exileSelf) parts.push('exile this');

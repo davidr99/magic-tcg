@@ -17,7 +17,7 @@ export {
 } from './core.js';
 export {
   castBlockReason, playLandBlockReason, activationBlockReason, hasInstantActions, targetCombos, castTargetCombos,
-  possibleAttackers, requiredAttackers, evasionReason, hasPossibleBlockers, castVariants, spellParts, abilityCosts, costChoices, isManaAbility, castableCards, abilitySources, blockerBlockReason, validateDeclareAttackers as checkDeclareAttackers,
+  possibleAttackers, requiredAttackers, evasionReason, hasPossibleBlockers, castVariants, spellParts, abilityCosts, costChoices, isManaAbility, leastUseful, castableCards, abilitySources, blockerBlockReason, validateDeclareAttackers as checkDeclareAttackers,
   validateDeclareBlockers as checkDeclareBlockers,
 } from './legal.js';
 export { nextRandom, seedToRng } from './rng.js';

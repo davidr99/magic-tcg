@@ -67,15 +67,21 @@ export function world(def: CardDef): GameState {
     // Enough basics for any cost.
     for (const b of BASICS) for (let i = 0; i < 7; i++) board(s, p, b);
   }
+  // Costs paid with several things of one kind, or with things from the hand or graveyard.
+  for (const cost of [def.cast?.additional, ...(def.activated ?? []).map((a) => a.cost)]) {
+    if (cost?.tapOther) for (let i = 0; i < cost.tapOther.count; i++) board(s, 'p1', matching(parseQuery(cost.tapOther.q)), parseQuery(cost.tapOther.q).tok ? { isToken: true } : {});
+    if (cost?.discardQ) for (let i = 0; i < (cost.discard ?? 1); i++) s.players.p1.hand.push(put(s, matching(parseQuery(cost.discardQ))));
+    if (cost?.exileGy) for (let i = 0; i < cost.exileGy.count; i++) s.players.p1.graveyard.push(put(s, cost.exileGy.q ? matching(parseQuery(cost.exileGy.q)) : VANILLA[0]!));
+  }
   for (const q of queriesOf(def)) {
     for (const p of ['p1', 'p2'] as const) for (let i = 0; i < 3; i++) {
       const m = matching(q);
       if (q.z === 'gy') s.players[p].graveyard.push(put(s, m));
-      else if (q.z !== 'stack' && !m.cardTypes.some((t) => t === 'instant' || t === 'sorcery')) board(s, p, m, { tapped: q.tap === true, plus1Counters: q.ctr ? 2 : 0, ...(q.tok ? { isToken: true } : {}) });
+      else if (q.z !== 'stack' && !m.cardTypes.some((t) => t === 'instant' || t === 'sorcery')) board(s, p, m, { tapped: q.tap === true, plus1Counters: q.ctr || q.cn === '+1' || q.cn === 'any' ? 2 : q.cn === '-1' ? -1 : 0, ...(q.cn && !/^[+-]1$|^any$/.test(q.cn) ? { counters: { [q.cn]: 2 } } : {}), ...(q.raided ? { attackedTurn: s.turn } : {}), ...(q.fresh === false ? { enteredTurn: s.turn - 2 } : {}), ...(q.tok ? { isToken: true } : {}) });
     }
     if (q.atk || q.blk) {
       // Something is fighting: attack with our match, blocked by theirs.
-      const mine = board(s, 'p1', matching(q), { tapped: q.tap === true });
+      const mine = board(s, 'p1', matching(q), { tapped: q.tap === true, plus1Counters: q.ctr ? 2 : 0 });
       const theirs = board(s, 'p2', matching(q), { tapped: q.tap === true });
       s.combat ??= { attackers: [], blocks: {}, blocksDeclared: true, damageDone: true } as unknown as NonNullable<GameState['combat']>;
       s.combat.attackers.push(mine);
@@ -181,9 +187,9 @@ export function exercise(def: CardDef): string[] {
     let s = world(def);
     const zone = ab.zone;
     let id: string;
-    const counter = ab.cost.counter ?? { name: 'charge', count: 0 };
+    const counter = ab.cost.counter ?? { name: ab.cost.counterX ?? 'charge', count: 0 };
     if (zone) { id = put(s, def); s.players.p1[zone].push(id); } else {
-      id = board(s, 'p1', def, { plus1Counters: Math.max(3, counter.count), counters: { [counter.name]: Math.max(5, counter.count) } });
+      id = board(s, 'p1', def, { plus1Counters: counter.name === '-1' ? -counter.count : Math.max(3, counter.count), counters: { [counter.name]: Math.max(5, counter.count) } });
       if (def.subtypes.includes('Aura')) attachTo(s, id);
     }
     s = setTurn(s, def, wantsStack(ab));
