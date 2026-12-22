@@ -256,9 +256,10 @@ export function applyAmountEffect(state: GameState, ctx: EffectCtx, e: Effect, e
       break;
     case 'payX': {
       let most = 0;
-      while (most < 40 && canPayMana(state, you, costWithX(e.cost, most + 1))) most++;
+      if (e.energy) most = Math.min(99, state.players[you].energy ?? 0);
+      else while (most < 40 && canPayMana(state, you, costWithX(e.cost, most + 1))) most++;
       if (most === 0) break;
-      ask({ player: you, kind: 'option', purpose: 'payX', prompt: e.prompt, options: ["Don't pay", ...Array.from({ length: most }, (_, i) => `X = ${i + 1}`)] }, { kind: 'payX', player: you, cost: e.cost, effects: e.effects });
+      ask({ player: you, kind: 'option', purpose: 'payX', prompt: e.prompt, options: ["Don't pay", ...Array.from({ length: most }, (_, i) => `X = ${i + 1}`)] }, { kind: 'payX', player: you, cost: e.cost, effects: e.effects, ...(e.energy ? { energy: true } : {}) });
       break;
     }
     default: break;
@@ -298,7 +299,9 @@ export function finishAmountChoice(state: GameState, pending: PendingChoice, ans
       break;
     }
     case 'payX':
-      if (answer.option <= 0 || !payManaCost(state, effect.player, costWithX(effect.cost, answer.option), events)) break;
+      if (answer.option <= 0) break;
+      if (effect.energy) state.players[effect.player].energy = Math.max(0, (state.players[effect.player].energy ?? 0) - answer.option);
+      else if (!payManaCost(state, effect.player, costWithX(effect.cost, answer.option), events)) break;
       ctx.x = answer.option;
       return effect.effects;
     default: break;
@@ -314,6 +317,16 @@ export function cumulativeUpkeep(state: GameState, ctx: EffectCtx, e: Extract<Ef
   const n = countersOn(perm, 'age');
   const lose: Effect[] = [{ kind: 'sacrifice', target: 'self' }];
   const name = defOf(state, perm.id).name;
+  if (e.pay) {
+    const { sac, discard, energy } = e.pay;
+    const pay = sac ? { sac: { ...sac, count: sac.count * n } } : discard ? { discard: { ...discard, count: discard.count * n } } : energy ? { energy: energy * n } : e.pay;
+    return [{ kind: 'unless', who: 'you', pay, prompt: `Cumulative upkeep for ${name}: ${e.text ?? 'pay'}${n > 1 ? ` (${n} times)` : ''}?`, effects: lose }];
+  }
+  if (e.does) return [{ kind: 'may', prompt: `Cumulative upkeep for ${name}: ${e.text ?? 'keep it'}${n > 1 ? ` (${n} times)` : ''}?`, effects: Array.from({ length: n }, () => e.does!).flat(), otherwise: lose }];
+  if (e.cost && e.life) {
+    if (state.players[ctx.controller].life < e.life * n) return lose;
+    return [{ kind: 'may', prompt: `Cumulative upkeep: pay ${e.cost.repeat(n)} and ${e.life * n} life to keep ${name}?`, cost: e.cost.repeat(n), effects: [{ kind: 'loseLife', player: 'you', amount: e.life * n }], otherwise: lose }];
+  }
   if (e.cost) return [{ kind: 'may', prompt: `Cumulative upkeep: pay ${e.cost.repeat(n)} to keep ${name}?`, cost: e.cost.repeat(n), effects: [], otherwise: lose }];
   const life = (e.life ?? 0) * n;
   if (state.players[ctx.controller].life < life) return lose;

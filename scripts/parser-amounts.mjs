@@ -638,21 +638,21 @@ export function amountsParser(h) {
 
   /** Names in front of an activated ability that limit how often it can be used. */
   function prefix(line) {
-    const power = line.match(/^power-up — ((?:\{(?:\d+|[wubrgc])\})+): (.+)$/);
-    if (power && /^(?:\{(?:\d+|[wubrgc])\})*$/i.test(card.cost ?? '')) {
+    const power = line.match(/^power-up — ((?:\{(?:\d+|[wubrgc]|[wubrg]\/[wubrg])\})+): (.+)$/i);
+    if (power && /^(?:\{(?:\d+|[wubrgc]|[wubrg]\/[wubrg])\})*$/i.test(card.cost ?? '')) {
       // Cheaper by the permanent's own mana cost in the turn it entered; coloured parts first pay for their own colour.
-      const read = (t) => { const c = {}; for (const [, x] of t.toUpperCase().matchAll(/\{(\w+)\}/g)) { if (/\d/.test(x)) c.g = (c.g ?? 0) + Number(x); else c[x] = (c[x] ?? 0) + 1; } return c; };
+      const read = (t) => { const c = {}; for (const [, x] of t.toUpperCase().matchAll(/\{([\w/]+)\}/g)) { if (/\d/.test(x)) c.g = (c.g ?? 0) + Number(x); else c[x] = (c[x] ?? 0) + 1; } return c; };
       const have = read(power[1]);
       let spare = 0;
       for (const [k, n] of Object.entries(read(card.cost ?? ''))) { if (k === 'g') { spare += n; continue; } const cut = Math.min(n, have[k] ?? 0); have[k] = (have[k] ?? 0) - cut; spare += n - cut; }
       const left = Math.max(0, (have.g ?? 0) - spare);
-      const to = `${left ? `{${left}}` : ''}${['W', 'U', 'B', 'R', 'G', 'C'].map((k) => `{${k}}`.repeat(have[k] ?? 0)).join('')}`;
-      return [`${power[1]}: ${power[2]}`, { onceEver: true, less: [{ if: { k: 'is', of: 'self', q: query({ fresh: true }) }, to }] }];
+      const to = `${left ? `{${left}}` : ''}${[...Object.keys(have).filter((k) => k.includes('/')), 'W', 'U', 'B', 'R', 'G', 'C'].map((k) => `{${k}}`.repeat(have[k] ?? 0)).join('')}`;
+      return [`${power[1]}: ${power[2]}`, { word: 'power-up', onceEver: true, less: [{ if: { k: 'is', of: 'self', q: query({ fresh: true }) }, to }] }];
     }
     const m = line.match(/^(boast|exhaust|bloodrush|cohort|renew|channel) — (.+)$/);
     if (!m) return [line, {}];
-    if (m[1] === 'boast') return [m[2], { once: true, if: { k: 'is', of: 'self', q: query({ raided: true }) } }];
-    if (m[1] === 'exhaust') return [m[2], { onceEver: true }];
+    if (m[1] === 'boast') return [m[2], { word: 'boast', once: true, if: { k: 'is', of: 'self', q: query({ raided: true }) } }];
+    if (m[1] === 'exhaust') return [m[2], { word: 'exhaust', onceEver: true }];
     if (m[1] === 'renew') return [m[2], { sorcery: true }];
     return [m[2], {}];
   }

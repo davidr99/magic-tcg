@@ -44,6 +44,9 @@ function PlayerBar({ side, playerId, name, mine, active, away, targetable, onCli
         {side.initiative && <span class="count" title="Ventures into the Undercity each upkeep">Initiative</span>}
         {side.dungeon && <span class="count" title={side.dungeon.name}>Dungeon: {side.dungeon.room}</span>}
         {!!side.mana?.length && <span class="count" title="Unspent mana">Mana <ManaCost cost={side.mana.map((m) => `{${m}}`).join('')} size={14} /></span>}
+        {!!side.tiedMana?.length && <span class="count" title="Unspent mana with a restriction, a bonus or a longer life">Special mana <ManaCost cost={side.tiedMana.map((m) => `{${m}}`).join('')} size={14} /></span>}
+        {!!side.speed && <span class="count" title="Speed: goes up once on each of your turns when an opponent loses life; 4 is max speed">Speed <b>{side.speed}</b></span>}
+        {!!side.ring && <span class="count" title="Times the Ring has tempted this player">Ring <b>{side.ring}</b></span>}
         <span class="count" title="Cards in library">Library <b>{side.libraryCount}</b></span>
         {!mine && <span class="count" title={side.hand?.map((c) => cardName(c.cardId)).join(', ') || 'Cards in hand'}>Hand <b>{side.handCount}</b>{side.hand?.length ? `: ${side.hand.map((c) => cardName(c.cardId)).join(', ')}` : ''}</span>}
         {!mine && side.top && <span class="count" title="Top card of the library">Top: {cardName(side.top.cardId)}</span>}
@@ -58,7 +61,7 @@ function PlayerBar({ side, playerId, name, mine, active, away, targetable, onCli
 /** Class level, solved, prepared. */
 function markLabels(perm: PermanentView): string[] {
   const m = perm.marks ?? {};
-  return [...(m.classLevel ? [`Level ${m.classLevel}`] : []), ...(m.solved ? ['Solved'] : []), ...(m.prepared ? ['Prepared'] : [])];
+  return [...(m.classLevel ? [`Level ${m.classLevel}`] : []), ...(m.solved ? ['Solved'] : []), ...(m.prepared ? ['Prepared'] : []), ...(perm.saddled ? ['Saddled'] : []), ...(perm.bearer ? ['Ring-bearer'] : [])];
 }
 
 function BattlefieldCard({ perm, defs, fx, selected, targetable, attackPickable, blockerPickable, attacking, blocking, selectedAsBlocker, onClick, small }: {

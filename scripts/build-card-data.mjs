@@ -8,6 +8,7 @@ import zlib from 'node:zlib';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { makeParser } from './card-parser.mjs';
+import { COST } from './parser-r2-mana.mjs';
 import { isMultipart, makeMultipart } from './parser-multipart.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -615,11 +616,11 @@ for (const [name, c] of canonical) {
   const meta = baseMeta(c, parsed);
   // Mana cost must use only supported symbols (no phyrexian, snow or {2/W} hybrid).
   const cost = meta.manaCost;
-  if (cost && !/^(?:\{(?:[WUBRGCX]|\d+|[WUBRG]\/[WUBRG])\})+$/.test(cost)) { rejectedLines.push([name, `@cost ${cost}`]); continue; }
+  if (cost && !COST.test(cost)) { rejectedLines.push([name, `@cost ${cost}`]); continue; }
   const simpleCost = !cost || /^(?:\{[WUBRGC0-9]+\})+$/.test(cost);
   if (parsed.cardTypes.length === 0) { rejectedLines.push([name, '@no type']); continue; }
   let def = null;
-  if (!simpleCost) { /* only the clause parser handles these */ } else if (parsed.cardTypes.includes('creature')) {
+  if (!simpleCost || /\bprowess, prowess\b/i.test(c.oracle_text ?? '')) { /* only the clause parser handles these */ } else if (parsed.cardTypes.includes('creature')) {
     def = convertCreature(c, parsed, meta);
     if (def) autoStats.creature++; else autoRejected.creature++;
   } else if (parsed.cardTypes.includes('instant') || parsed.cardTypes.includes('sorcery')) {

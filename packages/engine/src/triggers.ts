@@ -159,6 +159,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
       if (e.step === 'main1' || e.step === 'main2' || e.step === 'endCombat') return [{ on: e.step, player: e.player }];
       return [];
     case 'tapped': return [{ on: 'taps', subject: e.permanentId, player: e.player }];
+    case 'tappedForMana': return [{ on: 'tapsForMana', subject: e.permanentId, player: e.player }];
     case 'untapped': return [{ on: 'untaps', subject: e.permanentId, player: e.player }];
     case 'countersPut': return [{ on: 'countersPut', subject: e.permanentId, player: e.player, amount: e.count, what: e.name ?? '+1', ...(e.by ? { by: e.by } : {}), nth: countUp(state, `counters:${e.permanentId}:${e.name ?? '+1'}`) }];
     case 'scryed': return [{ on: e.surveil ? 'surveil' : 'scry', player: e.player, amount: e.count }];
@@ -179,6 +180,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
     case 'spellCast': {
       const item = state.stack.find((x) => x.id === e.stackId);
       const n = (((state.turnFacts ??= {}).cast ??= {})[e.player] ?? 0) + 1;
+      if (item) { const paid = { s: item.spent ?? '', ...(item.spentKinds ? { kinds: item.spentKinds } : {}) }; Object.assign(state.turnFacts.paidWith ??= {}, { [item.card]: paid, [item.id]: paid }); }
       if (item) queueOwnCast(state, item, (state.turnFacts.cast!.p1 ?? 0) + (state.turnFacts.cast!.p2 ?? 0));
       state.turnFacts.cast![e.player] = n;
       const card = state.cardDefs[e.card];
@@ -206,6 +208,11 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
     case 'explored': return [{ on: 'explored', subject: e.permanentId, player: e.player }];
     case 'keywordAction': return [{ on: 'keywordAction', what: e.name, player: e.player, ...(e.permanentId ? { subject: e.permanentId } : {}), ...(e.other ? { other: e.other } : {}), ...(e.amount !== undefined ? { amount: e.amount } : {}) }];
     case 'dungeonDone': return [{ on: 'dungeonDone', player: e.player }];
+    case 'speedChanged': return [];
+    case 'ringTempted': return [{ on: 'ringTempts', player: e.player, ...(e.bearer ? { subject: e.bearer } : {}) }];
+    case 'energyGained': return [{ on: 'getEnergy', player: e.player, amount: e.count }];
+    case 'becameReady': return [{ on: e.how === 'crew' ? 'becomesCrewed' : 'becomesSaddled', subject: e.permanentId, player: e.player }];
+    case 'helped': return e.how === 'station' ? [] : e.by.map((id) => ({ on: e.how === 'crew' ? 'crews' as const : 'saddles' as const, subject: id, other: e.permanentId, player: e.player }));
     case 'coinFlipped': return e.won ? [{ on: 'coinWon', player: e.player }] : [];
     case 'spellCopied': return [{ on: 'cast', copied: true, subject: state.stack.find((x) => x.id === e.stackId)?.card, player: e.player, ...(state.cardDefs[e.card] ? { card: state.cardDefs[e.card]! } : {}) }];
     case 'becameBlocked': return [{ on: 'becomesBlocked', subject: e.permanentId, player: e.player }];
@@ -231,9 +238,10 @@ const PLAYER_EVENTS: TriggerEvent[] = [
   'upkeep', 'endStep', 'beginCombat', 'cast', 'gainLife', 'draw', 'discard', 'youAttack', 'main1', 'dayChanges', 'playerDamaged', 'loseLife', 'scry', 'surveil', 'gyLeave',
   'crime', 'expend', 'youBlocked', 'drawStep', 'main2', 'endCombat', 'cycle', 'coinWon',
   'cardToGy', 'dungeonDone',
+  'ringTempts', 'getEnergy',
 ];
 /** Events about a permanent where `player` says who did it (or who was hit). */
-const ACTOR_EVENTS: TriggerEvent[] = ['combatDamagePlayer', 'damagePlayer', 'targeted', 'tokenMade', 'activates', 'landPlayed'];
+const ACTOR_EVENTS: TriggerEvent[] = ['combatDamagePlayer', 'damagePlayer', 'targeted', 'tokenMade', 'activates', 'landPlayed', 'tapsForMana'];
 /** Player events that may be about a card matching `who`. */
 const CARD_EVENTS: TriggerEvent[] = ['cast', 'discard', 'cycle', 'gyLeave', 'cardToGy'];
 
@@ -304,9 +312,9 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
     const occs = occurrences(state, events, i);
     if (e.type === 'permanentLeft' && state.watched) for (const w of watchedLeft(state, e)) queue(state, w);
     if (occs.length === 0) continue;
-    if (e.type === 'stepChanged' && (e.step === 'end' || e.step === 'upkeep' || e.step === 'endCombat' || e.step === 'beginCombat') && state.delayed?.length) {
+    if (e.type === 'stepChanged' && (e.step === 'end' || e.step === 'upkeep' || e.step === 'endCombat' || e.step === 'beginCombat' || e.step === 'main1' || e.step === 'main2') && state.delayed?.length) {
       const mine = (d: { controller: PlayerId }): boolean => d.controller === e.player;
-      const now = state.delayed.filter((d) => (e.step === 'beginCombat' ? d.at === 'combat' : d.at === 'combat' ? false : e.step === 'upkeep' ? d.at === 'upkeep' || (d.at === 'yourUpkeep' && mine(d)) : e.step === 'endCombat' ? d.at === 'endCombat' : !d.at || (d.at === 'yourEnd' && mine(d)) || (d.at === 'nextTurnEnd' && mine(d) && state.turn > (d.turn ?? 0))));
+      const now = state.delayed.filter((d) => (e.step === 'beginCombat' ? d.at === 'combat' : d.at === 'combat' ? false : e.step === 'upkeep' ? d.at === 'upkeep' || (d.at === 'yourUpkeep' && mine(d)) : e.step === 'main1' || e.step === 'main2' ? mine(d) && (d.at === 'yourMain' || (d.at === 'yourFirstMain' && e.step === 'main1')) : e.step === 'endCombat' ? d.at === 'endCombat' : !d.at || (d.at === 'yourEnd' && mine(d)) || (d.at === 'nextTurnEnd' && mine(d) && state.turn > (d.turn ?? 0))));
       for (const d of now) queueDelayed(state, d);
       state.delayed = state.delayed.filter((d) => !now.includes(d));
     }
@@ -365,6 +373,12 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
             const first = def.triggers!.findIndex((x) => x.once && x.text === t.text);
             if (uses[`t${first}`]) continue;
             uses[`t${first}`] = 1;
+          }
+          if (t.onlyNext) {
+            const ps = state.players[src.controller];
+            if (!ps.emblems?.includes(src)) continue;
+            ps.emblems = ps.emblems.filter((x) => x !== src);
+            if (!ps.emblems.length) delete ps.emblems;
           }
           for (let n = (extraTimes(state, src, t.on, o.subject) + 1) * (t.eachCounter ? Math.max(1, o.amount ?? 1) : 1); n > 0; n--) queue(state, {
             controller: src.controller, source: src.id, text: t.text ?? `${def.name} trigger`, targets: t.targets ?? [], chosen: [], effects: t.effects,

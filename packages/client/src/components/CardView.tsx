@@ -10,18 +10,18 @@ import { keywordLabel } from '../keywords';
 import { getState, update } from '../store';
 
 const SYMBOL_TITLES: Record<string, string> = {
-  W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless', X: 'X',
+  W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless', X: 'X', S: 'Snow',
 };
 
 export function ManaSymbol({ sym, size = 16 }: { sym: string; size?: number }) {
   const s = sym.toUpperCase();
   if (s.includes('/')) {
-    const [a = '', b = ''] = s.split('/');
+    const [a = '', b = '', life] = s.split('/');
     const cls = (x: string) => `var(--mana-${/^[WUBRG]$/.test(x) ? x.toLowerCase() : 'n'})`;
-    const text = b === 'P' ? `${SYMBOL_TITLES[a] ?? a} mana or 2 life` : `${SYMBOL_TITLES[a] ?? `${a} generic`} or ${SYMBOL_TITLES[b] ?? b} mana`;
+    const text = b === 'P' ? `${SYMBOL_TITLES[a] ?? a} mana or 2 life` : life ? `${SYMBOL_TITLES[a] ?? a} or ${SYMBOL_TITLES[b] ?? b} mana or 2 life` : `${SYMBOL_TITLES[a] ?? `${a} generic`} or ${SYMBOL_TITLES[b] ?? b} mana`;
     return <span class="ms" style={{ width: size, height: size, fontSize: Math.max(7, size * 0.42), background: `linear-gradient(135deg, ${cls(a)} 50%, ${cls(b)} 50%)` }} title={text} aria-label={text}>{s}</span>;
   }
-  const cls = ['ms', `ms-${s === 'C' || /^\d+$/.test(s) || s === 'X' ? (s === 'C' ? 'c' : 'n') : s.toLowerCase()}`].join(' ');
+  const cls = ['ms', `ms-${s === 'C' || /^\d+$/.test(s) || s === 'X' || s === 'S' ? (s === 'C' ? 'c' : 'n') : s.toLowerCase()}`].join(' ');
   const title = /^\d+$/.test(s) ? `${s} generic mana` : s === 'X' ? 'X mana' : `${SYMBOL_TITLES[s] ?? s} mana`;
   return <span class={cls} style={{ width: size, height: size, fontSize: Math.max(9, size * 0.62) }} title={title} aria-label={title}>{s}</span>;
 }

@@ -37,6 +37,9 @@ export interface PermanentView {
   isToken: boolean;
   canAttack: boolean;
   canBlock: boolean;
+  /** Saddled this turn; its controller's Ring-bearer. */
+  saddled?: boolean;
+  bearer?: boolean;
   /** What was chosen as it entered: a colour, a creature type... */
   chosen?: string[];
   faceDown?: boolean;
@@ -62,6 +65,11 @@ export interface PlayerSideView {
   poison?: number;
   energy?: number;
   experience?: number;
+  /** Unspent mana that can only be spent in some ways, lasts or does something when spent. */
+  tiedMana?: string[];
+  /** Speed (1 to 4, for some more); how often the Ring has tempted them. */
+  speed?: number;
+  ring?: number;
   monarch?: boolean;
   /** The top card of the library, when it is revealed or this viewer may look at it. */
   top?: CardRef;
@@ -191,7 +199,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
       handCount: ps.hand.length,
       libraryCount: ps.library.length,
       graveyard: ps.graveyard.map((id) => cardRef(state, id)),
-      exile: ps.exile.map((id) => ((ps.aside?.[id]?.how === 'foretold' && viewer !== p) || (state.veiled?.[id] && state.veiled[id] !== viewer) ? { instanceId: id, cardId: HIDDEN_CARD.id } : cardRef(state, id))),
+      exile: ps.exile.map((id) => ((ps.aside?.[id]?.how === 'foretold' && viewer !== p) || (state.veiled?.[id] && state.veiled[id] !== viewer) || (state.downExile?.[id] !== undefined && state.downExile[id] !== viewer) ? { instanceId: id, cardId: HIDDEN_CARD.id } : cardRef(state, id))),
       battlefield: ps.battlefield.map((perm) => {
         const def = shownDef(state, perm.id);
         visibleDefs.add(def.id);
@@ -206,6 +214,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
           ...(perm.attachedTo ? { attachedTo: perm.attachedTo } : {}),
           attachments: [...perm.attachments], isToken: !!perm.isToken,
           canAttack: canAttackNow(state, perm), canBlock: canBlockNow(state, perm),
+          ...(perm.saddled === state.turn ? { saddled: true } : {}), ...(perm.bearer ? { bearer: true } : {}),
           ...(perm.chosen ? { chosen: Object.entries(perm.chosen).map(([c, v]) => describeChosen(c, v!)) } : {}),
           ...(perm.faceDown ? { faceDown: true } : {}), ...(perm.faceDown && perm.trueCard && viewer && seesFace(state, viewer, perm) ? { trueCard: perm.trueCard } : {}),
         };
@@ -215,6 +224,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
       landsPlayedThisTurn: ps.landsPlayedThisTurn,
       ...(ps.mana?.length ? { mana: [...ps.mana] } : {}), ...(ps.poison ? { poison: ps.poison } : {}), ...(ps.energy ? { energy: ps.energy } : {}),
       ...(ps.experience ? { experience: ps.experience } : {}),
+      ...(ps.tiedMana?.length ? { tiedMana: ps.tiedMana.map((m) => m.c) } : {}), ...(ps.speed ? { speed: ps.speed } : {}), ...(ps.ring ? { ring: ps.ring } : {}),
       ...(state.monarch === p ? { monarch: true } : {}), ...(ps.playable?.length ? { playable: ps.playable.map((x) => x.id).filter((id) => state.players.p1.exile.includes(id) || state.players.p2.exile.includes(id)) } : {}),
       ...(topVisible(state, p, viewer) ? { top: cardRef(state, ps.library[0]!) } : {}),
       ...(ps.dungeon ? { dungeon: { name: ps.dungeon.id, room: DUNGEONS[ps.dungeon.id]?.[ps.dungeon.room]?.name ?? '' } } : {}), ...(state.initiative === p ? { initiative: true } : {}),

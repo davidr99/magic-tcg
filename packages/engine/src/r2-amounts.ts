@@ -597,27 +597,27 @@ export function r2StateChecks(state: GameState): boolean {
 // ---------------------------------------------------------------------------
 
 /** Empty the mana pools as a step ends, except mana that lasts longer. `leaving`: the step that ends. */
-export function emptyPools(state: GameState, leaving: string): void {
-  if (leaving === 'main2' || leaving === 'endCombat') for (const p of PLAYERS) {
+export function emptyPoolsBut(state: GameState, leaving: string, empty: () => void): void {
+  if (leaving === 'main2') for (const p of PLAYERS) {
     const ps = state.players[p];
-    if (ps.playable?.some((x) => x.tillEnd) && leaving === 'main2') ps.playable = ps.playable.filter((x) => !x.tillEnd || x.until > state.turn);
+    if (ps.playable?.some((x) => x.tillEnd)) ps.playable = ps.playable.filter((x) => !x.tillEnd || x.until > state.turn);
   }
+  const kept: Partial<Record<PlayerId, NonNullable<GameState['players']['p1']['manaKept']>>> = {};
   for (const p of PLAYERS) {
     const ps = state.players[p];
-    const pool = ps.mana ?? [];
-    delete ps.mana;
     if (!ps.manaKept) continue;
-    const kept: { c: Color2; until: 'endCombat' | 'turn' }[] = [];
-    const left = [...pool];
+    const left = [...(ps.mana ?? [])];
     for (const m of ps.manaKept) {
       const at = left.indexOf(m.c);
-      if (at < 0) continue;
+      if (at < 0 || (m.until === 'endCombat' && (leaving === 'endCombat' || leaving === 'main2' || leaving === 'end'))) continue;
       left.splice(at, 1);
-      if (m.until === 'endCombat' && (leaving === 'endCombat' || leaving === 'main2' || leaving === 'end')) continue;
-      kept.push(m);
+      (kept[p] ??= []).push(m);
     }
-    if (kept.length) { ps.mana = kept.map((m) => m.c); ps.manaKept = kept; } else delete ps.manaKept;
+    delete ps.manaKept;
+    if (left.length) ps.mana = left; else delete ps.mana;
   }
+  empty();
+  for (const p of PLAYERS) if (kept[p]) { state.players[p].mana = [...(state.players[p].mana ?? []), ...kept[p]!.map((m) => m.c)]; state.players[p].manaKept = kept[p]!; }
 }
 
 /** Cards in hand that could have others from the same hand spliced onto them, with those as optional costs. */

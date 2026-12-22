@@ -1257,8 +1257,6 @@ export function makeRules(h) {
       const who = / you control/.test(m[2]) ? group(m[2]) : group(m[2]).replace(/^(.*?\b(?:creatures|\w+s))\b/, '$1 you control');
       l = `${m[1]}, ${m[3].replace(/\b(?:those creatures|they) (get|gain)\b/, `${who} $1`).replace(/\byou gain that much life\b/, `you gain x life, where x is the number of ${who}`).replace(/\byou gain twice that much life\b/, `you gain x life, where x is twice the number of ${who}`).replace(/^each opponent loses that much life and you gain x life, where x is (.+?)(\.?)$/, 'each opponent loses x life and you gain x life, where x is $1$2')}`;
     }
-    // Each of two instances of prowess works.
-    if (/^(?:[\w ]+, )*prowess, prowess\b/.test(l) && !/prowess, prowess, prowess/.test(l)) return [l.replace('prowess, prowess', 'prowess'), 'whenever you cast a noncreature spell, ~ gets +1/+1 until end of turn.'];
     if ((m = l.match(/^(.+?, ~ becomes an artifact creature) (and gets [+-]\d+\/[+-]\d+ until end of turn\.?)$/))) l = `${m[1]} until end of turn ${m[2]}`;
     // A card named like a verb.
     if (base.spell && /^~ (?:target|all|each|up to) /.test(l)) l = l.replace('~', card.name.toLowerCase());

@@ -11,6 +11,8 @@ import { lastDef } from './layers.js';
 import { manaOfSpell, r2Cond, r2Uses } from './r2-amounts.js';
 import { rulesCond } from './r2-rules.js';
 import { aimsAt, hasStatus, objectAmount } from './r2-tokens.js';
+import { commonType, whenAmount } from './r2-facts.js';
+import { helpingPower, mayAccelerate } from './r2-mechanics.js';
 
 type Ctx = Partial<EffectCtx> & { controller: PlayerId };
 
@@ -116,6 +118,11 @@ export function evalMore(state: GameState, a: Amt, ctx: Ctx, printed: boolean): 
     case 'gap': return Math.abs(val(a.a) - val(a.b));
     case 'colorsOf': { const id = objectId(state, ctx, a.of); return id && state.cardOf[id] ? lastDef(state, id).colors.length : 0; }
     case 'castMana': return manaOfSpell(state, ctx.subject);
+    case 'speed': return state.players[ctx.controller].speed ?? 0;
+    case 'unspent': { const ps = state.players[ctx.controller]; return [...(ps.mana ?? []), ...(ps.tiedMana ?? []).map((m) => m.c)].filter((c) => !a.c || c === a.c).length; }
+    case 'ringTempted': return state.players[ctx.controller].ring ?? 0;
+    case 'commonType': return commonType(state, a, ctx);
+    case 'when': return whenAmount(state, a, ctx);
     case 'sum': return a.all.reduce((n, x) => n + val(x), 0);
     case 'max': return Math.max(...a.all.map(val));
     case 'min': return Math.min(...a.all.map(val));
@@ -159,12 +166,14 @@ export function evalMore(state: GameState, a: Amt, ctx: Ctx, printed: boolean): 
       const q = parseQuery(a.q);
       return sides(ctx, a.who).reduce((n, p) => n + (state.turnFacts?.spells?.[p] ?? []).filter((id) => { const d = state.cardDefs[id]; return !!d && cardInZoneMatches(d, q); }).length, 0);
     }
+    case 'linkedCards': return (state.linked?.[ctx.sourceId ?? ''] ?? []).filter((id) => state.players.p1.exile.includes(id) || state.players.p2.exile.includes(id)).length;
     case 'done': return ctx.done?.[a.what] ?? 0;
     case 'objs': case 'log': return objectAmount(state, a, ctx);
     case 'truth': return checkCond(state, a.if, ctx) ? 1 : 0;
     case 'paid': {
       const ids = ctx.paid ?? [];
       if (a.of === 'count') return ids.length;
+      if (a.of === 'station') return ids.reduce((n, id) => n + (findPermanent(state, id) ? helpingPower(state, id, 'station') : Math.max(0, state.left?.[id]?.power ?? 0)), 0);
       return ids.reduce((n, id) => {
         const left = state.left?.[id];
         const def = defOf(state, id);
@@ -214,8 +223,12 @@ export function checkMore(state: GameState, c: Cond, ctx: Ctx, printed: boolean)
     case 'uses': case 'objFits': return r2Uses(state, c, ctx);
     case 'chose': { const at = ctx.sourceId ? findPermanent(state, ctx.sourceId) : undefined; return !!at && Object.values(at.perm.chosen ?? {}).includes(c.v); }
     case 'honor': case 'paired': return r2Cond(state, c, ctx.controller, ctx.sourceId);
+    case 'playedLand': return state.players[ctx.controller].landsPlayedThisTurn > 0;
+    case 'resolvedNth': { const n = ctx.resolved ?? 0; return c.orMore ? n >= c.n : n === c.n; }
+    case 'mayAccelerate': return mayAccelerate(state, ctx.controller);
     case 'is': {
-      const id = objectId(state, ctx, c.of);
+      let id = objectId(state, ctx, c.of);
+      if (id) id = ctx.known?.[id]?.spell ?? id;
       const perm = permOf(state, id);
       if (perm) return permMatches(state, perm, parseQuery(c.q), ctx.controller, undefined, printed);
       return !!id && !!state.cardOf[id] && cardInZoneMatches(defOf(state, id), parseQuery(c.q));

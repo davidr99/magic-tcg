@@ -17,6 +17,8 @@ import { graveyardOf } from './replace.js';
 import { castForbidden, castWithFlash } from './rules.js';
 import { castVariants, hasPossibleBlockers, inHandOrPlayable, modeSets, playSource, rebaseTargets, spellParts, targetCombos, type CastVariant, type PlaySource } from './legal.js';
 import { FACE_DOWN_SPELL, forSpell } from './r2-tokens.js';
+import { anyTurnSpecial, priced, pricedTargets, prices, specialPrice, useNext } from './r2-costs.js';
+import { settlePaid, spellSpending, spendingHow, spendingOn, untilWhen } from './r2-mana.js';
 import { shuffle } from './rng.js';
 import { collectTriggers, describeTarget, triggerWard } from './triggers.js';
 import { offeringLeft, splicedDef, splicedOn } from './r2-amounts.js';
@@ -87,6 +89,8 @@ function needsOf(state: GameState, player: PlayerId, card: string, costs: readon
     if (c?.discard) takes.push({ from: 'hand', do: 'discard', q: c.discardQ ?? EVERY, count: c.discard, text: `Discard ${c.discard === 1 ? 'a card' : `${c.discard} cards`}` });
     takes.push(...(c?.take ?? []));
   }
+  // What the cost already taps or uses up itself cannot be tapped (or used up) again.
+  const itself = (how: CostTake['do']): boolean => costs.some((c) => !!c && (!!c.sacrifice || !!c.exileHere || !!c.bounceSelf || (!!c.tap && how === 'tap')));
   const ps = state.players[player];
   // The same cost paid several times is one choice of several things, not one choice after another.
   const single = (t: CostTake): boolean => t.count > 0 && !t.x && !t.random && t.power === undefined && t.mv === undefined && t.do !== 'emerge' && t.do !== 'offering' && t.do !== 'harmonize';
@@ -97,11 +101,11 @@ function needsOf(state: GameState, player: PlayerId, card: string, costs: readon
   return merged.map((take): Need => {
     const inZone = (id: string): boolean => id !== card && [take.q, ...(take.or ? [take.or] : [])].some((q) => cardInZoneMatches(defOf(state, id), parseQuery(q)));
     const mine = (): string[] => [...new Set([take.q, ...(take.or ? [take.or] : [])].flatMap((q) => permsMatching(state, q, player, card)))]
-      .filter((p) => p.controller === player && !((take.do === 'tap' || take.do === 'harmonize') && p.tapped) && !((take.do === 'sacrifice' || take.do === 'emerge') && !canSacrifice(state, p))).map((p) => p.id);
+      .filter((p) => p.controller === player && !(p.id === card && itself(take.do)) && !((take.do === 'tap' || take.do === 'harmonize') && p.tapped) && !((take.do === 'sacrifice' || take.do === 'emerge') && !canSacrifice(state, p))).map((p) => p.id);
     const ids = take.from === 'hand' ? ps.hand.filter(inZone) : take.from === 'graveyard' ? ps.graveyard.filter(inZone)
       : take.from === 'battlefield' ? mine() : [...mine(), ...ps.hand.filter(inZone)];
-    const open = take.power !== undefined || take.mv !== undefined;
-    const count = take.x ? x : open ? 1 : take.count;
+    const open = take.power !== undefined || take.mv !== undefined || take.off !== undefined;
+    const count = take.x ? x : take.off !== undefined ? 0 : open ? 1 : take.count;
     return { take, ids, count, max: open ? ids.length : count, ...(take.power !== undefined ? { power: take.power } : {}), ...(take.mv !== undefined ? { mv: take.mv } : {}) };
   });
 }
@@ -121,6 +125,7 @@ const powerOf = (state: GameState, id: string): number => {
 /** How much generic mana the chosen objects take off the cost. */
 function discount(state: GameState, need: Need, ids: readonly string[]): number {
   if (need.take.do === 'delve') return ids.length;
+  if (need.take.off) return ids.length * need.take.off;
   if (need.take.do === 'emerge') return ids.reduce((n, id) => n + defOf(state, id).manaValue, 0);
   return need.take.do === 'harmonize' ? ids.reduce((n, id) => n + powerOf(state, id), 0) : 0;
 }
@@ -163,6 +168,16 @@ function plan(state: GameState, player: PlayerId, cost: string, needs: readonly 
       need.count = k;
       need.max = most;
       greedy = need.ids.slice(0, k);
+    } else if (need.take.off !== undefined) {
+      // As many as wanted, but at least enough to make the rest payable.
+      const order = [...need.ids].sort((a, b) => Number(clash(need, a)) - Number(clash(need, b)));
+      const cost0 = cost;
+      const off = (n: number): boolean => canPayMana(state, player, reduceGeneric(cost0, n * need.take.off!), [...exclude, ...order.slice(0, n).filter((id) => clash(need, id))], help);
+      let k = 0;
+      while (k < order.length && !off(k)) k++;
+      need.count = k;
+      need.max = order.length;
+      greedy = order.slice(0, k);
     } else if (need.take.do === 'emerge' || need.take.do === 'offering' || need.take.do === 'harmonize') {
       const full = cost;
       need.ids = need.ids.filter((id) => canPayMana(state, player, lessened(state, full, need, [id]), clash(need, id) ? [...exclude, id] : exclude, help));
@@ -363,6 +378,7 @@ function settledCost(state: GameState, player: PlayerId, id: string, def: CardDe
   // Mana of any type may be spent on it; or it is free, though not on top of another way to pay.
   if (source?.anyMana) cost = cost.replace(/\{(?!X|\d)[^}]+\}/g, '{1}');
   if (v.aimed && !way?.faceDown) cost = reduceGeneric(cost, (def.cast?.less ?? []).filter((l) => l.aim).reduce((n, l) => n + l.n, 0));
+  if (v.price !== undefined) cost = priced(cost, v.price);
   return cost;
 }
 
@@ -388,6 +404,12 @@ function usualSource(state: GameState, player: PlayerId, id: string, v: Pick<Cas
 
 /** Every affordable way to cast the card from where it is (targets not considered). */
 export function wayVariants(state: GameState, player: PlayerId, id: string, forced?: Forced): CastVariant[] {
+  return spendingOn(spellSpending(state, player, id), () => wayVariantsNow(state, player, id, forced));
+}
+const howPaid = (def: CardDef, v: Pick<CastVariant, 'way' | 'kicked' | 'flashback' | 'extra'>): Parameters<typeof spendingHow>[0] => ({
+  kicked: (!!v.kicked && !!def.cast?.kicker) || !!v.extra?.some((n) => /kicker/i.test(n)), flashback: !!v.flashback, faceDown: v.way === FACE_DOWN_WAY, ...(v.way ? { way: v.way } : v.kicked && !def.cast?.kicker && def.cast?.alt ? { way: def.cast.alt.name } : {}),
+});
+function wayVariantsNow(state: GameState, player: PlayerId, id: string, forced?: Forced): CastVariant[] {
   const def = defOf(state, id);
   const ps = state.players[player];
   const c = def.cast ?? {};
@@ -423,14 +445,16 @@ export function wayVariants(state: GameState, player: PlayerId, id: string, forc
       for (const kicked of c.kicker && !way?.faceDown ? [false, true] : [!!base.kicked]) for (const modes of way?.faceDown ? [undefined] : modeSets(def, kicked, extra)) {
         const v: Omit<CastVariant, 'cost'> = { ...base, ...(extra.length ? { extra } : {}), ...(kicked ? { kicked } : {}), ...(modes ? { modes } : {}) };
         const b = bill(def, v, forced);
+        spendingHow(howPaid(def, v));
+        const byTarget = way?.faceDown ? [undefined] : prices(state, player, def, () => { const p = spellParts(def, modes, v); return targetCombos(state, player, p.kinds, undefined, p.optional, def.colors, def); });
         const chooseX = hasX(b.mana) || b.costs.some((k) => k?.lifeX || k?.take?.some((t) => t.x));
         const free = !chooseX && hasX(def.manaCost) && !way?.faceDown;
         const xs: (number | undefined)[] = chooseX ? Array.from({ length: 20 }, (_, i) => i + 1) : [free ? 0 : undefined];
         const aims = !way?.faceDown && c.less?.some((l) => l.aim) ? [false, true] : [false];
         for (const x of xs) {
           let ok = false;
-          for (const aimed of aims) {
-            const w = { ...v, ...(x !== undefined ? { x } : {}), ...(aimed ? { aimed } : {}) };
+          for (const price of byTarget) for (const aimed of aims) {
+            const w = { ...v, ...(x !== undefined ? { x } : {}), ...(aimed ? { aimed } : {}), ...(price !== undefined ? { price } : {}) };
             const cost = settledCost(state, player, id, def, w, b.mana, forced);
             if (!costPayable(state, player, b.costs, x) || !forSpell(way?.faceDown ? FACE_DOWN_SPELL : def, () => plan(state, player, cost, needsFor(state, player, id, def, b, x), [], helpOf(def, way))).ok) continue;
             ok = true;
@@ -472,7 +496,8 @@ export function wayParts(def: CardDef, v: Pick<CastVariant, 'way' | 'extra' | 'm
 }
 
 /** Of these target choices, the ones that go with the price: a reduction for what it targets applies or not. */
-export function aimedTargets(state: GameState, player: PlayerId, def: CardDef, v: Pick<CastVariant, 'aimed' | 'way'>, combos: string[][]): string[][] {
+export function aimedTargets(state: GameState, player: PlayerId, def: CardDef, v: Pick<CastVariant, 'aimed' | 'way' | 'price'>, combos: string[][]): string[][] {
+  if (v.price !== undefined) combos = pricedTargets(state, player, def, v.price, combos);
   const aims = (def.cast?.less ?? []).filter((l) => l.aim);
   if (!aims.length || wayOf(def, v.way)?.faceDown) return combos;
   const good = new Set(aims.flatMap((l) => targetCandidates(state, player, l.aim!, undefined, def.colors)));
@@ -491,6 +516,9 @@ export function isVariant(v: CastVariant, a: Extract<Action, { type: 'castSpell'
 
 /** Cast a card for a chosen variant with everything settled. */
 function castCard(state: GameState, player: PlayerId, id: string, v: CastVariant, targets: string[], picks: string[][], events: GameEvent[], forced?: Forced, haste?: boolean): StackItem {
+  return spendingOn({ ...spellSpending(state, player, id), ...howPaid(defOf(state, id), v) }, () => castCardNow(state, player, id, v, targets, picks, events, forced, haste));
+}
+function castCardNow(state: GameState, player: PlayerId, id: string, v: CastVariant, targets: string[], picks: string[][], events: GameEvent[], forced?: Forced, haste?: boolean): StackItem {
   const def = defOf(state, id);
   const b = bill(def, v, forced);
   const needs = needsFor(state, player, id, def, b, v.x);
@@ -537,6 +565,8 @@ function castCard(state: GameState, player: PlayerId, id: string, v: CastVariant
     ...(v.kicked || used.some((n) => n.startsWith('Kicker') || n === 'Multikicker') ? { kicked: true } : {}),
     ...(v.flashback || b.way?.exile || source?.exileAfter ? { flashback: true } : {}), ...(used.length ? { used } : {}), ...(picks.flat().length ? { paid: picks.flat() } : {}), ...(trueCard ? { trueCard } : {}), ...(haste ? { haste } : {}),
   };
+  settlePaid(state, item, events);
+  useNext(state, player, card, def);
   state.stack.push(item);
   if (b.way?.timing === 'blocks' && state.combat) state.combat.blocksDeclared = true;
   usePicks(state, player, needs, picks, events);
@@ -555,7 +585,7 @@ export function castByWay(state: GameState, player: PlayerId, action: Extract<Ac
   const variant = same.find((v) => targetsOf(v).some((c) => sameList(c, targets)));
   if (!variant) throw new Error('Invalid or missing targets for this spell');
   const b = bill(def, variant);
-  const pay = forSpell(b.way?.faceDown ? FACE_DOWN_SPELL : def, () => nextPayment(state, player, variant.cost, needsFor(state, player, action.card, def, b, variant.x), action.pay, action.split, helpOf(def, b.way)));
+  const pay = spendingOn({ ...spellSpending(state, player, action.card), ...howPaid(def, variant) }, () => forSpell(b.way?.faceDown ? FACE_DOWN_SPELL : def, () => nextPayment(state, player, variant.cost, needsFor(state, player, action.card, def, b, variant.x), action.pay, action.split, helpOf(def, b.way))));
   if ('error' in pay) throw new Error(pay.error);
   if ('ask' in pay) { askForAction(state, player, pay.ask, action, events); return false; }
   castCard(state, player, action.card, variant, targets, pay.picks, events);
@@ -614,7 +644,7 @@ function turnUpCosts(state: GameState, perm: Permanent): { alt?: boolean; cost: 
   if (!real || !perm.faceDown) return [];
   const m = real.cast?.morph;
   return [
-    ...(m ? [{ cost: m.cost ?? '', ...(m.pay ? { pay: m.pay } : {}) }] : []),
+    ...(m ? [{ cost: m.cost && !m.ward ? specialPrice(state, perm.controller, 'morph', m.cost) : m.cost ?? '', ...(m.pay ? { pay: m.pay } : {}) }] : []),
     ...(perm.faceDown === 'manifest' && real.cardTypes.includes('creature') && real.manaCost ? [{ alt: true, cost: costWithX(real.manaCost, 0) }] : []),
   ];
 }
@@ -627,8 +657,8 @@ function specialCosts(state: GameState, player: PlayerId, card: string, how: Spe
   if (!state.players[player].hand.includes(card)) return [];
   const def = defOf(state, card);
   const c = def.cast;
-  if (how === 'foretell') return c?.foretell && state.activePlayer === player ? [{ cost: '{2}' }] : [];
-  if (how === 'plot') return c?.plot !== undefined && sorceryTime(state, player) ? [{ cost: c.plot }] : [];
+  if (how === 'foretell') return c?.foretell && (state.activePlayer === player || anyTurnSpecial(state, player, 'foretell')) ? [{ cost: specialPrice(state, player, 'foretell', '{2}') }] : [];
+  if (how === 'plot') return c?.plot !== undefined && sorceryTime(state, player) ? [{ cost: specialPrice(state, player, 'plot', c.plot) }] : [];
   if (!c?.suspend || !(sorceryTime(state, player) || isInstantSpeed(def))) return [];
   if (!hasX(c.suspend.cost)) return [{ cost: c.suspend.cost }];
   return Array.from({ length: 20 }, (_, i) => ({ x: i + 1, cost: costWithX(c.suspend!.cost, i + 1) }));
@@ -769,10 +799,10 @@ export function queueOwnCast(state: GameState, item: StackItem, before: number):
 }
 
 /** How a spell was cast, for the permanent it becomes and for its effects. */
-export function castFacts(item: StackItem): { x?: number; kicked?: boolean; used?: string[]; paid?: string[]; spent?: string; from?: Zone } {
+export function castFacts(item: StackItem): { x?: number; kicked?: boolean; used?: string[]; paid?: string[]; spent?: string; spentKinds?: string[]; from?: Zone } {
   return {
     ...(item.x !== undefined ? { x: item.x } : {}), ...(item.kicked ? { kicked: true } : {}), ...(item.used ? { used: item.used } : {}), ...(item.paid ? { paid: item.paid } : {}),
-    ...(item.spent ? { spent: item.spent } : {}), ...(item.from ? { from: item.from } : {}),
+    ...(item.spent ? { spent: item.spent } : {}), ...(item.spentKinds ? { spentKinds: item.spentKinds } : {}), ...(item.from ? { from: item.from } : {}),
   };
 }
 
@@ -783,6 +813,7 @@ export function entered(state: GameState, perm: Permanent, item: StackItem): voi
     if (state.cardOf[perm.id]!.startsWith('facedown')) perm.faceDown = 'morph';
   }
   if (item.haste && defOf(state, perm.id).cardTypes.includes('creature')) (perm.modifiers ??= []).push({ power: 0, toughness: 0, keywords: ['haste'], expires: 'permanent' });
+  for (const w of item.entersWith ?? []) if (w.keywords && defOf(state, perm.id).cardTypes.includes('creature')) (perm.modifiers ??= []).push({ power: 0, toughness: 0, keywords: w.keywords, ...untilWhen(perm, w.until) });
   const def = item.trueCard ? state.cardDefs[item.trueCard]! : defOf(state, perm.id);
   const way = item.used?.map((n) => wayOf(def, n)).find(Boolean);
   if (way?.attacking) joinAttack(state, perm);
@@ -812,7 +843,12 @@ export function unattachedReturns(state: GameState, perm: Permanent): boolean {
 
 export function wayAmount(state: GameState, a: Extract<Amt, { n: 'used' | 'spent' }>, ctx: Partial<EffectCtx> & { controller: PlayerId }, src: Permanent | undefined): number {
   if (a.n === 'used') return (ctx.used ?? src?.used ?? []).filter((n) => n === a.name).length;
-  const s = ctx.spent ?? src?.spent ?? '';
+  const of = a.of && state.turnFacts?.paidWith?.[(a.of === 'subject' ? ctx.subject : ctx.targets?.[0]) ?? ''];
+  const s = a.of ? (of ? of.s : '') : ctx.spent ?? src?.spent ?? '';
+  if (a.from) return ((a.of ? of && of.kinds : ctx.spentKinds ?? src?.spentKinds) ?? []).filter((k) => k === a.from).length;
+  if (a.c === 'colored') return [...s].filter((c) => c !== 'C').length;
+  if (a.c === 'same') return Math.max(...ALL_COLORS.map((c) => [...s].filter((x) => x === c).length));
+  if (a.pairs) return Math.floor([...s].filter((c) => c === a.c).length / 2);
   if (a.c === 'colors') return ALL_COLORS.filter((c) => s.includes(c)).length;
   return a.c ? [...s].filter((c) => c === a.c).length : s.length;
 }

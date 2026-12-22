@@ -2,8 +2,12 @@
 import { blocksDone, wayAmount, wayCond } from './castways.js';
 import type {
   StaticEffect,
-  Amt, CardDef, CardType, Color, Color2, Cond, EffectCtx, EffectTarget, GameState, Keyword, KnownInfo, ManaColor, ManaProduction, Permanent, PlayerId, Query, TargetKind,
+  Amt, CardDef, CardType, Color, Color2, Cond, EffectCtx, EffectTarget, GameState, Keyword, KnownInfo, ManaColor, ManaProduction, ManaRider, Permanent, PlayerId, Query, StackItem, TargetKind, TiedMana,
 } from './types.js';
+import { wentSecond } from './r2-facts.js';
+import { mechanicMatches } from './r2-mechanics.js';
+import { atLeast, costApplies, mergeGeneric, reducePips } from './r2-costs.js';
+import { maySpend, settleColor, sourceWays, tapBonuses, wildMana, type ManaUnit } from './r2-mana.js';
 import { abilityHolders, namedCounters } from './walkers.js';
 import { multipartCond } from './multipart.js';
 import { factOf } from './turn-facts.js';
@@ -88,8 +92,8 @@ export function findStackItem(state: GameState, id: string) {
 // Mana costs
 // ---------------------------------------------------------------------------
 
-/** A coloured pip, {C}, or a two-colour hybrid such as "W/U". */
-export type Pip = Color2 | `${Color}/${Color}`;
+/** A coloured pip, {C}, {S}, a hybrid such as "W/U" or "C/W", or "2/W" (one white or two of anything). */
+export type Pip = Color2 | 'S' | `${Color2}/${Color}` | `2/${Color}`;
 
 export interface ParsedCost {
   /** Coloured pips in order of restrictiveness-independent listing; includes C for colorless. */
@@ -110,8 +114,11 @@ export function parseManaCost(cost: string | null | undefined): ParsedCost {
     const sym = m[1]!.toUpperCase();
     if (sym === 'W' || sym === 'U' || sym === 'B' || sym === 'R' || sym === 'G' || sym === 'C') {
       pips.push(sym);
-    } else if (/^[WUBRG]\/[WUBRG]$/.test(sym)) {
+    } else if (/^[WUBRGC2]\/[WUBRG]$/.test(sym) || sym === 'S') {
       pips.push(sym as Pip);
+    } else if (/^[WUBRGC](?:\/[WUBRG])?\/P$/.test(sym)) {
+      // Paying life for it instead is a separate way of casting or activating.
+      pips.push(sym.slice(0, -2) as Pip);
     } else if (/^\d+$/.test(sym)) {
       generic += Number(sym);
     } else if (sym === 'X') {
@@ -130,7 +137,7 @@ export function parseManaCost(cost: string | null | undefined): ParsedCost {
 
 export function manaValueOfCost(cost: string | null | undefined): number {
   const parsed = parseManaCost(cost);
-  return parsed.pips.length + parsed.generic;
+  return parsed.pips.length + parsed.generic + parsed.pips.filter((p) => p[0] === '2').length;
 }
 
 /** Colour identity of a card, from its colour field. */
@@ -194,6 +201,8 @@ export function cardMatches(def: CardDef, q: Query): boolean {
   if (q.hist && !(types.includes('artifact') || def.supertypes.includes('legendary') || hasSubtype(def, 'Saga'))) return false;
   if (q.notName && q.notName.toLowerCase() === def.name.replace(/ Token$/, '').toLowerCase()) return false;
   if (q.name && !q.name.some((n) => n.toLowerCase() === def.name.replace(/ Token$/, '').toLowerCase())) return false;
+  if (q.any && !q.any.some((x) => cardMatches(def, x))) return false;
+  if (q.sym && !(def.manaCost ?? '').includes('/P}')) return false;
   if (q.mvmin !== undefined && def.manaValue < q.mvmin) return false;
   if (q.mvmax !== undefined && def.manaValue > q.mvmax) return false;
   return true;
@@ -264,8 +273,9 @@ export function permMatches(state: GameState, perm: Permanent, q: Query, player:
   if (q.opposing && (!sourceId || !state.combat || !Object.entries(state.combat.blocks).some(([b, a]) => (a === sourceId && blockerOf(b) === perm.id) || (a === perm.id && blockerOf(b) === sourceId)))) return false;
   if (!extraPermMatch(state, perm, q) || !r2PermMatch(state, perm, q, player, sourceId, printed)) return false;
   if ((q.or || q.not || q.rel || q.auraBy || q.ptEq || q.tall || q.cmpA || q.extreme || q.atPl || q.lastAtk !== undefined || q.commonCol || q.sameHost || q.blkd !== undefined || q.solo !== undefined || q.goad || q.foughtNow || q.ctlHost !== undefined) && !rulesPermMatch(state, perm, q, player, sourceId, printed)) return false;
+  if ((q.saddled !== undefined || q.bearer !== undefined || q.helped) && !mechanicMatches(state, perm, q, sourceId)) return false;
   if (q.att && perm.attachedTo !== sourceId) return false;
-  if ((q.ench !== undefined || q.eqp !== undefined || q.anyctr !== undefined || q.mod !== undefined) && !stateMatches(state, perm, q)) return false;
+  if ((q.ench !== undefined || q.eqp !== undefined || q.anyctr !== undefined || q.mod !== undefined || q.dressed !== undefined) && !stateMatches(state, perm, q)) return false;
   if (q.fd !== undefined && !!perm.faceDown !== q.fd) return false;
   if (q.unb && !(blocksDone(state, player) && state.combat!.attackers.includes(perm.id) && !Object.values(state.combat!.blocks).includes(perm.id) && !state.combat!.forced?.includes(perm.id))) return false;
   const atk = !!state.combat?.attackers.includes(perm.id);
@@ -294,6 +304,7 @@ function stateMatches(state: GameState, perm: Permanent, q: Query): boolean {
   if (q.ench !== undefined && aura !== q.ench) return false;
   if (q.eqp !== undefined && equipped !== q.eqp) return false;
   if (q.anyctr !== undefined && counters !== q.anyctr) return false;
+  if (q.dressed !== undefined && (aura || equipped) !== q.dressed) return false;
   return q.mod === undefined || q.mod === (counters || equipped || on.some((x) => hasSubtype(x.def, 'Aura') && x.by === perm.controller));
 }
 
@@ -333,6 +344,12 @@ export function knownInfo(state: GameState, perm: Permanent): KnownInfo {
     controller: perm.controller, power: effectivePower(state, perm), toughness: effectiveToughness(state, perm),
     mv: defOf(state, perm.id).manaValue, counters: perm.plus1Counters,
   };
+}
+
+/** The same for a spell on the stack; its {X} counts for what was chosen. */
+export function knownSpell(state: GameState, item: StackItem): KnownInfo {
+  const def = defOf(state, item.card);
+  return { controller: item.controller, power: def.power ?? 0, toughness: def.toughness ?? 0, mv: def.manaValue + (item.x ?? 0) * ((def.manaCost ?? '').split('{X}').length - 1), counters: 0, spell: item.card };
 }
 
 /** Current information about a permanent, or how it last existed. */
@@ -405,6 +422,7 @@ export function evalAmt(state: GameState, a: Amt | undefined, ctx: Partial<Effec
         const x = id ? findPermanent(state, id)?.perm : undefined;
         if (x) return valueOf(state, x, a.n, true);
       }
+      if (a.n === 'mv' && id && ctx.known?.[id]?.spell) return ctx.known[id].mv;
       if (a.n === 'mv' && id && !findPermanent(state, id) && !state.left?.[id] && state.cardOf[id]) return defOf(state, id).manaValue;
       const info = infoAbout(state, ctx, id);
       // A spell the event is about has a mana value too.
@@ -438,7 +456,11 @@ export function checkCond(state: GameState, c: Cond | undefined, ctx: Partial<Ef
     case 'kicked': return !!(ctx.kicked ?? sourcePerm(state, ctx)?.kicked);
     case 'yourTurn': return state.activePlayer === ctx.controller;
     case 'died': return !!state.turnFacts?.died;
+    case 'wentSecond': return wentSecond(state, ctx.controller);
+    case 'hasInitiative': return state.initiative === ctx.controller;
+    case 'doneDungeon': return (me.dungeonsDone ?? 0) > 0;
     case 'attacked': return state.turnFacts?.attacked === ctx.controller;
+    case 'attackedAs': return state.turnFacts?.attacked === ctx.controller && !!state.turnFacts.attackedAs?.some((x) => x === '*' || c.st.includes(x));
     case 'count': {
       const n = countMatching(state, c.q, ctx.controller, ctx.sourceId, printed, ctx.card);
       return n >= (c.min ?? 0) && n <= (c.max ?? Infinity);
@@ -684,6 +706,8 @@ interface ManaSourceInfo {
   colors: ManaColor[];
   /** What tapping it gives: one entry per mana. A single-mana source may offer several colours. */
   units: ManaColor[][];
+  /** The ways to tap it, each a list of mana; `units` is the first. */
+  ways: ManaUnit[][];
   rank: number;
 }
 
@@ -704,6 +728,7 @@ export function manaSources(state: GameState, player: PlayerId, exclude: readonl
   const out: ManaSourceInfo[] = [];
   const locks = stopsAbilities(state);
   const swaps = manaSwaps(state);
+  const bonuses = tapBonuses(state, player);
   for (const perm of state.players[player].battlefield) {
     if (perm.tapped || (locks && hasKeyword(state, perm, 'noActivate'))) continue;
     if (exclude.includes(perm.id)) continue;
@@ -712,10 +737,14 @@ export function manaSources(state: GameState, player: PlayerId, exclude: readonl
     const creature = def.cardTypes.includes('creature');
     // Creatures with summoning sickness cannot use {T} mana abilities.
     if (creature && perm.summoningSick && !hasKeyword(state, perm, 'haste')) continue;
-    const units = swaps.length ? swapMana(state, swaps, perm, def.mana.units ? def.mana.units.map((u) => [u]) : [def.mana.colors]) : undefined;
+    let ways = sourceWays(state, player, perm, def, bonuses);
+    if (!ways.length) continue;
+    if (swaps.length) ways = ways.map((w) => swapMana(state, swaps, perm, w.map((u) => u.colors)).map((colors, i) => ({ ...(w[i] ?? w[0]), colors })));
+    // Mana that can be spent on little else goes first.
+    const special = ways[0]!.some((u) => u.only || u.rider);
     out.push({
-      perm, colors: units ? [...new Set(units.flat())] : def.mana.colors, units: units ?? (def.mana.units ? def.mana.units.map((u) => [u]) : [def.mana.colors]),
-      rank: def.mana.sacrifice ? 3 : creature ? 2 : def.cardTypes.includes('land') ? 0 : 1,
+      perm, colors: ways.length > 1 || swaps.length ? [...new Set(ways.flatMap((w) => w.flatMap((u) => u.colors)))] : def.mana.colors, units: ways[0]!.map((u) => u.colors), ways,
+      rank: (def.mana.sacrifice ? 3 : creature ? 2 : def.cardTypes.includes('land') ? 0 : 1) - (special ? 0.5 : 0),
     });
   }
   // Prefer lands, then artifacts, then creatures; sources that are used up come last.
@@ -723,8 +752,11 @@ export function manaSources(state: GameState, player: PlayerId, exclude: readonl
   return out;
 }
 
-function unitCanPay(colors: readonly ManaColor[], pip: Pip): boolean {
-  if (colors.includes('any')) return true;
+function unitCanPay(colors: readonly ManaColor[], pip: Pip, unit?: ManaUnit, wild?: ReadonlySet<Color2> | 'all' | null): boolean {
+  if (pip === 'S') return !!unit?.kinds?.includes('snow');
+  if (wild && pip !== 'C' && (wild === 'all' || colors.some((c) => wild.has(c as Color2)))) return true;
+  if (wild === 'all') return true;
+  if (colors.includes('any') && pip !== 'C') return true;
   if (pip.length === 3) return colors.includes(pip[0] as Color) || colors.includes(pip[2] as Color);
   return colors.includes(pip as Color2);
 }
@@ -734,8 +766,13 @@ export interface ManaPlan {
   sources: string[];
   /** Unspent mana remaining afterwards. */
   pool: Color2[];
+  /** Unspent mana with strings attached remaining afterwards. */
+  tied?: TiedMana[];
   /** The mana spent, one letter each (creatures or artifacts that helped give none). */
   spent?: string;
+  /** What happens because this mana was spent, and the tags of where it came from. */
+  riders?: { r: ManaRider; source: string }[];
+  kinds?: string[];
 }
 
 /**
@@ -746,8 +783,9 @@ export function planMana(state: GameState, player: PlayerId, cost: string | null
   const parsed = parseManaCost(cost);
   if (!parsed.valid) return null;
   const pool = state.players[player].mana ?? [];
+  const tied = state.players[player].tiedMana;
   const total = parsed.pips.length + parsed.generic;
-  if (total === 0) return { sources: [], pool: [...pool] };
+  if (total === 0) return { sources: [], pool: [...pool], ...(tied ? { tied: [...tied] } : {}) };
   const sources = manaSources(state, player, exclude);
   if (help) {
     // Creatures or artifacts tapped to help pay come after real mana.
@@ -756,35 +794,76 @@ export function planMana(state: GameState, player: PlayerId, cost: string | null
       if (perm.tapped || exclude.includes(perm.id) || sources.some((x) => x.perm === perm)) continue;
       if (help === 'waterbend' ? !def.cardTypes.some((t) => t === 'creature' || t === 'artifact') : !def.cardTypes.includes(help === 'convoke' ? 'creature' : 'artifact')) continue;
       const colors: ManaColor[] = help === 'convoke' ? [...def.colors] : [];
-      sources.push({ perm, colors, units: [colors], rank: 9 });
+      sources.push({ perm, colors, units: [colors], ways: [[{ colors }]], rank: 9 });
     }
   }
-  // Every available mana: the pool first (source -1), then each source's output.
-  const units: { colors: ManaColor[]; src: number }[] = pool.map((c) => ({ colors: [c], src: -1 }));
-  sources.forEach((src, i) => { for (const colors of src.units) units.push({ colors, src: i }); });
-  if (units.length < total) return null;
+  // Which way to tap the sources that have several: usually the first one will do.
+  const several = sources.filter((s) => s.ways.length > 1);
+  const picks = new Map(several.map((s) => [s, 0]));
+  for (let tries = 0; tries < 64; tries++) {
+    const plan = planWith(state, player, parsed, pool, tied ?? [], sources, (s) => s.ways[picks.get(s) ?? 0]!);
+    if (plan) return plan;
+    let i = 0;
+    for (; i < several.length; i++) {
+      const s = several[i]!;
+      const n = picks.get(s)! + 1;
+      if (n < s.ways.length) { picks.set(s, n); break; }
+      picks.set(s, 0);
+    }
+    if (i === several.length) return null;
+  }
+  return null;
+}
+
+function planWith(state: GameState, player: PlayerId, parsed: ParsedCost, pool: readonly Color2[], tied: readonly TiedMana[], sources: readonly ManaSourceInfo[], wayOf: (s: ManaSourceInfo) => ManaUnit[]): ManaPlan | null {
+  const wild = wildMana(state, player);
+  // Every available mana: the pool first (source -1; with strings attached, before plain mana), then each source's output.
+  const units: (ManaUnit & { src: number; at?: number })[] = [];
+  tied.forEach((t, at) => { if (maySpend(t.only)) units.push({ colors: [t.c], src: -1, at, ...(t.kinds ? { kinds: t.kinds } : {}), ...(t.rider ? { rider: [{ colors: [t.c], r: t.rider }] } : {}) }); });
+  for (const c of pool) units.push({ colors: [c], src: -1 });
+  sources.forEach((src, i) => { for (const u of wayOf(src)) units.push({ ...u, src: i }); });
+  if (units.length < parsed.pips.length + parsed.generic) return null;
 
   // Most restricted coloured pips first.
-  const options = (pip: Pip): number => units.filter((u) => unitCanPay(u.colors, pip)).length;
-  const pips = parsed.pips.map((pip) => ({ pip, n: options(pip) })).sort((a, b) => a.n - b.n).map((x) => x.pip);
+  const options = (pip: Pip): number => units.filter((u) => unitCanPay(u.colors, pip, u, wild)).length;
+  const pips = parsed.pips.map((pip) => ({ pip, n: options(pip) + (pip[0] === '2' ? 1000 : 0) })).sort((a, b) => a.n - b.n).map((x) => x.pip);
   const used = new Array<boolean>(units.length).fill(false);
   const gave = new Map<number, Pip>();
   const failed = new Set<string>();
+  /** The colour each group of same-coloured mana has been settled on. */
+  const groups = new Map<string, string>();
+  const groupOf = (u: { same?: string; src: number }): string | undefined => (u.same ? `${u.src}${u.same}` : undefined);
+  let doubled = 0;
+  const colorFor = (u: ManaUnit, pip: Pip): string => (pip.length === 1 ? pip : u.colors.includes('any') || u.colors.includes(pip[0] as Color) ? pip[0]! : pip[2]!);
   const assign = (i: number): boolean => {
-    if (i >= pips.length) return true;
-    const key = `${i}:${used.map((u) => (u ? '1' : '0')).join('')}`;
+    if (i >= pips.length) return units.length - used.filter(Boolean).length >= parsed.generic + doubled * 2;
+    const key = `${i}:${used.map((u) => (u ? '1' : '0')).join('')}${groups.size ? [...groups].join() : ''}:${doubled}`;
     if (failed.has(key)) return false;
     const tried = new Set<string>();
+    const pip = pips[i]!;
     for (let u = 0; u < units.length; u++) {
-      if (used[u] || !unitCanPay(units[u]!.colors, pips[i]!)) continue;
+      const unit = units[u]!;
+      if (used[u] || !unitCanPay(unit.colors, pip, unit, wild)) continue;
+      const g = groupOf(unit);
+      const settled = g ? groups.get(g) : undefined;
+      if (settled && pip !== 'S' && !pip.split('/').includes(settled)) continue;
       // Interchangeable sources need only be tried once.
-      const sig = `${units[u]!.colors.join('')}|${units[u]!.src < 0 ? 'pool' : sources[units[u]!.src]!.units.length > 1 ? units[u]!.src : sources[units[u]!.src]!.rank}`;
+      const sig = `${unit.colors.join('')}${unit.kinds?.includes('snow') ? '*' : ''}|${unit.src < 0 ? 'pool' : wayOf(sources[unit.src]!).length > 1 ? unit.src : sources[unit.src]!.rank}`;
       if (tried.has(sig)) continue;
       tried.add(sig);
       used[u] = true;
-      gave.set(u, pips[i]!);
+      gave.set(u, pip);
+      const fixes = g && !settled && pip !== 'S' && unitCanPay(unit.colors, pip);
+      if (fixes) groups.set(g, unit.colors.includes('any') && pip[0] === '2' ? pip[2]! : colorFor(unit, pip));
       if (assign(i + 1)) return true;
       used[u] = false;
+      gave.delete(u);
+      if (fixes) groups.delete(g);
+    }
+    if (pip[0] === '2') {
+      doubled++;
+      if (assign(i + 1)) return true;
+      doubled--;
     }
     failed.add(key);
     return false;
@@ -792,7 +871,7 @@ export function planMana(state: GameState, player: PlayerId, cost: string | null
   if (!assign(0)) return null;
   const tapped = new Set<number>();
   units.forEach((u, i) => { if (used[i] && u.src >= 0) tapped.add(u.src); });
-  for (let g = 0; g < parsed.generic; g++) {
+  for (let g = 0; g < parsed.generic + doubled * 2; g++) {
     // Unspent mana and leftovers of sources already being tapped first, then the next source.
     let pick = units.findIndex((u, i) => !used[i] && (u.src < 0 || tapped.has(u.src)));
     if (pick < 0) pick = units.findIndex((_, i) => !used[i]);
@@ -801,19 +880,31 @@ export function planMana(state: GameState, player: PlayerId, cost: string | null
     if (units[pick]!.src >= 0) tapped.add(units[pick]!.src);
   }
   const left: Color2[] = [];
+  const keep = tied.filter((t, at) => !units.some((u, i) => used[i] && u.at === at));
+  const riders: { r: ManaRider; source: string }[] = [];
+  const kinds: string[] = [];
   const spent = units.map((u, i) => {
     if (!used[i] || (u.src >= 0 && sources[u.src]!.rank === 9)) return '';
+    const g = groupOf(u);
     const pip = gave.get(i);
-    const c = u.colors[0]!;
-    if (pip) return pip.length === 1 ? pip : u.colors.includes('any') || u.colors.includes(pip[0] as Color) ? pip[0]! : pip[2]!;
-    return c === 'any' ? 'W' : c;
+    const c = (g ? groups.get(g) : undefined) ?? (pip && pip !== 'S' && unitCanPay(u.colors, pip) ? (pip[0] === '2' ? pip[2]! : colorFor(u, pip)) : u.colors[0]!);
+    const color = c === 'any' ? 'W' : c;
+    if (u.kinds) kinds.push(...u.kinds);
+    for (const x of u.rider ?? []) if (x.colors.includes('any') || x.colors.includes(color as ManaColor)) riders.push({ r: x.r, source: u.src < 0 ? tied[u.at!]!.src ?? '' : sources[u.src]!.perm.id });
+    return color;
   }).join('');
   units.forEach((u, i) => {
-    if (used[i] || (u.src >= 0 && !tapped.has(u.src))) return;
-    const c = u.colors[0]!;
-    left.push(c === 'any' ? 'C' : c);
+    if (used[i] || (u.src >= 0 && !tapped.has(u.src)) || u.at !== undefined) return;
+    const g = groupOf(u);
+    const c = (g ? groups.get(g) as Color2 | undefined : undefined) ?? (u.src < 0 ? u.colors[0] as Color2 : settleColor(state, player, u.colors));
+    if (g) groups.set(g, c);
+    if (u.only || u.rider || u.kinds) keep.push({ c, ...(u.only ? { only: u.only } : {}), ...(u.rider ? { rider: u.rider[0]!.r, src: sources[u.src]!.perm.id } : {}), ...(u.kinds ? { kinds: u.kinds } : {}) });
+    else left.push(c);
   });
-  return { sources: [...tapped].sort((a, b) => a - b).map((i) => sources[i]!.perm.id), pool: left, spent };
+  return {
+    sources: [...tapped].sort((a, b) => a - b).map((i) => sources[i]!.perm.id), pool: left, spent,
+    ...(keep.length ? { tied: keep } : {}), ...(riders.length ? { riders } : {}), ...(kinds.length ? { kinds } : {}),
+  };
 }
 
 export function findManaPayment(state: GameState, player: PlayerId, cost: string | null | undefined, exclude: readonly string[] = []): string[] | null {
@@ -831,19 +922,28 @@ export function reduceGeneric(cost: string, n: number): string {
 /** What a spell costs after effects that make it cost more or less. */
 export function adjustCost(state: GameState, player: PlayerId, instanceId: string, cost: string, def: CardDef = defOf(state, instanceId), used?: string[]): string {
   let n = 0;
+  let floor = 0;
+  const colored: { less: string; times: number; spill: boolean }[] = [];
   for (const l of def.cast?.less ?? []) {
     const ctx = { controller: player, sourceId: instanceId, ...(used ? { used } : {}) };
-    if (!l.aim && checkCond(state, l.if, ctx)) n += l.n * evalAmt(state, l.per, ctx);
+    if (l.aim || !checkCond(state, l.if, ctx)) continue;
+    n += l.n * evalAmt(state, l.per, ctx);
+    if (l.pips) colored.push({ less: l.pips, times: evalAmt(state, l.per, ctx), spill: true });
   }
   for (const p of ['p1', 'p2'] as const) for (const perm of abilityHolders(state, p)) {
     for (const st of defOf(state, perm.id).static ?? []) {
       if (st.kind !== 'costLess' || (st.who !== 'any' && (st.who === 'you') !== (p === player))) continue;
       if (!cardInZoneMatches(def, parseQuery(st.q)) || !checkCond(state, st.if, { controller: p, sourceId: perm.id })) continue;
+      if (st.aim || !costApplies(state, st, player, instanceId, def)) continue;
+      if (st.floor) floor = Math.max(floor, st.floor);
+      if (st.pips) colored.push({ less: st.pips, times: st.per ? evalAmt(state, st.per, { controller: p, sourceId: perm.id }) : 1, spill: !!st.spill });
       n += st.n * (st.per ? evalAmt(state, st.per, { controller: p, sourceId: perm.id }) : 1);
       if (st.add) cost += st.add;
     }
   }
-  return reduceGeneric(cost, n);
+  for (const c of colored) cost = reducePips(cost, c.less, c.times, c.spill);
+  cost = reduceGeneric(mergeGeneric(cost), n);
+  return floor ? atLeast(cost, floor) : cost;
 }
 
 /** How many times a static ability of this kind applies to the player. */

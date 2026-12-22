@@ -4,6 +4,7 @@ import { KEYWORD_LABELS } from './cards';
 const COLOUR: Record<string, string> = { W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green' };
 const EXTRA: Record<string, string> = {
   ignoresDefender: 'Can attack despite defender', untapsEachTurn: 'Untaps in every untap step', noActivate: "Abilities can't be activated",
+  cantCrew: "Can't crew Vehicles",
   noActivateNonMana: "Non-mana abilities can't be activated", cantAttackAlone: "Can't attack alone", cantBlockAlone: "Can't block alone",
   mustBlock: 'Blocks each combat if able', mustBeBlocked: 'Must be blocked if able', lure: 'All creatures able to block it do so',
   assignsToughness: 'Assigns damage equal to its toughness', umbraArmor: 'Umbra armour', exileIfDies: 'Exiled if it would die',
@@ -50,12 +51,13 @@ export function keywordLabel(k: string): string {
     case 'attackWith': return 'Attacks only together with others';
     case 'blockWith': return 'Blocks only together with others';
     case 'lureBy': return `Blocked by ${things(rest)} if able`;
+    case 'helps': return `Counts for more when it crews, saddles or stations (${rest.split('=')[0]!.replaceAll('+', ', ')})`;
     default: return k;
   }
 }
 
 const SHORT: Record<string, string> = {
-  pro: 'Pro', hexfrom: 'Hex from', shroudfrom: 'Shroud from', cantBlock: "Can't block some", notBy: 'Evasive', onlyBy: 'Evasive', minBlockers: 'Evasive', maxBlockers: 'One blocker',
+  pro: 'Pro', hexfrom: 'Hex from', shroudfrom: 'Shroud from', cantBlock: "Can't block some", notBy: 'Evasive', onlyBy: 'Evasive', minBlockers: 'Evasive', maxBlockers: 'One blocker', walk: 'Landwalk', helps: 'Helper',
 };
 
 /** The same for the small badge on a card. */

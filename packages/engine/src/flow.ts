@@ -1,4 +1,6 @@
 // Turn flow, priority, stack resolution, combat and state-based cleanup.
+import { noteAttackers } from './r2-steal.js';
+import { emptyPools } from './r2-mana.js';
 import { castFacts, splitPaid } from './castways.js';
 import type { GameEvent, GameState, Permanent, PlayerId, StackItem, Step, TargetKind } from './types.js';
 import {
@@ -19,7 +21,7 @@ import { advanceSagas, leaveStack, passDayAndNight, sacrificeFinishedSagas } fro
 import { caresAbout, collectTriggers, flushTriggers, hasUpkeepTriggers } from './triggers.js';
 import { applyLegendRule, endUntilNextTurn, isWalker } from './walkers.js';
 import { bump, markMoment } from './turn-facts.js';
-import { bindX, moreEntering, dredgeDraws, emptyPools } from './r2-amounts.js';
+import { bindX, moreEntering, dredgeDraws, emptyPoolsBut } from './r2-amounts.js';
 import { noteTurnEnd, bindRefs, payBlockTax, askBand, bandBlocks, blockerOf, divideBlockDamage, newTurnRules, nextPlayer, noteDuels, otherNextStep, spareVictim, staysTapped, untapChoices } from './r2-rules.js';
 
 function emit(events: GameEvent[], e: GameEvent): void {
@@ -114,7 +116,7 @@ export function advanceStep(state: GameState, events: GameEvent[]): void {
   const prev = state.step;
   const active = state.activePlayer;
   // Unspent mana empties as each step ends.
-  emptyPools(state, prev);
+  emptyPoolsBut(state, prev, () => emptyPools(state));
   switch (prev) {
     case 'upkeep':
       drawAndBeginMain(state, events);
@@ -399,7 +401,7 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
     runEffects(state, {
       controller: item.controller, sourceId: item.card, stackItemId: item.id, targets, ...(item.subject ? { subject: item.subject } : {}),
       ...(item.subjectPlayer ? { subjectPlayer: item.subjectPlayer } : {}), ...(item.amount !== undefined ? { amount: item.amount } : {}), ...(item.x !== undefined ? { x: item.x } : {}),
-      ...(item.x !== undefined ? { x: item.x } : {}), ...(item.turned !== undefined ? { turned: item.turned } : {}), ...(item.mem ? { mem: item.mem } : {}),
+      ...(item.x !== undefined ? { x: item.x } : {}), ...(item.turned !== undefined ? { turned: item.turned } : {}), ...(item.mem ? { mem: item.mem } : {}), ...(item.paid ? { paid: item.paid } : {}),
       ...(item.spell ? { spell: item.spell, ...castFacts(item.spell) } : {}),
     }, item.effects, 'finishResolution', events, 'ability');
     return;
@@ -438,6 +440,7 @@ export function performDeclareAttackers(state: GameState, player: PlayerId, atta
   }
   bump(state, 'attackers', player, attackers.length);
   if (attackers.length) (state.turnFacts ??= {}).attacked = player;
+  noteAttackers(state, attackers);
   emit(events, { type: 'attacked', player, attackers: [...attackers], ...targets });
   // Attack triggers are non-targeted and resolve immediately.
   for (const id of attackers) {

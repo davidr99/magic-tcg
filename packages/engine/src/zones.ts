@@ -8,7 +8,10 @@ import type {
   CardDef, CardRef, CopyExcept, Dest, Effect, EffectCtx, EffectTarget, EnterHow, GameEvent, GameState, MvRange, PendingChoice, Permanent, PlayerId, QueryKind,
   StackItem, Zone, ZoneEffect, ZoneOp, AfterEffect, ChoiceEffect,
 } from './types.js';
+import { coverExiled } from './r2-steal.js';
 import { splitPaid } from './castways.js';
+import { useNext } from './r2-costs.js';
+import { spellSpending, spendingOn } from './r2-mana.js';
 import {
   canPayMana, cardInZoneMatches, gyNowOk, cardNameOf, checkCond, defOf, evalAmt, findPermanent, hasKeyword, hasX, isQuery, opponentOf, parseQuery, permsMatching, targetCandidates,
 } from './core.js';
@@ -29,7 +32,7 @@ import { cloneChoices, copyCounters, copySources, moreExcept, settleExcept, shor
 
 const ZONE_KINDS = new Set([
   'gather', 'gatherUntil', 'take', 'place', 'moveAll', 'eachDoes', 'setEach', 'playerMay', 'flip', 'roll', 'vote', 'clash', 'copySpell', 'retarget',
-  'link', 'recall', 'showMem', 'untilNextTurn', 'drawReveal', 'enterRoom', 'returnSpell', 'castFree', 'mayPlay', 'becomeCopy', 'exileIfDies', 'haste', 'enterAs', 'venture', 'initiative',
+  'link', 'recall', 'showMem', 'untilNextTurn', 'drawReveal', 'enterRoom', 'returnSpell', 'castFree', 'mayPlay', 'exileDown', 'becomeCopy', 'exileIfDies', 'haste', 'enterAs', 'venture', 'initiative',
 ]);
 export const isZoneEffect = (e: Effect): e is ZoneEffect => ZONE_KINDS.has(e.kind);
 
@@ -65,7 +68,7 @@ export function needsEntryChoice(def: CardDef): boolean {
 }
 
 /** What an Aura put onto the battlefield by `player` could enchant (this does not target). */
-function auraHosts(state: GameState, id: string, player: PlayerId): string[] {
+export function auraHosts(state: GameState, id: string, player: PlayerId): string[] {
   const def = defOf(state, id);
   const kind = def.targets?.[0]?.kind;
   if (!kind) return [];
@@ -575,9 +578,18 @@ export function runZoneEffect(state: GameState, ctx: EffectCtx, e: ZoneEffect, r
       const ids = (e.what === 'chosen0' ? [ctx.targets[0] ?? ''] : ctx.mem ?? []).filter((id) => whereIs(state, id)?.zone === 'exile');
       if (ids.length) {
         (state.players[ctx.controller].playable ??= []).push(...ids.map((id) => ({
-          id, until, ...(e.until === 'endStep' ? { tillEnd: true } : {}), ...(e.free ? { free: true } : {}), ...(e.anyMana ? { anyMana: true } : {}), ...(e.exileAfter ? { exileAfter: true } : {}), ...(e.castOnly ? { castOnly: true } : {}),
+          id, until, ...(e.until === 'endStep' ? { tillEnd: true } : {}), ...(e.free ? { free: true } : {}), ...(e.anyMana ? { anyMana: true } : {}), ...(e.exileAfter ? { exileAfter: true } : {}), ...(e.castOnly ? { castOnly: true } : {}), ...(e.if ? { if: e.if } : {}),
         })));
       }
+      return undefined;
+    }
+    case 'exileDown': {
+      const ids = (e.what === 'mem' ? ctx.mem ?? [] : ctx.pool ?? []).filter((id) => whereIs(state, id));
+      const at = events.length;
+      moveObjects(state, ids, 'exile', undefined, ctx.controller, events);
+      coverExiled(state, ids, e.look === 'nobody' ? '' : ctx.controller, events, at);
+      ctx.mem = ids;
+      delete ctx.whole;
       return undefined;
     }
     case 'becomeCopy': {
@@ -683,8 +695,10 @@ export function canCastFree(state: GameState, player: PlayerId, id: string): boo
 function castFreely(state: GameState, ctx: EffectCtx, e: Extract<ZoneEffect, { kind: 'castFree' }>, op: Extract<ZoneOp, { op: 'castModes' | 'castTarget' | 'castPay' }>, pay: string[], events: GameEvent[]): void {
   const player = ctx.controller;
   const def = defOf(state, op.card);
+  const spending = spellSpending(state, player, op.card);
   const at = pull(state, op.card);
   if (!at) return;
+  spendingOn(spending, () => useNext(state, player, op.card, def));
   const targets = op.op === 'castModes' ? [] : [...op.targets];
   while (targets.length && targets.at(-1) === '') targets.pop();
   const modes = op.op === 'castModes' ? undefined : op.modes;

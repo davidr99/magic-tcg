@@ -344,7 +344,7 @@ export function makeStatics(c) {
       const out = [];
       for (const i of m[1].matchAll(/<(\d+)>/g)) {
         const g = granted(said[Number(i[1])], base);
-        if (!g) return null;
+        if (!g) { const more = c.verbsMore(`has <${i[1]}>`, said, base, had); if (!more) return null; out.push(...more); continue; }
         const said1 = said[Number(i[1])].replaceAll('~', 'this permanent').replace(/\{([a-z\d/]+)\}/g, (x) => x.toUpperCase());
         out.push(...change({ ...g, text: said1[0].toUpperCase() + said1.slice(1) }));
       }
@@ -365,7 +365,7 @@ export function makeStatics(c) {
         if (right) return [...left, ...right];
       }
     }
-    return null;
+    return c.verbsMore(s, said, base, had);
   }
 
   function withCond(list, cond) {
