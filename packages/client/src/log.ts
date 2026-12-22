@@ -109,6 +109,12 @@ export function describeEvent(e: GameEvent, ctx: LogCtx): { text: string; kind: 
       return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'use')} ${permName(ctx, e.permanent)}${e.name.includes(permName(ctx, e.permanent)) ? '' : ` — ${e.name}`}${e.targets.length ? ` targeting ${e.targets.map((t) => permName(ctx, t)).join(' and ')}` : ''}.`, kind: 'play' };
     case 'abilityTriggered':
       return { text: `${e.name}${e.targets.length ? ` (${e.targets.map((t) => permName(ctx, t)).join(' and ')})` : ''}.`, kind: 'play' };
+    case 'setAside': {
+      const how = { suspended: 'suspend', foretold: 'foretell', plotted: 'plot', warped: '', rebound: '' }[e.how];
+      return how ? { text: `${who(ctx, e.player)} ${verb(ctx, e.player, how)} ${cardName(e.card)}.`, kind: 'play' } : { text: `${cardName(e.card)} is exiled, to be cast again later.`, kind: 'play' };
+    }
+    case 'turnedFaceUp':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'turn')} ${cardName(e.card)} face up.`, kind: 'play' };
     case 'controlChanged':
       return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'gain')} control of ${permName(ctx, e.permanentId)}.`, kind: 'play' };
     case 'emblemCreated':

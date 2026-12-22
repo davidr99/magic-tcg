@@ -77,6 +77,9 @@ const PURPOSE_TITLE: Record<string, string> = {
   castFree: 'Cast without paying',
   auraHost: 'Attach the Aura',
   clone: 'Enter as a copy',
+  castNow: 'Cast this card?',
+  castHow: 'How to cast it',
+  manifestDread: 'Manifest dread',
 };
 
 export function ChoicePrompt({ choice, view, me, busy, onHide }: { choice: ChoiceView; view: PlayerView; me: PlayerId; busy: boolean; onHide: () => void }) {
@@ -122,7 +125,7 @@ export function ChoicePrompt({ choice, view, me, busy, onHide }: { choice: Choic
           <button type="button" onClick={onHide} class="ghost">Look at the board</button>
           <span class="muted">{countText} · {sel.length} selected</span>
           <button type="button" class="primary" disabled={!ok || busy} onClick={() => answer({ selected: sel })}>
-            {sel.length === 0 && min === 0 ? (choice.purpose === 'payCost' ? 'Cancel' : 'Choose none') : 'Confirm'}
+            {sel.length === 0 && min === 0 ? (choice.purpose === 'payCost' && /choose none to cancel/.test(choice.prompt) ? 'Cancel' : 'Choose none') : 'Confirm'}
           </button>
         </>
       }

@@ -13,6 +13,8 @@ import { makeStatics } from './parser-statics.mjs';
 
 import { makeZones } from './parser-zones.mjs';
 
+import { makeWays } from './parser-castways.mjs';
+
 const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fifteen: 15, twenty: 20 };
 const N = '(a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fifteen|twenty|\\d+)';
 const num = (w) => (/^\d+$/.test(w) ? Number(w) : NUM[w] ?? null);
@@ -27,7 +29,7 @@ const KEYWORDS = {
 };
 // Keywords that work when granted to a permanent already on the battlefield (prowess and the like are read from the printed card).
 const GRANTABLE = new Set(Object.keys(KEYWORDS).filter((k) => !['flash', 'prowess', 'changeling'].includes(k)));
-const ABILITY_WORDS = 'landfall|raid|morbid|ferocious|constellation|battalion|magecraft|alliance|spell mastery|threshold|metalcraft|hellbent|fateful hour|eerie|enrage|channel|heroic|pack tactics|formidable|lieutenant|undergrowth|coven|flurry|valiant|survival|celebration|revolt|delirium|corrupted';
+const ABILITY_WORDS = 'landfall|raid|morbid|ferocious|constellation|battalion|magecraft|alliance|spell mastery|threshold|metalcraft|hellbent|fateful hour|eerie|enrage|channel|heroic|pack tactics|formidable|lieutenant|undergrowth|coven|flurry|valiant|survival|celebration|revolt|delirium|corrupted|adamant|converge';
 
 const COUNTERS = 'charge|oil|time|age|spore|fade|verse|quest|storage|loyalty|page|study|ice|depletion|arrow|lore|brick|blood|growth|hatchling|ki|mining|velocity|level|omen|night|dream|fuse|gold|shield|tide|wind|wish|doom|infection|strife|treasure|feather|pressure|coin|bait|plot|incarnation|soul|petrification|vitality|divinity|eon|egg|rust|corpse|music|scream|matrix|awakening|credit|foreshadow|landmark|slumber|task|rally|judgment|flood|burden|chorus|film|ingredient|book|point';
 const query = (o) => `q:${JSON.stringify(o)}`;
@@ -80,7 +82,7 @@ export function makeParser(subtypes) {
       if (!w) break;
       const word = w[1];
       const adv = () => { s = s.slice(w[0].length); go = true; };
-      if (word === 'attacking') { q.atk = true; adv(); } else if (word === 'blocking') { q.blk = true; adv(); } else if (word === 'tapped') { q.tap = true; adv(); } else if (word === 'untapped') { q.tap = false; adv(); } else if (word === 'nontoken') { q.tok = false; adv(); } else if (word === 'other') { q.oth = true; adv(); } else if (word === 'colorless') { q.cl = true; adv(); } else if (word === 'multicolored') { q.mc = true; adv(); } else if (word === 'legendary' || word === 'basic' || word === 'snow') { (q.sup ??= []).push(word); adv(); } else if (word === 'nonlegendary' || word === 'nonbasic') { (q.nsup ??= []).push(word.slice(3)); adv(); } else if (word.startsWith('non') && COLORS[word.slice(3)]) { (q.nc ??= []).push(COLORS[word.slice(3)]); adv(); } else if (word.startsWith('non') && TYPES.includes(word.slice(3))) { (q.nt ??= []).push(word.slice(3)); adv(); } else if (word.startsWith('non-') && singular.has(word.slice(4))) { (q.nst ??= []).push(singular.get(word.slice(4))); adv(); } else if (COLORS[word]) {
+      if (word === 'attacking') { q.atk = true; adv(); } else if (word === 'blocking') { q.blk = true; adv(); } else if (word === 'tapped') { q.tap = true; adv(); } else if (word === 'untapped') { q.tap = false; adv(); } else if (word === 'nontoken') { q.tok = false; adv(); } else if (word === 'face-down' && !zone) { q.fd = true; adv(); } else if (word === 'other') { q.oth = true; adv(); } else if (word === 'colorless') { q.cl = true; adv(); } else if (word === 'multicolored') { q.mc = true; adv(); } else if (word === 'legendary' || word === 'basic' || word === 'snow') { (q.sup ??= []).push(word); adv(); } else if (word === 'nonlegendary' || word === 'nonbasic') { (q.nsup ??= []).push(word.slice(3)); adv(); } else if (word.startsWith('non') && COLORS[word.slice(3)]) { (q.nc ??= []).push(COLORS[word.slice(3)]); adv(); } else if (word.startsWith('non') && TYPES.includes(word.slice(3))) { (q.nt ??= []).push(word.slice(3)); adv(); } else if (word.startsWith('non-') && singular.has(word.slice(4))) { (q.nst ??= []).push(singular.get(word.slice(4))); adv(); } else if (COLORS[word]) {
         const or = s.match(/^([a-z]+) or ([a-z]+) /);
         if (or && COLORS[or[2]]) { q.c = [COLORS[or[1]], COLORS[or[2]]]; s = s.slice(or[0].length); go = true; } else { if (q.c) return null; q.c = [COLORS[word]]; adv(); }
       }
@@ -128,6 +130,7 @@ export function makeParser(subtypes) {
     let m;
     const extra = tx.amount(s, env);
     if (extra) return extra;
+    { const w = ways.amount(s); if (w) return w; }
     if (/^x$/.test(s)) return env.hasX ? { n: 'x' } : null;
     if ((m = s.match(new RegExp(`^the number of (${COUNTERS}) counters on (?:~|it)$`)))) return env.permanent || env.static ? { n: 'named', name: m[1] } : null;
     if (/^the number of \+1\/\+1 counters on (?:~|it)$/.test(s)) return env.permanent ? { n: 'counters', of: 'self' } : null;
@@ -149,6 +152,7 @@ export function makeParser(subtypes) {
     let m;
     const extra = tx.each(s, env);
     if (extra) return extra;
+    { const w = ways.each(s); if (w) return w; }
     if (/^card in your hand$/.test(s)) return { n: 'hand', who: 'you' };
     if ((m = s.match(/^(.+) in your graveyard$/))) { const q = noun(m[1], { zone: 'gy' }); return q ? { n: 'count', q: query({ ...q, ctl: 'you' }) } : null; }
     { const c = s.match(new RegExp(`^(${COUNTERS}) counter on (?:~|it)$`)); if (c) return { n: 'named', name: c[1] }; }
@@ -312,6 +316,7 @@ export function makeParser(subtypes) {
   function usual(text, env) {
     const before = snapshot(env);
     text = text.replace(/\beach of (?=(?:up to )?(?:two|three) (?:other )?target )/, '');
+    { const w = ways.clause(text.trim().replace(/^then /, ''), env); if (w) return w; restore(env, before); }
     if (/\b(?:two|three) (?:other )?target /.test(text) && !/^you may /.test(text)) {
       const all = multi(text.trim().replace(/^then /, ''), env);
       if (all) return all;
@@ -668,6 +673,7 @@ export function makeParser(subtypes) {
   function conditionOne(text, env) {
     const s = text.trim();
     let m;
+    { const w = ways.condition(s, env); if (w) return w; }
     if (/^(?:~|it) was kicked$/.test(s)) return { k: 'kicked' };
     { const part = multipartCondition(s, { noun, query, num }); if (part) return part; }
     if (/^~ is attacking$/.test(s)) return { k: 'attacking' };
@@ -721,6 +727,7 @@ export function makeParser(subtypes) {
     const rest = (t) => { if (!t) return true; const e = effects(t, env); if (!e) return false; out.push(...e); return true; };
     const looked = !zoned && walkers.look(s);
     if (looked) { out.push(looked.effect); return rest(looked.rest) ? out : null; }
+    if (!zoned) { const snap = snapshot(env); const w = ways.effects(s, env); if (w) return w; restore(env, snap); }
     // Look at the top cards.
     if ((m = s.match(new RegExp(`^look at the top ${N} cards of your library\\. put ${N} of (?:them|those cards) into your hand and the (?:rest|other) (on the bottom of your library(?: in (?:any|a random) order)?|into your graveyard)(?:\\. (.+))?$`)))) {
       out.push({ kind: 'dig', count: num(m[1]), take: num(m[2]), rest: m[3].startsWith('into') ? 'graveyard' : 'bottom' });
@@ -851,6 +858,7 @@ export function makeParser(subtypes) {
     if (part) return part;
     const s = text.trim().replace(/^~ and at least two other creatures attack$/, '~ attacks with two others');
     let m;
+    { const w = ways.event(s); if (w) return w; }
     const self = (on, extra = {}) => ({ on, who: 'self', it: 'self', ...extra });
     const gone = { selfGone: true };
     const SELF = {
@@ -904,7 +912,7 @@ export function makeParser(subtypes) {
 
   function envFor(ev, base) {
     return {
-      targets: [], trigger: true, permanent: true, it: ev.it, itKind: ev.it ? 'perm' : undefined, cardName: base.cardName, quotes: base.quotes, equipment: base.equipment, vehicle: base.vehicle, hasX: base.hasX && ev.on === 'enters' && ev.who === 'self',
+      targets: [], trigger: true, permanent: !ev.onStack, ...(ev.onStack ? { onStack: true } : {}), it: ev.it, itKind: ev.it ? 'perm' : undefined, cardName: base.cardName, quotes: base.quotes, equipment: base.equipment, vehicle: base.vehicle, hasX: base.hasX && (ev.on === 'enters' || !!ev.onStack) && ev.who === 'self',
       eventPlayer: ev.eventPlayer, eventAmount: ev.eventAmount, selfGone: ev.selfGone || ev.left, subjectGone: ev.subjectGone, pair: ev.pair, ...(ev.spell && ev.on === 'cast' ? { it: 'subject', itKind: 'spell' } : {}), ...ev.env, hostGone: ev.who === 'attachedTo' && ev.on === 'dies',
       on: ev.on, left: ev.left, subjectMine: /"ctl":"you"/.test(ev.who ?? ''),
     };
@@ -1146,6 +1154,7 @@ export function makeParser(subtypes) {
     const trig = (t) => { (def.triggers ??= []).push(t); return true; };
     if (KEYWORDS[p]) { def.keywords.push(KEYWORDS[p]); return true; }
     if (multipartLine(p, def, parser.part, { noun, query })) return true;
+    if (ways.keyword(p, def, base)) return true;
     if (/^(?:devoid|partner|this spell can't be countered|~ can't be countered)$/.test(p)) { if (/counter/.test(p)) def.keywords.push('uncounterable'); return true; }
     if ((m = p.match(/^protection from ((?:white|blue|black|red|green)(?:(?:,? and from |, from )(?:white|blue|black|red|green))*)$/))) { for (const c of m[1].split(/,? and from |, from /)) def.keywords.push(`pro${COLORS[c]}`); return true; }
     if (p === 'protection from all colors') { def.keywords.push('proW', 'proU', 'proB', 'proR', 'proG'); return true; }
@@ -1225,6 +1234,7 @@ export function makeParser(subtypes) {
     return false;
   }
 
+  const ways = makeWays({ noun, num, N, effects: (t, e) => effects(t, e), modeOf, trigger, singular, condition, each, amount });
   const splitKeywords = (line) => line.replace(/\.$/, '').split(/[,;] (?!from )/).map((x) => x.trim());
 
   /** Convert a card, given its printed characteristics (`meta`). Returns a definition or null. */
@@ -1239,7 +1249,7 @@ export function makeParser(subtypes) {
     if (types.length === 0 || (types.includes('land') && meta.manaCost)) return null;
     const vehicle = subs.includes('Vehicle');
     const creature = types.includes('creature') || vehicle;
-    const base = { cardName: card.name, creature, vehicle, spell, equipment: subs.includes('Equipment'), attaches: subs.includes('Equipment') || subs.includes('Aura'), hasX: /\{X\}/.test(meta.manaCost ?? '') };
+    const base = { cardName: card.name, creature, vehicle, spell, equipment: subs.includes('Equipment'), attaches: subs.includes('Equipment') || subs.includes('Aura'), hasX: /\{X\}/.test(meta.manaCost ?? ''), colors: meta.colors, subtypes: subs };
     let quotes;
     const isWalker = types.includes('planeswalker');
     if (isWalker && (meta.loyalty === undefined || creature || spell)) return null;
@@ -1258,7 +1268,9 @@ export function makeParser(subtypes) {
     if (spell) text = text.replace(/\bthis spell deals\b/g, '~ deals').replace(/\bthis spell was kicked\b/g, '~ was kicked');
     parser.cardName = card.name.toLowerCase();
     failed.clear();
-    const lines = zones.joinRows(text.split('\n').map((l) => l.trim().replace(new RegExp(`^(?:${ABILITY_WORDS}) — `), '')).map(tx.unword).map(A.words).filter((l) => l && l !== '.'));
+    let lines = zones.joinRows(text.split('\n').map((l) => l.trim().replace(new RegExp(`^(?:${ABILITY_WORDS}) — `), '')).map(tx.unword).map(A.words).filter((l) => l && l !== '.'));
+    lines = ways.prepare(lines, base);
+    const spellLines = [];
 
     const def = { ...meta, keywords: [] };
     const env = { targets: [], permanent: false, cardName: card.name, hasX: base.hasX, ...(base.quotes ? { quotes: base.quotes } : {}) };
@@ -1278,23 +1290,29 @@ export function makeParser(subtypes) {
       if (/^•/.test(line)) return null;
       const bullets = [];
       if (/ —$/.test(line) || /^choose .+\.$/.test(line)) while (lines[i + 1]?.startsWith('•')) bullets.push(lines[++i].replace(/^• ?/, ''));
+      const extraCost = bare.match(/^as an additional cost to cast this spell, (.+)$/);
+      if (extraCost && !def.cast?.additional) {
+        const c = costOf(extraCost[1]);
+        const odd = !c || c.zone || c.cost.mana || c.cost.tap || c.cost.sacrifice || c.cost.exileSelf || ['counter', 'counterX', 'addCounter', 'discardHand', 'bounceSelf', 'exileHere'].some((k) => c.cost[k]);
+        if (!odd) {
+          (def.cast ??= {}).additional = c.cost;
+          if (c.cost.sac?.count === 1) env.paidOne = 'sac';
+          continue;
+        }
+      }
+      const mine = ways.line(bare, def, base, env, () => (/^(?:•|\+ )/.test(lines[i + 1] ?? '') ? lines[++i] : undefined));
+      if (mine === false) return null;
+      if (mine) continue;
+      if (extraCost) return null;
+      let m;
       // Keywords.
       const kw = /^this spell costs /.test(line) ? [bare] : splitKeywords(line);
       const saved = JSON.stringify(def);
       if (!bullets.length && kw.every((p) => keywordAbility(p, def, base) || A.keyword(p, def, base))) continue;
       for (const k of Object.keys(def)) delete def[k];
       Object.assign(def, JSON.parse(saved));
-      let m;
-      if ((m = bare.match(/^as an additional cost to cast this spell, (.+)$/))) {
-        const c = costOf(m[1]);
-        if (!c || c.zone || c.cost.mana || c.cost.tap || c.cost.sacrifice || c.cost.exileSelf) return null;
-        if (['counter', 'counterX', 'addCounter', 'discardHand', 'bounceSelf', 'exileHere'].some((k) => c.cost[k])) return null;
-        (def.cast ??= {}).additional = c.cost;
-        if (c.cost.sac?.count === 1) env.paidOne = 'sac';
-        continue;
-      }
       if (spell) {
-        if ((m = bare.match(/^choose (one|two|one or both|one or more)(?: —)?$/)) && bullets.length) {
+        if ((m = bare.replace(/^(choose one)\. if .+ instead$/, base.modesPaid || base.noCommander ? '$1' : '$&').match(/^choose (one|two|one or both|one or more)(?: —)?$/)) && bullets.length) {
           if (env.targets.length || spellEffects.length) return null;
           const list = bullets.map((b) => modeOf(b, () => ({ targets: [], permanent: false, cardName: card.name, hasX: base.hasX }), base));
           if (list.some((x) => !x)) return null;
@@ -1310,10 +1328,14 @@ export function makeParser(subtypes) {
           continue;
         }
         if (bullets.length || def.cast?.modes) return null;
+        if (base.paidSpell) return null;
         const own = /^when you (?:cycle|cast) /.test(line) && trigger(line, bullets, base);
         if (own) { (def.triggers ??= []).push(...own); continue; }
-        const effs = effects(line, env);
+        const clean = snapshot(env);
+        let effs = effects(line, env);
+        if (!effs && !spellEffects.length) { restore(env, clean); effs = ways.spellText(line, env, def, base); }
         if (!effs || env.upTo) return null;
+        spellLines.push(line);
         spellEffects.push(...effs);
         continue;
       }
@@ -1407,6 +1429,7 @@ export function makeParser(subtypes) {
       if (!spellEffects.length && !def.cast?.modes) return null;
     } else if (subs.includes('Aura') && !def.targets) return null;
     if (types.includes('land') && !def.mana && !def.activated && !def.triggers) return null;
+    if (!ways.finish(def, base, spellLines)) { parser.rejected = `(${lines.at(-1)})`; return null; }
     // An X or kicker that nothing reads means the text was misunderstood.
     const all = JSON.stringify(def);
     if (base.hasX && !all.includes('{"n":"x"}')) return null;

@@ -23,23 +23,27 @@ function need(cond: boolean, what: string): asserts cond {
   if (!cond) throw new Bad(what);
 }
 
-/** X, modes, kicker, flashback and chosen payments. */
-function howFields(a: Obj): { x?: number; modes?: number[]; kicked?: boolean; flashback?: boolean; face?: number; pay?: string[] } {
+/** X, modes, kicker, flashback, named ways and extra costs, and chosen payments. */
+function howFields(a: Obj): { x?: number; modes?: number[]; kicked?: boolean; flashback?: boolean; face?: number; pay?: string[]; way?: string; extra?: string[]; split?: number[] } {
   need(a.x === undefined || isInt(a.x, 0, 100), 'x');
   need(a.modes === undefined || (Array.isArray(a.modes) && a.modes.length <= 8 && a.modes.every((m) => isInt(m, 0, 20))), 'modes');
   need(a.kicked === undefined || typeof a.kicked === 'boolean', 'kicked');
   need(a.flashback === undefined || typeof a.flashback === 'boolean', 'flashback');
   need(a.face === undefined || isInt(a.face, 1, 8), 'face');
-  need(optStrList(a.pay, 20), 'pay');
+  need(optStrList(a.pay, MAX_LIST), 'pay');
+  need(a.way === undefined || isStr(a.way, 200), 'way');
+  need(a.extra === undefined || (Array.isArray(a.extra) && a.extra.length <= 40 && a.extra.every((x) => isStr(x, 200))), 'extra');
+  need(a.split === undefined || (Array.isArray(a.split) && a.split.length <= 20 && a.split.every((n) => isInt(n, 0, MAX_LIST))), 'split');
   return {
     ...(a.x !== undefined ? { x: a.x as number } : {}), ...(a.modes ? { modes: a.modes as number[] } : {}),
     ...(a.kicked ? { kicked: true } : {}), ...(a.flashback ? { flashback: true } : {}), ...(a.face !== undefined ? { face: a.face as number } : {}), ...(a.pay ? { pay: a.pay as string[] } : {}),
+    ...(a.way ? { way: a.way as string } : {}), ...(a.extra ? { extra: a.extra as string[] } : {}), ...(a.split ? { split: a.split as number[] } : {}),
   };
 }
 
-function abilityHow(a: Obj): { x?: number; pay?: string[] } {
-  const { x, pay } = howFields(a);
-  return { ...(x !== undefined ? { x } : {}), ...(pay ? { pay } : {}) };
+function abilityHow(a: Obj): { x?: number; pay?: string[]; split?: number[] } {
+  const { x, pay, split } = howFields(a);
+  return { ...(x !== undefined ? { x } : {}), ...(pay ? { pay } : {}), ...(split ? { split } : {}) };
 }
 
 /** Which planeswalker (or player) each attacker attacks. */
@@ -88,6 +92,11 @@ export function validateAction(a: unknown): Action {
       need(isInt(a.ability, 0, 50), 'activateAbility.ability');
       need(optTargets(a.targets), 'activateAbility.targets');
       return { type: 'activateAbility', permanent: a.permanent, ability: a.ability as number, ...abilityHow(a), ...(a.targets ? { targets: a.targets as string[] } : {}) };
+    case 'special':
+      need(isStr(a.card), 'special.card');
+      need(a.how === 'suspend' || a.how === 'foretell' || a.how === 'plot' || a.how === 'faceUp', 'special.how');
+      need(a.alt === undefined || typeof a.alt === 'boolean', 'special.alt');
+      return { type: 'special', card: a.card, how: a.how, ...abilityHow(a), ...(a.alt ? { alt: true } : {}) };
     case 'declareAttackers':
       need(isStrList(a.attackers, 40), 'declareAttackers.attackers');
       return { type: 'declareAttackers', attackers: a.attackers as string[], ...attackTargets(a.targets) };

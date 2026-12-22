@@ -1,5 +1,6 @@
 // Triggered abilities. Triggers are found by reading the events an action produced, queued, and then
 // put on the stack (active player's first), choosing targets as they go.
+import { asideWakes, castFacts, queueAside, queueOwnCast } from './castways.js';
 import type {
   CardDef, Color, GameEvent, GameState, Permanent, PlayerId, QueuedTrigger, StackItem, TriggerDef, TriggerEvent,
 } from './types.js';
@@ -167,6 +168,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
     case 'spellCast': {
       const item = state.stack.find((x) => x.id === e.stackId);
       const n = (((state.turnFacts ??= {}).cast ??= {})[e.player] ?? 0) + 1;
+      if (item) queueOwnCast(state, item, (state.turnFacts.cast!.p1 ?? 0) + (state.turnFacts.cast!.p2 ?? 0));
       state.turnFacts.cast![e.player] = n;
       const card = state.cardDefs[e.card];
       return [
@@ -192,6 +194,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
     case 'explored': return [{ on: 'explored', subject: e.permanentId, player: e.player }];
     case 'coinFlipped': return e.won ? [{ on: 'coinWon', player: e.player }] : [];
     case 'spellCopied': return [{ on: 'cast', copied: true, subject: state.stack.find((x) => x.id === e.stackId)?.card, player: e.player, ...(state.cardDefs[e.card] ? { card: state.cardDefs[e.card]! } : {}) }];
+    case 'turnedFaceUp': return [{ on: 'turnedUp', subject: e.permanentId, player: e.player }];
     default: return [];
   }
 }
@@ -233,7 +236,8 @@ function matches(state: GameState, t: TriggerDef, source: Permanent, o: Occurren
   }
   if (!o.subject) return false;
   const who = t.who ?? 'self';
-  if (who === 'self') return o.subject === source.id;
+  // A spell's own "when you cast this spell" is queued with the facts of its casting (queueOwnCast).
+  if (who === 'self') return t.on !== 'cast' && o.subject === source.id;
   if (who === 'attachedTo') return o.subject === source.attachedTo;
   const perm = findPermanent(state, o.subject)?.perm ?? state.left?.[o.subject]?.perm;
   return !!perm && asItWas(state, perm.id, () => permMatches(state, perm, parseQuery(who), source.controller, source.id));
@@ -270,6 +274,7 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
       const mine = state.players[e.player].battlefield[0]?.id ?? state.players[e.player].graveyard[0] ?? state.players[e.player].exile[0] ?? state.players[opponentOf(e.player)].battlefield[0]?.id;
       if (mine) queue(state, { controller: e.player, source: mine, text: 'You have the initiative: venture into the Undercity', targets: [], chosen: [], effects: [{ kind: 'venture', undercity: true }] });
     }
+    if (e.type === 'stepChanged' && e.step === 'upkeep') queueAside(state, e.player);
     if (e.type === 'stepChanged' && e.step === 'end' && state.monarch === e.player) {
       const mine = state.players[e.player].battlefield[0]?.id;
       if (mine) queue(state, { controller: e.player, source: mine, text: 'You are the monarch: draw a card', targets: [], chosen: [], effects: [{ kind: 'draw', player: 'you', count: 1 }] });
@@ -367,7 +372,7 @@ export function queueDelayed(state: GameState, d: NonNullable<GameState['delayed
 
 /** Does anything care about the upkeep of `player`? */
 export function hasUpkeepTriggers(state: GameState, player: PlayerId): boolean {
-  if (state.initiative === player || state.delayed?.some((d) => d.at === 'upkeep' || (d.at === 'yourUpkeep' && d.controller === player))) return true;
+  if (asideWakes(state, player) || state.initiative === player || state.delayed?.some((d) => d.at === 'upkeep' || (d.at === 'yourUpkeep' && d.controller === player))) return true;
   // Abilities that may only be used now also need the stop.
   if (state.players[player].battlefield.some((x) => defOf(state, x.id).activated?.some((a) => JSON.stringify(a.if ?? '').includes('"at":["upkeep"]')))) return true;
   // "Becomes untapped" abilities that triggered in the untap step wait for the upkeep.
@@ -393,7 +398,7 @@ function usableModes<T extends { idx: number }>(state: GameState, t: QueuedTrigg
   const used = [...(t.taken ?? []), ...(t.choose?.fresh ? findPermanent(state, t.source)?.perm.usedModes ?? [] : [])];
   return usable.filter((u) => !used.includes(u.idx));
 }
-function describeTarget(state: GameState, viewer: PlayerId, id: string): string {
+export function describeTarget(state: GameState, viewer: PlayerId, id: string): string {
   if (id === 'p1' || id === 'p2') return id === viewer ? 'You' : 'Your opponent';
   const item = state.stack.find((x) => x.id === id);
   if (item) return `${defOf(state, item.card).name} (on the stack)`;
@@ -476,7 +481,7 @@ export function flushTriggers(state: GameState, events: GameEvent[]): boolean {
       abilityName: `${def.name}: ${t.text}`, effects: t.if ? [{ kind: 'cond', if: t.if, effects: t.effects }] : t.effects, targetKinds: t.targets,
       ...(t.subject ? { subject: t.subject } : {}), ...(t.subjectPlayer ? { subjectPlayer: t.subjectPlayer } : {}),
       ...(t.amount !== undefined ? { amount: t.amount } : {}), ...(t.chapter ? { chapter: true } : {}),
-      ...(def.transforms ? { turned: findPermanent(state, t.source)?.perm.turned ?? 0 } : {}), ...(t.mem ? { mem: t.mem } : {}),
+      ...(def.transforms ? { turned: findPermanent(state, t.source)?.perm.turned ?? 0 } : {}), ...(t.mem ? { mem: t.mem } : {}), ...(t.spell ? { spell: t.spell, ...castFacts(t.spell) } : {}),
     };
     state.stack.push(item);
     state.chain = (state.chain ?? 0) + 1;

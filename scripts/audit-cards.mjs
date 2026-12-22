@@ -31,6 +31,7 @@ for (const c of ALL_CARDS.flatMap((x) => [x, ...(x.faces ?? [])])) {
   check(c.name, c.targets, [...(c.spellEffects ?? []), ...(c.etb ?? [])], aura);
   for (const [where, effects] of Object.entries({ dies: c.dies, attack: c.attackTrigger, lifeGain: c.lifeGainTrigger, landfall: c.landfallTrigger })) check(`${c.name} (${where})`, [], effects);
   (c.cast?.modes?.list ?? []).forEach((m, i) => check(`${c.name} mode ${i + 1}`, m.targets, m.effects));
+  for (const w of [...(c.cast?.ways ?? []), ...(c.cast?.extras ?? [])]) if (w.spell) check(`${c.name} (${w.name})`, w.spell.targets, w.spell.effects);
   (c.activated ?? []).forEach((a, i) => check(`${c.name} ability ${i + 1}`, a.targets, a.effects));
   (c.triggers ?? []).forEach((t, i) => {
     if (t.modes) (t.modes.list ?? t.modes).forEach((m, k) => check(`${c.name} trigger ${i + 1} mode ${k + 1}`, m.targets, m.effects));

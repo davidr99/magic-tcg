@@ -578,9 +578,15 @@ export function makeTriggers(h) {
 
   function eachMay(m, env) {
     const inner = { ...env, targets: [...env.targets], who: undefined, eventPlayer: 'triggerPlayer', trigger: true };
-    const verb = m[2].match(/^(draw|discard|mill|gain|lose|sacrifice) (.+)$/);
-    const effs = verb && h.clause(`that player ${verb[1]}s ${verb[2]}`, inner);
-    if (!effs || inner.targets.length !== env.targets.length || JSON.stringify(effs).includes('"you"')) return null;
+    // "Discard their hand and draw seven cards" is one choice with two parts.
+    const effs = [];
+    for (const part of m[2].split(/ and (?=(?:draw|discard|mill|gain|lose|sacrifice) )/)) {
+      const verb = part.match(/^(draw|discard|mill|gain|lose|sacrifice) (.+)$/);
+      const one = verb && h.clause(`that player ${verb[1]}s ${verb[2]}`, inner);
+      if (!one) return null;
+      effs.push(...one);
+    }
+    if ( inner.targets.length !== env.targets.length || JSON.stringify(effs).includes('"you"')) return null;
     return [{ kind: 'forPlayers', who: m[1] === 'each player' ? 'eachPlayer' : 'eachOpponent', effects: [{ kind: 'may', who: 'triggerPlayer', prompt: cap(m[2], env), effects: effs }] }];
   }
 

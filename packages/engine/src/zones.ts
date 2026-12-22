@@ -8,6 +8,7 @@ import type {
   CardDef, CardRef, CopyExcept, Dest, Effect, EffectCtx, EffectTarget, EnterHow, GameEvent, GameState, MvRange, PendingChoice, Permanent, PlayerId, QueryKind,
   StackItem, Zone, ZoneEffect, ZoneOp, AfterEffect, ChoiceEffect,
 } from './types.js';
+import { splitPaid } from './castways.js';
 import {
   canPayMana, cardInZoneMatches, cardNameOf, checkCond, defOf, evalAmt, findPermanent, hasKeyword, hasX, isQuery, opponentOf, parseQuery, permsMatching, targetCandidates,
 } from './core.js';
@@ -250,9 +251,9 @@ function sink(state: GameState, player: PlayerId): void {
 
 function stackItemFor(state: GameState, ctx: EffectCtx, target: 'chosen0' | 'subject' | 'this'): StackItem | undefined {
   if (target === 'chosen0') return state.stack.find((x) => x.id === ctx.targets[0]);
-  const card = target === 'this' ? ctx.card : ctx.subject;
+  const card = target === 'this' ? ctx.card ?? ctx.spell?.card : ctx.subject;
   if (!card) return undefined;
-  return state.stack.find((x) => x.kind === 'spell' && x.card === card) ?? state.goneSpells?.[card];
+  return state.stack.find((x) => x.kind === 'spell' && x.card === card) ?? state.goneSpells?.[card] ?? (target === 'this' ? ctx.spell : undefined);
 }
 
 /** Remember a spell that leaves the stack while an ability on the stack or in the queue still refers to it. */
@@ -267,8 +268,8 @@ function copyOnStack(state: GameState, item: StackItem, controller: PlayerId, ex
   const permanent = !def.cardTypes.includes('instant') && !def.cardTypes.includes('sorcery');
   const card = `k${state.nextInstance++}`;
   state.cardOf[card] = copiedDef(state, was, except, permanent);
-  const { flashback: _f, owner: _o, fromHand: _h, from: _z, as: _a, ...rest } = item;
-  const copy: StackItem = { ...rest, id: `s${state.nextStackId++}`, card, controller, copy: true, targets: [...item.targets] };
+  const { flashback: _f, owner: _o, fromHand: _h, from: _z, as: _a, haste: _q, trueCard, ...rest } = item;
+  const copy: StackItem = { ...rest, id: `s${state.nextStackId++}`, card, controller, copy: true, targets: [...item.targets], ...(trueCard ? { trueCard: copiedDef(state, trueCard, except, permanent) } : {}) };
   state.stack.push(copy);
   events.push({ type: 'spellCopied', player: controller, card: state.cardOf[card]!, stackId: copy.id });
   return copy;
@@ -509,7 +510,7 @@ export function runZoneEffect(state: GameState, ctx: EffectCtx, e: ZoneEffect, r
       if (!item || e.slot >= item.targets.length) return undefined;
       const next: Effect = { kind: 'retarget', item: e.item, slot: e.slot + 1 };
       const def = defOf(state, item.card);
-      const kinds = item.kind === 'spell' ? spellParts(def, item.modes).kinds : item.targetKinds ?? [];
+      const kinds = item.kind === 'spell' ? spellParts(def, item.modes, splitPaid(def, item)).kinds : item.targetKinds ?? [];
       const kind = kinds[e.slot];
       const now = item.targets[e.slot]!;
       if (!kind || now === '') return [next];
@@ -673,7 +674,7 @@ function castFreely(state: GameState, ctx: EffectCtx, e: Extract<ZoneEffect, { k
   const item: StackItem = {
     id: `s${state.nextStackId++}`, kind: 'spell', controller: player, card: op.card, targets, ...(modes ? { modes } : {}),
     ...(hasX(def.manaCost) ? { x: 0 } : {}), ...(e.exileAfter ? { flashback: true } : {}), ...(at.owner !== player ? { owner: at.owner } : {}),
-    ...(at.zone === 'hand' ? { fromHand: true } : { from: at.zone }), ...(pay.length ? { paid: pay } : {}),
+    ...(at.zone === 'hand' ? { fromHand: true, from: 'hand' as const } : { from: at.zone }), ...(pay.length ? { paid: pay } : {}),
   };
   state.stack.push(item);
   payChosen(state, player, pay, events, extra);

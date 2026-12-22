@@ -68,7 +68,24 @@ function answerChoice(state: GameState, player: PlayerId, pending: PendingChoice
   const eff = pending.resume.effect;
   const respond = (extra: { yes?: boolean; option?: number; selected?: string[] }): Action => ({ type: 'resolveChoice', choiceId: pending.id, ...extra });
   const answer = (s: GameState, p: PlayerId, c: PendingChoice, d: number): Action => answerChoice(s, p, c, difficulty, d);
-  if (eff.kind === 'may') {
+  // A cost may need creatures of a total power, or cards of a total mana value.
+  const enough = (ids: string[], need: number, worth: (id: string) => number): string[] => {
+    const picked: string[] = [];
+    let total = 0;
+    for (const id of ids) {
+      if (total >= need && picked.length) break;
+      picked.push(id);
+      total += Math.max(0, worth(id));
+    }
+    return picked;
+  };
+  if ((eff.kind === 'payCost' && eff.more) || (eff.kind === 'castNow' && eff.ask === 'pay')) {
+    const ids = (pending.candidates ?? []).map((c) => c.instanceId).sort((a, b) => keepValue(state, a) - keepValue(state, b));
+    if (eff.power !== undefined) return respond({ selected: enough(ids, eff.power, (id) => effectivePower(state, findPermanent(state, id)!.perm)) });
+    if (eff.mv !== undefined) return respond({ selected: enough(ids, eff.mv, (id) => defOf(state, id).manaValue) });
+    return respond({ selected: ids.slice(0, eff.count || pending.max) });
+  }
+  if (eff.kind === 'may' || (eff.kind === 'castNow' && eff.ask === 'cast')) {
     if (depth >= 2) return respond({ yes: true });
     return bestOf(state, player, [respond({ yes: true }), respond({ yes: false })], answer, depth + 1, !!state.combat)?.action ?? respond({ yes: false });
   }
@@ -87,7 +104,12 @@ function answerChoice(state: GameState, player: PlayerId, pending: PendingChoice
     return respond({ option: chooseEntry(state, player, eff) });
   }
   if (eff.kind === 'zone') return answerZone(state, player, pending, eff, answer, depth);
-  if (eff.kind === 'triggerTarget' || eff.kind === 'triggerMode' || eff.kind === 'choose' || eff.kind === 'payX') {
+  if (eff.kind === 'manifestDread') {
+    // A creature can be turned face up later.
+    const ids = (pending.candidates ?? []).map((c) => c.instanceId).sort((a, b) => Number(defOf(state, b).cardTypes.includes('creature')) - Number(defOf(state, a).cardTypes.includes('creature')) || cardValue(state, b) - cardValue(state, a));
+    return respond({ selected: ids.slice(0, 1) });
+  }
+  if (eff.kind === 'triggerTarget' || eff.kind === 'triggerMode' || eff.kind === 'choose' || eff.kind === 'payX' || eff.kind === 'castNow') {
     const all = (pending.options ?? []).map((_, option) => respond({ option }));
     if (depth >= 2) return all[0]!;
     return bestOf(state, player, thin(all, depth === 0 ? 20 : 6), answer, depth + 1, !!state.combat)?.action ?? all[0]!;
@@ -255,6 +277,7 @@ function wantsKeep(state: GameState, player: PlayerId, difficulty: BotDifficulty
 function simActions(state: GameState, legal: Action[]): Action[] {
   return legal.filter((a) => {
     if (a.type === 'castSpell') return needsSim(defOf(state, a.card));
+    if (a.type === 'special') return true;
     if (a.type !== 'activateAbility') return false;
     const def = defOf(state, a.permanent);
     return needsSim(def) && !isManaAbility(def.activated![a.ability]!);
@@ -265,7 +288,7 @@ function simActions(state: GameState, legal: Action[]): Action[] {
 function fewPerCard(actions: Action[], per: number, max: number): Action[] {
   const groups = new Map<string, Action[]>();
   for (const a of actions) {
-    const key = a.type === 'castSpell' ? `${a.card}${a.face ?? ''}` : a.type === 'activateAbility' ? `${a.permanent}:${a.ability}` : a.type;
+    const key = a.type === 'castSpell' ? `${a.card}${a.face ?? ''}` : a.type === 'activateAbility' ? `${a.permanent}:${a.ability}` : a.type === 'special' ? `${a.card}:${a.how}` : a.type;
     groups.set(key, [...(groups.get(key) ?? []), a]);
   }
   return thin([...groups.values()].flatMap((g) => thin(g, per)), max);
@@ -728,7 +751,7 @@ function chooseInstantAction(state: GameState, player: PlayerId, legal: Action[]
 
   if (top && top.controller === player) return pass;
 
-  const blocksIn = !!state.combat?.blocksDeclared && !state.combat.damageDone;
+  const blocksIn = !!state.combat && !state.combat.damageDone && (!!state.combat.blocksDeclared || (state.step === 'declareBlockers' && state.activePlayer === player));
   if (difficulty !== 'easy' && (top || blocksIn || (state.activePlayer === opp && state.step === 'end'))) {
     const answer = (s: GameState, p: PlayerId, c: PendingChoice, d: number): Action => answerChoice(s, p, c, difficulty, d);
     const options = fewPerCard(simActions(state, legal), 8, 24);

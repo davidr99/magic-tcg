@@ -1,9 +1,9 @@
-// Slice 15 of 16 of the every-card check (see every-card.ts); slices run in parallel.
+// Slice 15 of 24 of the every-card check (see every-card.ts); slices run in parallel.
 import { expect, it } from 'vitest';
 import { exerciseShard } from './every-card.js';
 
-it('every playable card works however it is used (part 15 of 16)', () => {
-  const { tested, errs } = exerciseShard(14, 16);
+it('every playable card works however it is used (part 15 of 24)', () => {
+  const { tested, errs } = exerciseShard(14, 24);
   expect(tested).toBeGreaterThan(0);
   expect(errs.length, errs.slice(0, 40).join('\n')).toBe(0);
 });

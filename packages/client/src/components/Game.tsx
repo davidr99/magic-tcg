@@ -70,6 +70,7 @@ function BattlefieldCard({ perm, defs, fx, selected, targetable, attackPickable,
   const isLand = !!def?.cardTypes.includes('land');
   const kws = perm.keywords.filter((k) => k !== 'cantBlock' || true);
   const shortKws = kws.slice(0, 3).map((k) => KW_SHORT[k] ?? keywordShort(k));
+  const secret = perm.trueCard ? getDef(perm.trueCard, defs) : undefined;
   const cls = [
     'perm', isLand ? 'perm-land' : isCreature ? 'perm-creature' : 'perm-other',
     perm.tapped ? 'tapped' : '', selected ? 'selected' : '', targetable ? 'targetable' : '',
@@ -78,9 +79,9 @@ function BattlefieldCard({ perm, defs, fx, selected, targetable, attackPickable,
     perm.summoningSick && isCreature && !perm.keywords.includes('haste') ? 'sick' : '', perm.attachedTo ? 'is-aura' : '',
   ].filter(Boolean).join(' ');
   return (
-    <div class={cls} data-perm={perm.id} onClick={onClick} role="button" tabIndex={0} title={`${def?.name ?? 'Permanent'}${perm.tapped ? ' (tapped)' : ''}`}
+    <div class={cls} data-perm={perm.id} onClick={onClick} role="button" tabIndex={0} title={`${def?.name ?? 'Permanent'}${secret ? `: ${secret.name}` : ''}${perm.tapped ? ' (tapped)' : ''}`}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } }}>
-      <MiniCard cardId={perm.cardId} extraDefs={defs} class={small ? 'land-card' : ''} playable={targetable || attackPickable || blockerPickable} selected={selected || selectedAsBlocker} dim={perm.tapped} />
+      <MiniCard cardId={perm.cardId} extraDefs={defs} class={small ? 'land-card' : ''} playable={targetable || attackPickable || blockerPickable} selected={selected || selectedAsBlocker} dim={perm.tapped} label={secret?.name} />
       {perm.tapped && <span class="tap-badge" aria-label="Tapped">⟳ TAPPED</span>}
       {isCreature && (
         <span class={`pt-badge ${perm.damage > 0 ? 'hurt' : ''}`} title={`Power / toughness: ${perm.power}/${perm.toughness}${perm.damage ? `, ${perm.damage} damage marked` : ''}`}>
@@ -121,6 +122,12 @@ function targetName(v: PlayerView, me: PlayerId, opp: PlayerId, names: Record<Pl
     if (c) return cardName(c.cardId, v.defs);
   }
   return 'target';
+}
+
+/** How an exiled card is set aside: "Foretold", "Suspended: 2". */
+function asideLabel(side: PlayerSideView, id: string): string {
+  const a = side.aside?.[id];
+  return a ? `${a.how[0]!.toUpperCase()}${a.how.slice(1)}${a.time !== undefined ? `: ${a.time}` : ''}` : 'Exile';
 }
 
 export function Game({ s }: { s: AppState }) {
@@ -341,8 +348,8 @@ export function Game({ s }: { s: AppState }) {
     : undefined;
   const selectedCardDef = getDef(selectedCardId, v.defs);
   // Cards usable from the graveyard (flashback, unearth…) or exile sit next to the hand.
-  const fromPiles = pending ? [] : [...mine.graveyard.map((c) => ({ ...c, from: 'Graveyard' })), ...[...mine.exile, ...v.players[me === 'p1' ? 'p2' : 'p1'].exile].map((c) => ({ ...c, from: 'Exile' })), ...(mine.top ? [{ ...mine.top, from: 'Top of library' }] : [])]
-    .filter((c) => cardActions(c.instanceId).length > 0 || c.from === 'Top of library' || (c.from === 'Exile' && mine.playable?.includes(c.instanceId)));
+  const fromPiles = pending ? [] : [...mine.graveyard.map((c) => ({ ...c, from: 'Graveyard' })), ...[...mine.exile, ...v.players[me === 'p1' ? 'p2' : 'p1'].exile].map((c) => ({ ...c, from: asideLabel(mine, c.instanceId) })), ...(mine.top ? [{ ...mine.top, from: 'Top of library' }] : [])]
+    .filter((c) => cardActions(c.instanceId).length > 0 || c.from === 'Top of library' || !!mine.aside?.[c.instanceId] || (c.from === 'Exile' && mine.playable?.includes(c.instanceId)));
   const selPermObj = selPerm ? mine.battlefield.find((b) => b.id === selPerm) : null;
   const renderRow = (side: PlayerSideView, owner: PlayerId, landsOnly: boolean) => {
     const perms = side.battlefield.filter((p) => {
@@ -605,7 +612,7 @@ export function Game({ s }: { s: AppState }) {
         <Modal title={`${pile.player === me ? 'Your' : `${meta.opponentName}'s`} ${pile.zone} (${v.players[pile.player][pile.zone].length})`} onClose={() => setPile(null)} wide>
           {v.players[pile.player][pile.zone].length === 0 ? <p class="muted">Empty.</p> : (
             <div class="choice-grid">
-              {[...v.players[pile.player][pile.zone]].reverse().map((c) => <MiniCard key={c.instanceId} cardId={c.cardId} extraDefs={v.defs} onClick={() => update({ inspect: { cardId: c.cardId, pinned: true } })} />)}
+              {[...v.players[pile.player][pile.zone]].reverse().map((c) => <MiniCard key={c.instanceId} cardId={c.cardId} extraDefs={v.defs} label={v.players[pile.player].aside?.[c.instanceId] ? asideLabel(v.players[pile.player], c.instanceId) : undefined} onClick={() => update({ inspect: { cardId: c.cardId, pinned: true } })} />)}
             </div>
           )}
         </Modal>
@@ -620,6 +627,7 @@ function PermanentPanel({ perm, defs, legal, v, busy, onClose, onInspect, onWay 
   busy: boolean; onClose: () => void; onInspect: () => void; onWay: (key: string) => void;
 }) {
   const def = getDef(perm.cardId, defs);
+  const secret = perm.trueCard ? getDef(perm.trueCard, defs) : undefined;
   const ways = waysOf(actionsFor(legal, perm.id));
   const keywords = perm.keywords.filter((k) => k !== 'cantBlock');
   return (
@@ -640,14 +648,15 @@ function PermanentPanel({ perm, defs, legal, v, busy, onClose, onInspect, onWay 
         </div>
         {def?.oracleText && <p class="pp-rules">{def.oracleText}</p>}
         <OtherParts def={def} extraDefs={defs} textClass="pp-rules" />
+        {secret && <p class="pp-rules"><b>{secret.name}</b> (only you can see this)<br />{secret.typeLine}<br />{secret.oracleText}</p>}
         {keywords.length > 0 && <div class="pp-keywords">{keywords.map((k) => <span class="kw-chip" key={k}>{keywordLabel(k)}</span>)}</div>}
-        {((def?.activated && def.activated.length > 0) || ways.length > 0) && (
+        {((def?.activated && def.activated.length > 0) || ways.length > 0 || perm.trueCard) && (
           <section>
             <h3>Abilities</h3>
             {ways.length === 0 && <p class="muted small">{perm.loyalty !== undefined ? 'Use one loyalty ability each turn, in your own main phase.' : perm.tapped ? 'This permanent is tapped.' : 'No ability can be activated right now.'}</p>}
             {ways.map((w) => (
               <button type="button" key={w.key} class="primary ability-btn" disabled={busy} onClick={() => onWay(w.key)}>
-                {wayLabel(w.actions[0]!, def)}{nextTargets(w.actions, []).length > 0 ? ' → choose target' : ''}
+                {wayLabel(w.actions[0]!, secret ?? def)}{nextTargets(w.actions, []).length > 0 ? ' → choose target' : ''}
               </button>
             ))}
           </section>

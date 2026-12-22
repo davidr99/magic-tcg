@@ -39,6 +39,7 @@ function baseValue(state: GameState, perm: Permanent, lasting: boolean): number 
     if (lasting) for (const m of perm.modifiers ?? []) if (m.expires === 'endOfTurn') { power -= m.power; tough -= m.toughness; }
     const kw = keywordsOf(state, perm);
     if (tough <= 0) return 0;
+    if (perm.faceDown) tough += 0.8;
     const stuck = kw.has('cantAttack') || (kw.has('doesntUntap') && perm.tapped) ? 0.35 : 1;
     let v = 1.5 + (Math.max(0, power) * 1.3 + tough * 0.7) * stuck;
     for (const k of ['flying', 'deathtouch', 'lifelink', 'trample', 'firstStrike', 'doubleStrike', 'hexproof', 'indestructible', 'menace', 'unblockable', 'vigilance'] as const) if (kw.has(k)) v += 0.6 * stuck;
@@ -55,6 +56,7 @@ function sideValue(state: GameState, p: PlayerId, lasting: boolean): number {
   let v = 6 * Math.log2(Math.max(1, ps.life + 2)) + Math.min(ps.hand.length, 8) * 2;
   for (const perm of ps.battlefield) v += permValue(state, perm, lasting);
   v += (ps.energy ?? 0) * 0.25 + (ps.playable?.length ?? 0) * 1.4 - (ps.poison ?? 0) * 1.2 + (ps.experience ?? 0) * 0.8;
+  for (const [id, a] of Object.entries(ps.aside ?? {})) if (ps.exile.includes(id)) v += a.how === 'suspended' ? Math.max(1, 2.6 + defOf(state, id).manaValue * 0.4 - (a.time ?? 0) * 0.35) : 2.8;
   if (state.monarch === p) v += 2;
   if (ps.emblems) v += emblemsValue(state, p, lasting);
   if (ps.library.length < 5) v -= (5 - ps.library.length) * 2;

@@ -27,3 +27,4 @@ export { nextRandom, seedToRng, shuffle } from './rng.js';
 export { blockCap, blockFloor, combatPower } from './blocking.js';
 export { CREATURE_TYPES } from './creature-types.js';
 export { DUNGEONS } from './dungeons.js';
+export { FACE_DOWN_WAY, castsSpecially, specialActions } from './castways.js';

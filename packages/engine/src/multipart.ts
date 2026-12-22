@@ -6,6 +6,7 @@
 import type {
   ActivatedAbility, CardDef, Cond, EffectCtx, GameEvent, GameState, Permanent, PlayerId, StackItem,
 } from './types.js';
+import { restoreCard, setAside } from './castways.js';
 import { defOf, findPermanent, hasX, isInstantSpeed, permsMatching, cardInZoneMatches, parseQuery } from './core.js';
 import { playSource } from './legal.js';
 import { rememberSpell } from './zones.js';
@@ -143,11 +144,16 @@ export function leaveStack(state: GameState, item: StackItem, to: 'graveyard' | 
   const def = defOf(state, item.card);
   rememberSpell(state, item);
   if (item.copy) return;
+  restoreCard(state, item, item.controller, events);
   resetFace(state, item.card);
   // Cards go to their owner's zones.
   const owner = item.owner ?? item.controller;
   const ps = state.players[owner];
-  if (resolved && def.after === 'adventure') {
+  if (resolved && to === 'graveyard' && item.used?.includes('Buyback')) to = 'hand';
+  if (resolved && to === 'graveyard' && def.cast?.rebound && item.from === 'hand') {
+    ps.exile.push(item.card);
+    setAside(state, owner, item.card, 'rebound', events);
+  } else if (resolved && def.after === 'adventure') {
     ps.exile.push(item.card);
     // It may be cast as the creature for as long as it stays exiled.
     (state.players[item.controller].playable ??= []).push({ id: item.card, until: 1e9, only: 0 });
