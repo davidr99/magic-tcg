@@ -12,6 +12,7 @@ import { abilityFits, manaSwaps, r2PermMatch, swapMana } from './r2-amounts.js';
 import { keepsKeyword, lastDef } from './layers.js';
 import { hasRule, targetAllowed } from './rules.js';
 import { barredFromAttack, bindRefs, blockerOf, hostPlayer, playerProtected, rulesPermMatch } from './r2-rules.js';
+import { abilityTargetable, manaBarred } from './r2-tokens.js';
 
 export const ENGINE_VERSION = '1.0.0';
 export const DECK_SIZE = 60;
@@ -176,6 +177,7 @@ const NON_CREATURE_SUBTYPES = new Set([
 /** The parts of a query that only depend on the printed card. */
 export function cardMatches(def: CardDef, q: Query): boolean {
   if (q.nm && def.name !== q.nm) return false;
+  if (q.xcost && !def.manaCost?.includes('{X}')) return false;
   const types = def.cardTypes as string[];
   if (q.t && !q.t.some((t) => types.includes(t)) && !(q.veh && hasSubtype(def, 'Vehicle'))) return false;
   if (q.all && !q.all.every((t) => types.includes(t)) && !(q.veh && hasSubtype(def, 'Vehicle'))) return false;
@@ -190,6 +192,7 @@ export function cardMatches(def: CardDef, q: Query): boolean {
   if (q.mc && def.colors.length < 2) return false;
   if (q.mono && def.colors.length !== 1) return false;
   if (q.hist && !(types.includes('artifact') || def.supertypes.includes('legendary') || hasSubtype(def, 'Saga'))) return false;
+  if (q.notName && q.notName.toLowerCase() === def.name.replace(/ Token$/, '').toLowerCase()) return false;
   if (q.name && !q.name.some((n) => n.toLowerCase() === def.name.replace(/ Token$/, '').toLowerCase())) return false;
   if (q.mvmin !== undefined && def.manaValue < q.mvmin) return false;
   if (q.mvmax !== undefined && def.manaValue > q.mvmax) return false;
@@ -202,6 +205,22 @@ const within = (n: number, min = -Infinity, max = Infinity): boolean => n >= min
 const limitsOff = (def: CardDef, q: Query): boolean => !!q.lc && !!q.t?.some((t) => t !== 'creature' && (def.cardTypes as string[]).includes(t));
 
 /** Does a card outside the battlefield match (uses printed characteristics)? */
+/** `gyNow`: was this card in a graveyard put there this turn? */
+export function gyNowOk(state: GameState, id: string, q: Query, sourceId?: string): boolean {
+  // "With lesser power" (than the source).
+  if (q.pcmp) {
+    const source = sourceId ? findPermanent(state, sourceId)?.perm ?? state.left?.[sourceId]?.perm : undefined;
+    const its = defOf(state, id).power;
+    if (!source || its === undefined) return false;
+    const mine = effectivePower(state, source);
+    if (q.pcmp === 'gt' ? its <= mine : its >= mine) return false;
+  }
+  if (!q.gyNow) return true;
+  const facts = state.turnFacts;
+  if (facts?.log?.some((x) => x.ev === 'toGy' && x.id === id)) return true;
+  return q.gyNow === 'any' && (!facts?.gyStart?.includes(id) || !!facts?.discarded?.includes(id));
+}
+
 export function cardInZoneMatches(def: CardDef, q: Query): boolean {
   if (!cardMatches(def, q)) return false;
   if (q.any && !q.any.some((x) => cardInZoneMatches(def, x))) return false;
@@ -227,6 +246,11 @@ export function permMatches(state: GameState, perm: Permanent, q: Query, player:
   const def = lastDef(state, perm.id);
   // "Other" on an Aura or Equipment means other than the creature it is on.
   if (q.oth && (perm.id === sourceId || (perm.attachments.length > 0 && perm.attachments.includes(sourceId ?? '')))) return false;
+  if (q.unlike) {
+    const name = def.name;
+    if (permsMatching(state, q.unlike, player, sourceId, printed).some((x) => x.id !== perm.id && lastDef(state, x.id).name === name)) return false;
+  }
+  if (q.sameName && (!sourceId || def.name !== lastDef(state, sourceId).name)) return false;
   if (q.ctl === 'you' && perm.controller !== player) return false;
   if (q.ctl === 'opp' && perm.controller === player) return false;
   if (q.def && (!state.combat || perm.controller === state.activePlayer)) return false;
@@ -245,10 +269,12 @@ export function permMatches(state: GameState, perm: Permanent, q: Query, player:
   if (q.fd !== undefined && !!perm.faceDown !== q.fd) return false;
   if (q.unb && !(blocksDone(state, player) && state.combat!.attackers.includes(perm.id) && !Object.values(state.combat!.blocks).includes(perm.id) && !state.combat!.forced?.includes(perm.id))) return false;
   const atk = !!state.combat?.attackers.includes(perm.id);
+  if (q.atkP && (!atk || state.combat!.targets?.[perm.id])) return false;
   const blk = !!state.combat && Object.prototype.hasOwnProperty.call(state.combat.blocks, perm.id);
   if ((q.atk === false && atk) || (q.blk === false && blk)) return false;
   if (q.atk && q.blk) { if (!atk && !blk) return false; } else if (q.atk && !atk) return false; else if (q.blk && !blk) return false;
   if (!cardMatches(def, q)) return false;
+  if (q.any && !q.any.some((x) => permMatches(state, perm, x, player, sourceId, printed))) return false;
   if (limitsOff(def, q)) return true;
   if (!q.k && !q.nk && !q.pcmp && q.pmin === undefined && q.pmax === undefined && q.tmin === undefined && q.tmax === undefined) return true;
   if (!printed) return sizeMatches(state, perm, q, sourceId);
@@ -337,6 +363,7 @@ export function evalAmt(state: GameState, a: Amt | undefined, ctx: Partial<Effec
     case 'count': return countMatching(state, bindRefs(a.q, ctx), a.whose ? ctx.subjectPlayer ?? ctx.controller : ctx.controller, ctx.sourceId, printed, ctx.card);
     case 'named': { const src = sourcePerm(state, ctx); return src ? namedCounters(state, src, a.name) : 0; }
     case 'x': return ctx.x ?? sourcePerm(state, ctx)?.x ?? 0;
+    case 'castX': return (state.stack.find((x) => x.kind === 'spell' && x.card === ctx.subject) ?? state.goneSpells?.[ctx.subject ?? ''])?.x ?? 0;
     case 'event': return ctx.amount ?? 0;
     case 'hand': return state.players[a.who === 'you' ? ctx.controller : opponentOf(ctx.controller)].hand.length;
     case 'used': case 'spent': return wayAmount(state, a, ctx, sourcePerm(state, ctx));
@@ -681,7 +708,7 @@ export function manaSources(state: GameState, player: PlayerId, exclude: readonl
     if (perm.tapped || (locks && hasKeyword(state, perm, 'noActivate'))) continue;
     if (exclude.includes(perm.id)) continue;
     const def = defOf(state, perm.id);
-    if (!def.mana) continue;
+    if (!def.mana || manaBarred(def)) continue;
     const creature = def.cardTypes.includes('creature');
     // Creatures with summoning sickness cannot use {T} mana abilities.
     if (creature && perm.summoningSick && !hasKeyword(state, perm, 'haste')) continue;
@@ -906,13 +933,14 @@ function candidatesNow(state: GameState, player: PlayerId, kind: TargetKind, sou
     if (q.z === 'stack') {
       for (const item of state.stack) {
         if (q.ab && item.kind === 'ability') { if (abilityFits(state, item, q, player)) out.push(item.id); continue; }
-        if (item.kind !== 'spell' || (q.single && item.targets.filter(Boolean).length !== 1) || (q.ab && q.ab !== 'also') || (q.ctl === 'you' && item.controller !== player) || (q.ctl === 'opp' && item.controller === player)) continue;
-        if (cardInZoneMatches(defOf(state, item.card), q)) out.push(item.id);
+        if (q.abil ? !abilityTargetable(state, item, q) : item.kind !== 'spell') continue;
+        if ((q.single && item.targets.filter(Boolean).length !== 1) || (q.ab && q.ab !== 'also') || (q.ctl === 'you' && item.controller !== player) || (q.ctl === 'opp' && item.controller === player)) continue;
+        if (cardInZoneMatches(item.kind === 'ability' ? lastDef(state, item.card) : defOf(state, item.card), q)) out.push(item.id);
       }
     } else if (q.z === 'gy') {
       for (const p of [player, opp]) {
         if ((q.ctl === 'you' && p !== player) || (q.ctl === 'opp' && p === player)) continue;
-        for (const id of state.players[p].graveyard) if (!(q.oth && id === sourceId) && cardInZoneMatches(defOf(state, id), q)) out.push(id);
+        for (const id of state.players[p].graveyard) if (!(q.oth && id === sourceId) && gyNowOk(state, id, q, sourceId) && cardInZoneMatches(defOf(state, id), q)) out.push(id);
       }
     }
   } else if (kind === 'anyTarget' || kind === 'player' || kind === 'anyPlayer') {

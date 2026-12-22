@@ -113,7 +113,7 @@ export function makeTriggers(h) {
       const q = m[2] ? h.noun(`${m[2]}card`, { zone: 'card' }) : {};
       if (!q) return null;
       const many = m[1] === 'one or more';
-      return ev(on, { ...(Object.keys(q).length ? { who: query(q) } : {}), ...(many ? { eventAmount: true, def: { batch: true } } : {}) });
+      return ev(on, { ...(on === 'discard' && !many ? h.cardIt?.() ?? {} : {}), ...(Object.keys(q).length ? { who: query(q) } : {}), ...(many ? { eventAmount: true, def: { batch: true } } : {}) });
     }
     if ((m = v.match(/^(gain|lose)s? life( for the first time each turn)?$/))) return ev(m[1] === 'gain' ? 'gainLife' : 'loseLife', { eventAmount: true, ...(m[2] ? { nth: 1 } : {}) });
     if (/^(?:is|are) dealt damage$/.test(v)) return ev('playerDamaged', { eventAmount: true, def: { batch: true } });
@@ -449,7 +449,7 @@ export function makeTriggers(h) {
     if ((m = s.match(/^sacrifices? ((?:an?|another|one|two|three|four|five) .+?)(?: of their choice)?$/))) { const x = things(m[1]); return x && { sac: x }; }
     if ((m = s.match(/^returns? (.+? you control) to (?:its owner's hand|their owner's hand|their owners' hands)$/))) { const x = things(m[1]); return x && { bounce: x }; }
     if ((m = s.match(/^taps? (.+? you control)$/)) && /\buntapped\b/.test(m[1])) { const x = things(m[1]); return x && { tap: x }; }
-    return null;
+    return h.payMore?.(s, env) ?? null;
   }
 
   // -------------------------------------------------------------------------
@@ -763,5 +763,5 @@ export function makeTriggers(h) {
   }
   void singular; void KEYWORDS;
 
-  return { unword, modes, nounPre, event, body, ifClause, condition, amount, each, clause, sentence, effects, line, keyword };
+  return { unword, modes, nounPre, event, body, ifClause, condition, amount, each, clause, sentence, effects, line, keyword, payment };
 }

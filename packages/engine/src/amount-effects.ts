@@ -11,6 +11,8 @@ import {
   putCardOntoBattlefield, refs, requestChoice, resolvePermanentTargets, resolvePlayerTargets,
 } from './effects.js';
 
+import { MORE_ROLES } from './r2-tokens.js';
+
 interface Run { remaining: Effect[]; after: AfterEffect; stackKind: DamageKind }
 const COPY_ONCE = { kind: 'copyToken', of: 'self', count: 1 } as const;
 
@@ -50,6 +52,16 @@ const PHYREXIAN: CardDef = {
   supertypes: [], subtypes: ['Phyrexian'], power: 0, toughness: 0, keywords: [], oracleText: '', isToken: true, tokenColors: [],
 };
 
+/** An Incubator token has a Phyrexian on its other side. False when this is no such token. */
+export function turnIncubator(state: GameState, perm: Permanent): boolean {
+  const def = state.cardOf[perm.id];
+  if (!perm.isToken || (def !== INCUBATOR.id && def !== PHYREXIAN.id)) return false;
+  const to = def === INCUBATOR.id ? PHYREXIAN : INCUBATOR;
+  state.cardDefs[to.id] ??= to;
+  state.cardOf[perm.id] = to.id;
+  return true;
+}
+
 /** Aura tokens made by name. */
 export const ROLES: Record<string, Partial<CardDef>> = {
   Monster: { colors: ['R', 'G'], oracleText: 'Enchanted creature gets +1/+1 and has trample.', static: [{ kind: 'bonus', to: 'attached', power: 1, toughness: 1, keywords: ['trample'] }] },
@@ -64,13 +76,14 @@ export const ROLES: Record<string, Partial<CardDef>> = {
 };
 
 function makeRole(state: GameState, controller: PlayerId, role: string, host: Permanent, events: GameEvent[]): void {
-  const spec = ROLES[role];
+  const spec = ROLES[role] ?? MORE_ROLES[role];
   if (!spec) return;
   const defId = `token:role:${role}`;
-  const colors: Color[] = spec.colors ?? [];
+  // Role tokens are colorless (rule 111.10).
+  const colors: Color[] = [];
   state.cardDefs[defId] ??= {
-    id: defId, name: `${role} Role Token`, manaCost: null, manaValue: 0, colors, typeLine: 'Token Enchantment - Aura Role', cardTypes: ['enchantment'], supertypes: [],
-    subtypes: ['Aura', 'Role'], keywords: [], oracleText: '', isToken: true, tokenColors: colors, ...spec,
+    id: defId, name: `${role} Role Token`, manaCost: null, manaValue: 0, typeLine: 'Token Enchantment - Aura Role', cardTypes: ['enchantment'], supertypes: [],
+    subtypes: ['Aura', 'Role'], keywords: [], oracleText: '', isToken: true, tokenColors: spec.colors ?? [], ...spec, colors,
   };
   // A creature keeps only the newest Role from each player.
   const old = host.attachments.filter((id) => { const x = findPermanent(state, id)?.perm; return !!x && x.controller === controller && defOf(state, id).subtypes.includes('Role'); });
@@ -142,9 +155,10 @@ export function applyAmountEffect(state: GameState, ctx: EffectCtx, e: Effect, e
     }
     case 'populate': {
       const mineTokens = mine(state, you, (d, x) => isCreature(d) && !!x.isToken);
-      if (mineTokens.length === 1) copyToken(state, ctx, you, mineTokens[0], state.cardOf[mineTokens[0]!.id]!, COPY_ONCE, events);
+      if (e.how) ctx.mem = [];
+      if (mineTokens.length === 1) copyToken(state, ctx, you, mineTokens[0], state.cardOf[mineTokens[0]!.id]!, { ...COPY_ONCE, ...e.how }, events);
       else if (mineTokens.length > 1) {
-        ask({ player: you, kind: 'cards', purpose: 'populate', zone: 'battlefield', prompt: 'Populate: choose a creature token to copy.', candidates: refs(state, mineTokens.map((x) => x.id)), min: 1, max: 1 }, { kind: 'populate', player: you });
+        ask({ player: you, kind: 'cards', purpose: 'populate', zone: 'battlefield', prompt: 'Populate: choose a creature token to copy.', candidates: refs(state, mineTokens.map((x) => x.id)), min: 1, max: 1 }, { kind: 'populate', player: you, ...(e.how ? { how: e.how } : {}) });
       }
       break;
     }
@@ -262,7 +276,8 @@ export function finishAmountChoice(state: GameState, pending: PendingChoice, ans
       for (const perm of chosen) for (const [name] of bag(perm)) putCounters(state, perm, name, 1, events);
       break;
     case 'populate':
-      for (const perm of chosen) copyToken(state, ctx, effect.player, perm, state.cardOf[perm.id]!, COPY_ONCE, events);
+      if (effect.how) ctx.mem = [];
+      for (const perm of chosen) copyToken(state, ctx, effect.player, perm, state.cardOf[perm.id]!, { ...COPY_ONCE, ...effect.how }, events);
       break;
     case 'bolster':
       for (const perm of chosen) if (effect.subtype) amassOn(state, perm, effect.subtype, effect.count, events); else putCounters(state, perm, '+1', effect.count, events);

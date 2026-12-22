@@ -107,6 +107,8 @@ export function describeEvent(e: GameEvent, ctx: LogCtx): { text: string; kind: 
       return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'copy')} ${cardName(e.card)}.`, kind: 'play' };
     case 'dungeonRoom':
       return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'enter')} ${e.room} (${e.dungeon}).`, kind: 'play' };
+    case 'dungeonDone':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'complete')} the dungeon.`, kind: 'play' };
     case 'landPlayed':
       return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'play')} ${cardName(e.card)}.`, kind: 'play' };
     case 'spellCast':

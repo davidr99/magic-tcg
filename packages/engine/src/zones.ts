@@ -10,7 +10,7 @@ import type {
 } from './types.js';
 import { splitPaid } from './castways.js';
 import {
-  canPayMana, cardInZoneMatches, cardNameOf, checkCond, defOf, evalAmt, findPermanent, hasKeyword, hasX, isQuery, opponentOf, parseQuery, permsMatching, targetCandidates,
+  canPayMana, cardInZoneMatches, gyNowOk, cardNameOf, checkCond, defOf, evalAmt, findPermanent, hasKeyword, hasX, isQuery, opponentOf, parseQuery, permsMatching, targetCandidates,
 } from './core.js';
 import {
   attachPermanent, drawCards, loseLife, movePermToZone, payManaCost, putCardOntoBattlefield, requestChoice, resolvePermanentTargets, resolvePlayerTargets, shuffleLibrary,
@@ -25,6 +25,7 @@ import { bindX } from './r2-amounts.js';
 import { graveyardOf } from './replace.js';
 import { refreshDerived } from './layers.js';
 import { copyFaces, resetFace } from './multipart.js';
+import { cloneChoices, copyCounters, copySources, moreExcept, settleExcept, shortKey } from './r2-tokens.js';
 
 const ZONE_KINDS = new Set([
   'gather', 'gatherUntil', 'take', 'place', 'moveAll', 'eachDoes', 'setEach', 'playerMay', 'flip', 'roll', 'vote', 'clash', 'copySpell', 'retarget',
@@ -125,7 +126,7 @@ export function copiedDef(state: GameState, sourceDef: string, except: CopyExcep
   if (def.faceOf && !base.transforms) def = base;
   const alone = !token && !!base.transforms;
   if (!except && !alone && token === !!def.isToken) return def.id;
-  const id = `${token ? 'copy' : 'as'}:${def.id.replace(/^(?:copy|as):/, '')}${except ? `~${JSON.stringify(except)}` : ''}`;
+  const id = `${token ? 'copy' : 'as'}:${def.id.replace(/^(?:copy|as):/, '')}${except ? `~${shortKey(JSON.stringify(except))}` : ''}`;
   if (!state.cardDefs[id]) {
     const { isToken: _t, faces: _f, faceOf: _o, transforms: _x, ...rest } = def;
     const e = except ?? {};
@@ -139,20 +140,22 @@ export function copiedDef(state: GameState, sourceDef: string, except: CopyExcep
       ...(e.colors ? { colors: e.colors } : {}), ...(e.noCost ? { manaCost: null, manaValue: 0 } : {}),
       ...(e.power !== undefined ? { power: e.power } : {}), ...(e.toughness !== undefined ? { toughness: e.toughness } : {}),
     };
+    if (except) moreExcept(state.cardDefs[id]!, except);
   }
   return id;
 }
 
 /** The definition other objects see when they copy this permanent. */
-function copyableDef(state: GameState, perm: Permanent): string {
+export function copyableDef(state: GameState, perm: Permanent): string {
   return perm.animatedFrom ?? state.cardOf[perm.id]!;
 }
 
 /** Make `perm` a copy of a definition, remembering its own card. */
-function becomeCopy(state: GameState, perm: Permanent, sourceDef: string, except: CopyExcept | undefined, endOfTurn: boolean): void {
+function becomeCopy(state: GameState, perm: Permanent, sourceDef: string, except: CopyExcept | undefined, endOfTurn: boolean, untilTurnOf?: PlayerId): void {
   const token = !!perm.isToken;
   const id = copiedDef(state, sourceDef, except, token);
   if (endOfTurn) perm.animatedFrom ??= state.cardOf[perm.id]!;
+  else if (untilTurnOf) { perm.animatedFrom ??= state.cardOf[perm.id]!; perm.lasting = { card: id, until: untilTurnOf }; }
   else {
     if (perm.animatedFrom) { state.cardOf[perm.id] = perm.animatedFrom; delete perm.animatedFrom; }
     perm.copiedFrom ??= state.cardOf[perm.id]!;
@@ -168,17 +171,19 @@ function finishEntry(state: GameState, e: Extract<ZoneEffect, { kind: 'enterAs' 
   const def = defOf(state, e.card);
   const own = state.cardOf[e.card]!;
   if (isAura(def) && !(chosen && findPermanent(state, chosen))) return;
-  let extra = 0;
+  let extra = 0, mine = false;
   if (def.cloneOf && chosen) {
     const of = findPermanent(state, chosen)?.perm;
-    if (of) {
-      state.cardOf[e.card] = copiedDef(state, copyableDef(state, of), def.cloneOf.except, !!def.isToken);
+    if (of || whereIs(state, chosen)) {
+      state.cardOf[e.card] = copiedDef(state, of ? copyableDef(state, of) : state.cardOf[chosen]!, def.cloneOf.except, !!def.isToken);
       extra = def.cloneOf.except?.counters ?? 0;
+      mine = of?.controller === e.controller;
     }
   }
-  const perm = putCardOntoBattlefield(state, e.card, e.controller, { events, owner: e.owner, tapped: e.how?.tapped, ...e.how?.cast, ...(isAura(def) ? { auraTarget: chosen, decided: true } : { decided: true }) });
+  const perm = putCardOntoBattlefield(state, e.card, e.controller, { events, owner: e.owner, tapped: e.how?.tapped || (!!def.cloneOf?.tapped && !!chosen), ...e.how?.cast, ...(isAura(def) ? { auraTarget: chosen, decided: true } : { decided: true }) });
   if (state.cardOf[e.card] !== own) perm.copiedFrom = own;
   if (extra) putCounters(state, perm, '+1', extra, events);
+  if (chosen && def.cloneOf) copyCounters(state, perm, def.cloneOf.except, mine, events);
   applyHow(state, perm, e.how, events);
 }
 
@@ -250,8 +255,9 @@ function sink(state: GameState, player: PlayerId): void {
 // Copies of spells
 // ---------------------------------------------------------------------------
 
-function stackItemFor(state: GameState, ctx: EffectCtx, target: 'chosen0' | 'subject' | 'this'): StackItem | undefined {
+export function stackItemFor(state: GameState, ctx: EffectCtx, target: 'chosen0' | 'subject' | 'this' | 'mem'): StackItem | undefined {
   if (target === 'chosen0') return state.stack.find((x) => x.id === ctx.targets[0]);
+  if (target === 'mem') return state.stack.find((x) => x.id === ctx.mem?.[0]);
   const card = target === 'this' ? ctx.card ?? ctx.spell?.card : ctx.subject;
   if (!card) return undefined;
   return state.stack.find((x) => x.kind === 'spell' && x.card === card) ?? state.goneSpells?.[card] ?? (target === 'this' ? ctx.spell : undefined);
@@ -263,7 +269,12 @@ export function rememberSpell(state: GameState, item: StackItem): void {
   (state.goneSpells ??= {})[item.card] = { ...item, as: state.cardOf[item.card]! };
 }
 
-function copyOnStack(state: GameState, item: StackItem, controller: PlayerId, except: CopyExcept | undefined, events: GameEvent[]): StackItem {
+export function copyOnStack(state: GameState, item: StackItem, controller: PlayerId, except: CopyExcept | undefined, events: GameEvent[]): StackItem {
+  if (item.kind === 'ability') {
+    const twin: StackItem = { ...item, id: `s${state.nextStackId++}`, controller, targets: [...item.targets] };
+    state.stack.push(twin);
+    return twin;
+  }
   const was = item.as ?? state.cardOf[item.card]!;
   const def = state.cardDefs[was]!;
   const permanent = !def.cardTypes.includes('instant') && !def.cardTypes.includes('sorcery');
@@ -302,7 +313,7 @@ function spot(state: GameState, id: string): { owner: PlayerId; zone: Zone } | n
 export function matchingCards(state: GameState, ids: readonly string[], q: QueryKind | undefined): string[] {
   if (!q) return [...ids];
   const parsed = parseQuery(q);
-  return ids.filter((id) => !!state.cardOf[id] && cardInZoneMatches(defOf(state, id), parsed));
+  return ids.filter((id) => !!state.cardOf[id] && gyNowOk(state, id, parsed) && cardInZoneMatches(defOf(state, id), parsed));
 }
 
 function reveal(state: GameState, player: PlayerId, ids: readonly string[], from: 'library' | 'hand', events: GameEvent[]): void {
@@ -515,9 +526,9 @@ export function runZoneEffect(state: GameState, ctx: EffectCtx, e: ZoneEffect, r
       const next: Effect = { ...e, slot: e.slot + 1 };
       const by = e.by ?? item.controller;
       const def = defOf(state, item.card);
-      const kinds = item.kind === 'spell' ? spellParts(def, item.modes, splitPaid(def, item)).kinds : item.targetKinds ?? [];
+      let kinds = item.kind === 'spell' ? spellParts(def, item.modes, splitPaid(def, item)).kinds : item.targetKinds ?? def.activated?.[item.abilityIndex ?? -1]?.targets ?? [];
       const now0 = bindX(kinds, item.x);
-      if (now0) kinds.splice(0, kinds.length, ...now0);
+      if (now0) kinds = now0;
       const kind = kinds[e.slot];
       const now = item.targets[e.slot]!;
       if (!kind || now === '') return [next];
@@ -570,9 +581,8 @@ export function runZoneEffect(state: GameState, ctx: EffectCtx, e: ZoneEffect, r
       return undefined;
     }
     case 'becomeCopy': {
-      const of = resolvePermanentTargets(state, ctx, e.of)[0];
-      const source = of ? copyableDef(state, of) : undefined;
-      if (source) for (const perm of resolvePermanentTargets(state, ctx, e.target)) if (perm.id !== of!.id) becomeCopy(state, perm, source, e.except, !!e.endOfTurn);
+      const from = copySources(state, ctx, e.of)[0];
+      if (from) for (const perm of resolvePermanentTargets(state, ctx, e.target)) if (perm.id !== from.perm?.id) becomeCopy(state, perm, from.card, e.except && settleExcept(state, ctx, e.except), !!e.endOfTurn, e.yourNextTurn ? ctx.controller : undefined);
       return undefined;
     }
     case 'exileIfDies':
@@ -593,9 +603,9 @@ export function runZoneEffect(state: GameState, ctx: EffectCtx, e: ZoneEffect, r
         if (hosts.length === 1) { finishEntry(state, e, hosts[0], events); return undefined; }
         return ask(e.controller, { op: 'host' }, { kind: 'cards', purpose: 'auraHost', zone: 'battlefield', prompt: `Choose what ${def.name} enchants.`, ids: hosts, min: 1, max: 1 });
       }
-      const options = def.cloneOf ? permsMatching(state, def.cloneOf.q, e.controller, e.card).map((x) => x.id) : [];
+      const options = def.cloneOf && checkCond(state, def.cloneOf.if, { controller: e.controller, targets: [] }) ? cloneChoices(state, def.cloneOf.q, e.controller, e.card) : [];
       if (options.length === 0) { finishEntry(state, e, undefined, events); return undefined; }
-      return ask(e.controller, { op: 'clone' }, { kind: 'cards', purpose: 'clone', zone: 'battlefield', prompt: `${def.name} ${def.cloneOf!.must ? 'enters' : 'may enter'} as a copy of one of these.`, ids: options, min: def.cloneOf!.must ? 1 : 0, max: 1 });
+      return ask(e.controller, { op: 'clone' }, { kind: 'cards', purpose: 'clone', zone: findPermanent(state, options[0]!) ? 'battlefield' : 'graveyard', prompt: `${def.name} ${def.cloneOf!.must ? 'enters' : 'may enter'} as a copy of one of these.`, ids: options, min: def.cloneOf!.must ? 1 : 0, max: 1 });
     }
     case 'link': {
       const ids = e.of === 'mem' ? ctx.mem ?? [] : [ctx.targets[Number(e.of.slice(6))] ?? ''];
@@ -615,7 +625,9 @@ export function runZoneEffect(state: GameState, ctx: EffectCtx, e: ZoneEffect, r
     case 'recall': {
       const src = ctx.sourceId ?? '';
       const ids = (e.gone ? state.left?.[src]?.linked : state.linked?.[src] ?? state.left?.[src]?.linked) ?? [];
-      ctx.mem = matchingCards(state, ids.filter((id) => whereIs(state, id)?.zone === 'exile'), e.q);
+      // "Each other card exiled with it": not the ones this ability has just dealt with.
+      const now = e.q && parseQuery(e.q).oth ? ctx.mem ?? [] : [];
+      ctx.mem = matchingCards(state, ids.filter((id) => !now.includes(id) && whereIs(state, id)?.zone === 'exile'), e.q);
       return undefined;
     }
     case 'showMem': {
@@ -681,7 +693,7 @@ function castFreely(state: GameState, ctx: EffectCtx, e: Extract<ZoneEffect, { k
   if (extra?.energy) state.players[player].energy = (state.players[player].energy ?? 0) - extra.energy;
   const item: StackItem = {
     id: `s${state.nextStackId++}`, kind: 'spell', controller: player, card: op.card, targets, ...(modes ? { modes } : {}),
-    ...(hasX(def.manaCost) ? { x: 0 } : {}), ...(e.exileAfter ? { flashback: true } : {}), ...(at.owner !== player ? { owner: at.owner } : {}),
+    ...(ctx.copies?.includes(op.card) ? { copy: true } : {}), ...(hasX(def.manaCost) ? { x: 0 } : {}), ...(e.exileAfter ? { flashback: true } : {}), ...(at.owner !== player ? { owner: at.owner } : {}),
     ...(at.zone === 'hand' ? { fromHand: true, from: 'hand' as const } : { from: at.zone }), ...(pay.length ? { paid: pay } : {}),
   };
   state.stack.push(item);
@@ -770,9 +782,10 @@ export function answerZoneChoice(
     case 'castCard': {
       if (e.kind !== 'castFree' || !selected[0]) return [];
       const more = (e.count ?? 1) - 1;
+      const before = state.pending;
       if (more > 0) resume = { ...resume, remaining: [{ ...e, count: more }, ...resume.remaining] };
       castNext(state, ctx, e, selected[0], undefined, [], resume, events);
-      return more > 0 && !state.pending ? [{ ...e, count: more }] : [];
+      return more > 0 && state.pending === before ? [{ ...e, count: more }] : [];
     }
     case 'castModes':
       if (e.kind === 'castFree') castNext(state, ctx, e, op.card, op.sets[option], [], resume, events);

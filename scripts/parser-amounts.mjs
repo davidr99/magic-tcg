@@ -37,15 +37,21 @@ export function amountsParser(h) {
   const requote = (text) => text.replace(/«(\d+)»/g, (_m, i) => `"${quotes[Number(i)]}"`);
 
   /** Engine data for abilities written on a token. */
-  function tokenAbilities(ids, subtypes) {
-    const text = ids.map((i) => quotes[i]).join('\n');
+  function tokenAbilities(ids, subtypes, as = {}) {
+    let text = as.words ? ids.join('\n') : ids.map((i) => quotes[i].replace(/,$/, '')).join('\n');
+    // A token whose own ability makes a token with an ability: "... with '{r}: this token gets +1/+0 until end of turn.'"
+    text = text.replace(/ with '((?:when|whenever|\{).+?\.?)'(?=\.?$)/s, (_x, q) => ` with "${q.replaceAll('this token', '~')}"`);
+    // A named token speaks of itself by its name.
+    if (as.name) text = text.replaceAll(as.name.toLowerCase(), '~');
+    const creature = !as.types || as.types.includes('creature');
     // Inside the quotes "~" must mean the token, not the card that makes it.
     for (const m of card.raw.matchAll(/["“]([^"“”]*)["”]/g)) if (card.name && [card.name, ...(/legendary/i.test(card.type) ? [',', ' of ', ' the '].map((x) => card.name.split(x)[0]) : [])].some((n) => m[1].includes(n))) return null;
-    const def = h.nested({ name: 'This token', power: '1', toughness: '1' }, { cardTypes: ['creature'], supertypes: [], subtypes, manaCost: null, keywords: [], power: 1, toughness: 1 }, text);
+    const def = h.nested({ name: 'This token', power: '1', toughness: '1' }, { cardTypes: as.types ?? ['creature'], supertypes: [], subtypes, manaCost: null, keywords: [], ...(creature ? { power: 1, toughness: 1 } : {}) }, text);
     if (!def) return null;
+    if (as.types) { delete def.typeLine; if (def.targets && !subtypes.includes('Aura')) return null; }
     const { cardTypes, supertypes, subtypes: _s, manaCost, power, toughness, autoConverted, keywords, ...rest } = def;
     void cardTypes; void supertypes; void _s; void manaCost; void power; void toughness; void autoConverted;
-    if (Object.keys(rest).some((k) => !['triggers', 'activated', 'static', 'mana', 'blockLimit', 'toxic', 'ward'].includes(k))) return null;
+    if (Object.keys(rest).some((k) => !['triggers', 'activated', 'static', 'mana', 'blockLimit', 'toxic', 'ward', ...(as.types ? ['targets', 'cantBlockQ', 'entersTapped'] : [])].includes(k))) return null;
     const show = text.replaceAll('~', 'this token').replace(/\{([a-z\d/]+)\}/g, (x) => x.toUpperCase());
     return { text: show.split('\n').map((l) => `${l[0].toUpperCase()}${l.slice(1)}.`).join('\n'), ...(keywords.length ? { keywords } : {}), ...rest };
   }
@@ -734,7 +740,7 @@ export function amountsParser(h) {
   }
 
   return {
-    amount, each, clause, effects, follow, condition, cost, limits, prefix, mana, choose, keyword, line, noun, stash, unstash, requote,
-    words: (l) => l.replace(WORDS, ''), setCard: (c) => { const old = card; card = c; return old; },
+    amount, each, clause, effects, follow, condition, cost, limits, prefix, mana, choose, keyword, line, noun, stash, unstash, requote, tokenAbilities, tokenType, quoted: (i) => quotes[i],
+    raw: () => card.raw ?? '', words: (l) => l.replace(WORDS, ''), setCard: (c) => { const old = card; card = c; return old; },
   };
 }

@@ -3,7 +3,8 @@ import { legendOk } from './r2-amounts.js';
 import type {
   ActivatedAbility, CardDef, Effect, GameEvent, GameState, Permanent, PlayerId,
 } from './types.js';
-import { checkCond, defOf, findPermanent, opponentOf } from './core.js';
+import { checkCond, defOf, findPermanent, opponentOf, parseQuery, permMatches } from './core.js';
+import { rulesOn } from './rules.js';
 import { movePermToZone, requestChoice, runDiesTrigger } from './effects.js';
 
 export function isWalker(state: GameState, perm: Permanent): boolean {

@@ -12,6 +12,7 @@ import { attackTargetsError, loyaltyBlockReason, loyaltyOf, sorceryOnly } from '
 import { castWays, craftMaterials, faceDef, hasCastFaces, isSpecialAction, landFaces, otherCastable, timingAllows, type CastWay } from './multipart.js';
 import { countersOn } from './amounts.js';
 import { bindX, slotOpen, splitSecond, tied } from './r2-amounts.js';
+import { forSpell } from './r2-tokens.js';
 import { blockCap, blockFloor, paramBlockReason } from './blocking.js';
 import { canSacrifice, looseKind, blockersError, bindRefs, attackersError, barredFromAttack, blockerOf, sameBlockerError, trimAttackers } from './r2-rules.js';
 import { attackTax, castForbidden, castWithFlash, hasRule, paramQuery, paramsOf } from './rules.js';
@@ -169,7 +170,10 @@ export function castVariants(state: GameState, player: PlayerId, instanceId: str
   return ways.filter((w) => timingAllows(state, player, w.def) && !costBlockReason(state, player, w.def.cast?.additional, instanceId)).flatMap((w) => faceVariants(state, player, instanceId, w));
 }
 
-function faceVariants(state: GameState, player: PlayerId, instanceId: string, { face, def, cost: base, graveyard: flashback }: CastWay): CastVariant[] {
+function faceVariants(state: GameState, player: PlayerId, instanceId: string, way: CastWay): CastVariant[] {
+  return forSpell(way.def, () => faceVariantsOf(state, player, instanceId, way));
+}
+function faceVariantsOf(state: GameState, player: PlayerId, instanceId: string, { face, def, cost: base, graveyard: flashback }: CastWay): CastVariant[] {
   const final = (c: string): string => adjustCost(state, player, instanceId, c, def);
   const help = def.cast?.help as 'convoke' | 'improvise' | undefined;
   const out: CastVariant[] = [];
@@ -471,6 +475,10 @@ export function abilityCosts(state: GameState, player: PlayerId, permId: string,
   if (ability.cost.counterX) {
     if (!canPayMana(state, player, mana, exclude)) return [];
     return Array.from({ length: Math.min(30, countersOn(findPermanent(state, permId)?.perm, ability.cost.counterX)) }, (_, i) => ({ x: i + 1, mana }));
+  }
+  if (hasX(mana) && ability.xIs) {
+    const only = evalAmt(state, ability.xIs, { controller: player, sourceId: permId });
+    return xValues(state, player, mana, exclude, undefined, help).filter((x) => x === only).map((x) => ({ x, mana: costWithX(mana, x) }));
   }
   if (hasX(mana)) return xValues(state, player, mana, exclude, undefined, help).map((x) => ({ x, mana: costWithX(mana, x) }));
   return canPayMana(state, player, mana, exclude, help) ? [{ mana }] : [];

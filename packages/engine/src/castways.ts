@@ -16,6 +16,7 @@ import { refreshDerived } from './layers.js';
 import { graveyardOf } from './replace.js';
 import { castForbidden, castWithFlash } from './rules.js';
 import { castVariants, hasPossibleBlockers, inHandOrPlayable, modeSets, playSource, rebaseTargets, spellParts, targetCombos, type CastVariant, type PlaySource } from './legal.js';
+import { FACE_DOWN_SPELL, forSpell } from './r2-tokens.js';
 import { shuffle } from './rng.js';
 import { collectTriggers, describeTarget, triggerWard } from './triggers.js';
 import { offeringLeft, splicedDef, splicedOn } from './r2-amounts.js';
@@ -431,7 +432,7 @@ export function wayVariants(state: GameState, player: PlayerId, id: string, forc
           for (const aimed of aims) {
             const w = { ...v, ...(x !== undefined ? { x } : {}), ...(aimed ? { aimed } : {}) };
             const cost = settledCost(state, player, id, def, w, b.mana, forced);
-            if (!costPayable(state, player, b.costs, x) || !plan(state, player, cost, needsFor(state, player, id, def, b, x), [], helpOf(def, way)).ok) continue;
+            if (!costPayable(state, player, b.costs, x) || !forSpell(way?.faceDown ? FACE_DOWN_SPELL : def, () => plan(state, player, cost, needsFor(state, player, id, def, b, x), [], helpOf(def, way))).ok) continue;
             ok = true;
             out.push({ ...w, cost });
           }
@@ -493,8 +494,9 @@ function castCard(state: GameState, player: PlayerId, id: string, v: CastVariant
   const def = defOf(state, id);
   const b = bill(def, v, forced);
   const needs = needsFor(state, player, id, def, b, v.x);
-  const p = plan(state, player, v.cost, needs, picks, helpOf(def, b.way));
-  const spent = p.ok ? paySpell(state, player, p.cost, def.cast?.spend, events, p.exclude, helpOf(def, b.way)) : null;
+  const paidFor = b.way?.faceDown ? FACE_DOWN_SPELL : def;
+  const p = forSpell(paidFor, () => plan(state, player, v.cost, needs, picks, helpOf(def, b.way)));
+  const spent = p.ok ? forSpell(paidFor, () => paySpell(state, player, p.cost, def.cast?.spend, events, p.exclude, helpOf(def, b.way))) : null;
   if (spent === null) throw new Error('Not enough mana');
   const ps = state.players[player];
   const source = usualSource(state, player, id, v, forced);
@@ -530,7 +532,7 @@ function castCard(state: GameState, player: PlayerId, id: string, v: CastVariant
   }
   const used = [...paidNames(def, v), ...(forced?.cost !== undefined ? ['Madness'] : [])];
   const item: StackItem = {
-    id: `s${state.nextStackId++}`, kind: 'spell', controller: player, card, targets: [...targets], from, spent, ...(from === 'hand' ? { fromHand: true } : {}), ...(source && source.owner !== player ? { owner: source.owner } : {}),
+    id: `s${state.nextStackId++}`, kind: 'spell', controller: player, card, targets: [...targets], from, spent, ...(def.isToken ? { copy: true } : {}), ...(from === 'hand' ? { fromHand: true } : {}), ...(source && source.owner !== player ? { owner: source.owner } : {}),
     ...(v.x !== undefined ? { x: v.x } : {}), ...(v.modes ? { modes: v.modes } : {}),
     ...(v.kicked || used.some((n) => n.startsWith('Kicker') || n === 'Multikicker') ? { kicked: true } : {}),
     ...(v.flashback || b.way?.exile || source?.exileAfter ? { flashback: true } : {}), ...(used.length ? { used } : {}), ...(picks.flat().length ? { paid: picks.flat() } : {}), ...(trueCard ? { trueCard } : {}), ...(haste ? { haste } : {}),
@@ -553,7 +555,7 @@ export function castByWay(state: GameState, player: PlayerId, action: Extract<Ac
   const variant = same.find((v) => targetsOf(v).some((c) => sameList(c, targets)));
   if (!variant) throw new Error('Invalid or missing targets for this spell');
   const b = bill(def, variant);
-  const pay = nextPayment(state, player, variant.cost, needsFor(state, player, action.card, def, b, variant.x), action.pay, action.split, helpOf(def, b.way));
+  const pay = forSpell(b.way?.faceDown ? FACE_DOWN_SPELL : def, () => nextPayment(state, player, variant.cost, needsFor(state, player, action.card, def, b, variant.x), action.pay, action.split, helpOf(def, b.way)));
   if ('error' in pay) throw new Error(pay.error);
   if ('ask' in pay) { askForAction(state, player, pay.ask, action, events); return false; }
   castCard(state, player, action.card, variant, targets, pay.picks, events);
@@ -1005,7 +1007,7 @@ function castNow(state: GameState, ctx: EffectCtx, e: Extract<Effect, { kind: 'c
   }
   while (chosen.length && !chosen.at(-1)) chosen.pop();
   const b = bill(def, v, forced);
-  const pay = nextPayment(state, me, v.cost, needsFor(state, me, id, def, b, v.x), step.pay, step.pay ? step.split : undefined, helpOf(def, b.way));
+  const pay = forSpell(def, () => nextPayment(state, me, v.cost, needsFor(state, me, id, def, b, v.x), step.pay, step.pay ? step.split : undefined, helpOf(def, b.way)));
   if ('error' in pay) return give();
   if ('ask' in pay) {
     const { ask: need } = pay;
