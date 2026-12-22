@@ -91,6 +91,7 @@ export function noteFacts(state: GameState, events: GameEvent[]): void {
         if (e.token) bump(state, 'tokens', e.player);
         break;
       }
+      case 'attacked': bump(state, 'attackers', e.player, e.attackers.length); break;
       case 'spellCast': {
         const types = state.cardDefs[e.card]?.cardTypes ?? [];
         const item = state.stack.find((x) => x.id === e.stackId);

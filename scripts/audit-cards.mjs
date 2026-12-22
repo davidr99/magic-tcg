@@ -6,10 +6,11 @@ const issues = [];
 /** One spell, mode, trigger or ability: its targets and the effects that use them. */
 function check(label, targets, effects, aura = false) {
   const n = (targets ?? []).length;
-  // Emblems and tokens with abilities, and a "when you do" part: those have targets of their own.
+  // Emblems and tokens with abilities, abilities handed out (checked separately below) and a "when you do" part have targets of their own.
   const nested = [];
   const text = JSON.stringify(effects ?? [], (k, v) => {
     if (v?.kind === 'reflex') { check(`${label} (when you do)`, v.targets, v.effects); return undefined; }
+    if (k === 'change') return undefined;
     if (k !== 'triggers' && k !== 'abilities') return v;
     nested.push(...(Array.isArray(v) ? v : [...(v.triggers ?? []), ...(v.activated ?? [])]));
     return undefined;
@@ -33,7 +34,13 @@ for (const c of ALL_CARDS.flatMap((x) => [x, ...(x.faces ?? [])])) {
     if (t.modes) (t.modes.list ?? t.modes).forEach((m, k) => check(`${c.name} trigger ${i + 1} mode ${k + 1}`, m.targets, m.effects));
     else check(`${c.name} trigger ${i + 1}`, t.targets, t.effects);
   });
-  if (c.cardTypes.includes('land') && !c.mana && !c.activated?.length) issues.push(`${c.name}: land without mana or abilities`);
+  JSON.stringify([c.static, c.spellEffects, c.etb, c.triggers, c.activated, c.cast], (k, v) => {
+    if (v && typeof v === 'object' && !Array.isArray(v) && (v.kind === 'change' || k === 'change')) {
+      for (const a of [...(v.activated ?? []), ...(v.triggers ?? [])]) check(`${c.name} grants "${a.name ?? a.text}"`, a.targets, a.effects);
+    }
+    return v;
+  });
+  if (c.cardTypes.includes('land') && !c.mana && !c.activated?.length && !c.static?.length && !c.triggers?.length) issues.push(`${c.name}: land without mana or abilities`);
 }
 console.log(`${ALL_CARDS.length} cards audited, ${issues.length} issues`);
 console.log(issues.slice(0, Number(process.argv[2] ?? 60)).join('\n'));

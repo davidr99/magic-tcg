@@ -7,6 +7,7 @@ import type {
   ActivatedAbility, CardDef, Cond, EffectCtx, GameEvent, GameState, Permanent, PlayerId, StackItem,
 } from './types.js';
 import { defOf, findPermanent, isInstantSpeed, permsMatching, cardInZoneMatches, parseQuery } from './core.js';
+import { graveyardOf } from './replace.js';
 import { bump } from './turn-facts.js';
 import { animate, movePermToZone, putCardOntoBattlefield, sacrificePermanent, shuffleLibrary } from './effects.js';
 
@@ -51,22 +52,18 @@ export function resetFace(state: GameState, id: string): void {
   if (base) state.cardOf[id] = base;
 }
 
-/** The definition of a permanent, or the one it had when it left. */
-export function lastDef(state: GameState, id: string): CardDef {
-  const left = findPermanent(state, id) ? undefined : state.left?.[id]?.card;
-  return (left && state.cardDefs[left]) || defOf(state, id);
-}
-
 /** Run `fn` with a permanent that left looking the way it last did. */
 export function asItWas<T>(state: GameState, id: string | undefined, fn: () => T): T {
-  const left = id && !findPermanent(state, id) ? state.left?.[id]?.card : undefined;
-  if (!id || !left || !state.cardDefs[left]) return fn();
-  const now = state.cardOf[id]!;
-  state.cardOf[id] = left;
+  const left = id && !findPermanent(state, id) ? state.left?.[id] : undefined;
+  if (!id || !left || (!left.def && !state.cardDefs[left.card ?? ''])) return fn();
+  const now = state.cardOf[id]!, derived = state.derived;
+  if (left.card) state.cardOf[id] = left.card;
+  if (left.def) state.derived = { ...derived, [id]: left.def };
   try {
     return fn();
   } finally {
     state.cardOf[id] = now;
+    if (derived) state.derived = derived; else delete state.derived;
   }
 }
 
@@ -152,8 +149,9 @@ export function leaveStack(state: GameState, item: StackItem, to: 'graveyard' | 
     ps.library.push(item.card);
     shuffleLibrary(state, item.controller, events);
   } else {
-    ps[to].push(item.card);
-    if (to === 'graveyard' && !defOf(state, item.card).cardTypes.some((t) => t === 'instant' || t === 'sorcery')) bump(state, 'descended', item.controller);
+    const pile = to === 'graveyard' ? graveyardOf(state, item.controller, item.card) : ps[to];
+    pile.push(item.card);
+    if (pile === ps.graveyard && !defOf(state, item.card).cardTypes.some((t) => t === 'instant' || t === 'sorcery')) bump(state, 'descended', item.controller);
   }
 }
 

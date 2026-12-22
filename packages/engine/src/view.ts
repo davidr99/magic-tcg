@@ -5,6 +5,8 @@ import type {
 import {
   canAttackNow, canBlockNow, defOf, effectivePower, effectiveToughness, keywordsOf, opponentOf,
 } from './core.js';
+import { requiredBlockers } from './blocking.js';
+import { describeChosen } from './entry.js';
 import { blockerBlockReason } from './legal.js';
 import { loyaltyOf } from './walkers.js';
 
@@ -31,6 +33,8 @@ export interface PermanentView {
   isToken: boolean;
   canAttack: boolean;
   canBlock: boolean;
+  /** What was chosen as it entered: a colour, a creature type... */
+  chosen?: string[];
 }
 
 export interface PlayerSideView {
@@ -76,6 +80,8 @@ export interface CombatView {
   damageDone: boolean;
   /** While blockers are being declared: what each creature may block. */
   canBlock?: Record<string, string[]>;
+  /** Blocks the defending player has to make, at least. */
+  mustBlock?: Record<string, string>;
 }
 
 export type ChoiceView = Omit<PendingChoice, 'resume'>;
@@ -101,6 +107,26 @@ export interface PlayerView {
   lifeTotals: Record<PlayerId, number>;
 }
 
+const shown = new WeakMap<CardDef, CardDef>();
+/** A changed definition under an id of its own, so clients can tell it from the printed card. */
+function shownDef(state: GameState, id: string): CardDef {
+  const def = defOf(state, id);
+  const base = state.cardDefs[state.cardOf[id]!]!;
+  if (def === base) return def;
+  let out = shown.get(def);
+  if (!out) {
+    const text = JSON.stringify(def);
+    if (text === JSON.stringify(base)) out = base;
+    else {
+      let h = 0;
+      for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) >>> 0;
+      out = { ...def, id: `${def.id}^${h.toString(36)}`, art: def.art ?? def.id };
+    }
+    shown.set(def, out);
+  }
+  return out;
+}
+
 function cardRef(state: GameState, id: string): CardRef {
   return { instanceId: id, cardId: state.cardOf[id] ?? '' };
 }
@@ -119,6 +145,7 @@ function legalBlocks(state: GameState): Record<string, string[]> {
 }
 
 export function getPlayerView(state: GameState, viewer: PlayerId | null): PlayerView {
+  const changed: Record<string, CardDef> = {};
   const sideFor = (p: PlayerId): PlayerSideView => {
     const ps = state.players[p];
     const visibleDefs = new Set<string>();
@@ -130,8 +157,9 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
       graveyard: ps.graveyard.map((id) => cardRef(state, id)),
       exile: ps.exile.map((id) => cardRef(state, id)),
       battlefield: ps.battlefield.map((perm) => {
-        const def = defOf(state, perm.id);
+        const def = shownDef(state, perm.id);
         visibleDefs.add(def.id);
+        if (!state.cardDefs[def.id]) changed[def.id] = def;
         return {
           id: perm.id, cardId: def.id, owner: perm.owner, controller: perm.controller,
           tapped: perm.tapped, summoningSick: perm.summoningSick, enteredTurn: perm.enteredTurn,
@@ -142,6 +170,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
           ...(perm.attachedTo ? { attachedTo: perm.attachedTo } : {}),
           attachments: [...perm.attachments], isToken: !!perm.isToken,
           canAttack: canAttackNow(state, perm), canBlock: canBlockNow(state, perm),
+          ...(perm.chosen ? { chosen: Object.entries(perm.chosen).map(([c, v]) => describeChosen(c, v!)) } : {}),
         };
       }),
       ...(ps.emblems?.length ? { emblems: ps.emblems.map((x) => ({ id: x.id, cardId: state.cardOf[x.id] ?? '', text: defOf(state, x.id).oracleText })) } : {}),
@@ -177,7 +206,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
   const combat: CombatView | null = state.combat ? {
     attackers: [...state.combat.attackers], ...(state.combat.targets ? { targets: { ...state.combat.targets } } : {}), blocks: { ...state.combat.blocks },
     blocksDeclared: !!state.combat.blocksDeclared, damageDone: !!state.combat.damageDone,
-    ...(state.step === 'declareBlockers' && !state.combat.blocksDeclared ? { canBlock: legalBlocks(state) } : {}),
+    ...(state.step === 'declareBlockers' && !state.combat.blocksDeclared ? { canBlock: legalBlocks(state), ...requiredBlockers(state) } : {}),
   } : null;
 
   // Only include definitions for cards visible to this viewer, plus token definitions.
@@ -191,7 +220,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
   if (pending && !(isHiddenZone(pending.zone) && pending.player !== viewer)) {
     for (const c of pending.candidates ?? []) visibleCardIds.add(c.cardId);
   }
-  const defs: Record<string, CardDef> = {};
+  const defs: Record<string, CardDef> = { ...changed };
   for (const [id, def] of Object.entries(state.cardDefs)) {
     if ((def.isToken || def.art) && visibleCardIds.has(id)) defs[id] = def;
   }

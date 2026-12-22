@@ -1,4 +1,5 @@
 // Outcomes of dynamic amounts, counters, tokens with abilities, activation costs and choosing several modes.
+import { defOf } from '../src/core.js';
 import { describe, expect, it } from 'vitest';
 import {
   castBlockReason, effectivePower, effectiveToughness, getLegalActions, hasKeyword, keywordsOf, type Action, type GameState, type Permanent, type PlayerId,
@@ -110,11 +111,11 @@ describe('amounts read from the game', () => {
     s = settle(edit(s, () => undefined));
     s = cast(s, 'Ball Lightning');
     // One red symbol from the god and six from two Ball Lightnings.
-    expect(s.cardDefs[s.cardOf[byName(s, 'p1', 'Purphoros, God of the Forge')[0]!.id]!]!.cardTypes).toContain('creature');
+    expect(defOf(s, byName(s, 'p1', 'Purphoros, God of the Forge')[0]!.id).cardTypes).toContain('creature');
     s = until(s, (x) => x.activePlayer === 'p2' && x.step === 'main1');
     const god = byName(s, 'p1', 'Purphoros, God of the Forge')[0]!;
     expect(byName(s, 'p1', 'Ball Lightning')).toHaveLength(0);
-    expect(s.cardDefs[s.cardOf[god.id]!]!.cardTypes).not.toContain('creature');
+    expect(defOf(s, god.id).cardTypes).not.toContain('creature');
   });
 });
 

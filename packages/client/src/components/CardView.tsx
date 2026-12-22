@@ -3,9 +3,10 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import type { CardDef } from '@magic-tcg/engine';
 import {
-  CARD_BACK_URL, KEYWORD_LABELS, assetUrl, cardFallbackImageUrl, cardImageUrl, cardProxyAvailable, cardProxyImageUrl, colorClass,
+  CARD_BACK_URL, assetUrl, cardFallbackImageUrl, cardImageUrl, cardProxyAvailable, cardProxyImageUrl, colorClass,
   getCatalogueEntry, getDef, manaSymbols, otherParts, pictureId, splitTypeLine, typeLineLabel,
 } from '../cards';
+import { keywordLabel } from '../keywords';
 import { getState, update } from '../store';
 
 const SYMBOL_TITLES: Record<string, string> = {
@@ -158,7 +159,7 @@ export function CardFaceFallback({ card, compact }: { card: CardDisplay; compact
       </div>
       <div class="cf-text">
         <div class="cf-rules">{stripReminder(card.oracleText) || (card.isToken ? '' : '')}</div>
-        {card.isToken && card.keywords?.length ? <div class="cf-keywords">{card.keywords.map((k) => KEYWORD_LABELS[k] ?? k).join(', ')}</div> : null}
+        {card.isToken && card.keywords?.length ? <div class="cf-keywords">{card.keywords.map((k) => keywordLabel(k)).join(', ')}</div> : null}
       </div>
       {isCreature && <div class="cf-pt"><span>{card.power}</span>/<span>{card.toughness}</span></div>}
     </div>

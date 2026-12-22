@@ -3,7 +3,8 @@
 import {
   applyAction, canAttackNow, canBlockNow, defOf, effectivePower, effectiveToughness, findPermanent, getLegalActions, hasKeyword,
   keywordsOf, isWalker, loyaltyOf, manaSources, opponentOf, blockerBlockReason, checkDeclareAttackers, checkDeclareBlockers, evasionReason, isManaAbility, leastUseful, requiredAttackers, faceDef,
-  completeBlocks, requiredBlocks,
+  completeBlocks,
+  blockFloor, combatPower,
   type Action, type CardDef, type GameState, type Permanent, type PlayerId, type PendingChoice,
 } from '@magic-tcg/engine';
 
@@ -45,6 +46,24 @@ function keepValue(state: GameState, id: string): number {
   return d.cardTypes.includes('land') ? 3 : 2 + d.manaValue;
 }
 
+/** Which colour, creature type... to name: the most common one, among the opponent's cards for protection, else among ours. */
+function chooseEntry(state: GameState, player: PlayerId, eff: Extract<PendingChoice['resume']['effect'], { kind: 'entry' }>): number {
+  const text = JSON.stringify(eff.effects ?? (eff.perm ? defOf(state, eff.perm) : ''));
+  const foe = state.players[opponentOf(player)];
+  const me = state.players[player];
+  const ids = eff.what.c === 'color' && /"pro\$color"|"prevent"/.test(text)
+    ? [...foe.battlefield.map((x) => x.id), ...foe.graveyard]
+    : [...me.battlefield.map((x) => x.id), ...me.hand, ...me.graveyard, ...me.library];
+  const seen = new Map<string, number>();
+  for (const id of ids) {
+    const d = defOf(state, id);
+    for (const v of eff.what.c === 'color' ? d.colors : d.subtypes) seen.set(v, (seen.get(v) ?? 0) + 1);
+  }
+  let best = 0;
+  eff.values.forEach((v, i) => { if ((seen.get(v) ?? 0) > (seen.get(eff.values[best]!) ?? 0)) best = i; });
+  return best;
+}
+
 function answerChoice(state: GameState, player: PlayerId, pending: PendingChoice, difficulty: BotDifficulty, depth = 0): Action {
   const eff = pending.resume.effect;
   const respond = (extra: { yes?: boolean; option?: number; selected?: string[] }): Action => ({ type: 'resolveChoice', choiceId: pending.id, ...extra });
@@ -61,6 +80,11 @@ function answerChoice(state: GameState, player: PlayerId, pending: PendingChoice
     const decline = pending.kind === 'cards' ? respond({ selected: [] }) : respond({ yes: false });
     if (depth >= 2) return decline;
     return bestOf(state, player, [decline, pay], answer, depth + 1, !!state.combat)?.action ?? decline;
+  }
+  if (eff.kind === 'entry') {
+    if (eff.what.c === 'payLife') return respond({ yes: state.players[player].life > 5 + eff.what.n });
+    if (eff.what.c === 'reveal') return respond({ selected: (pending.candidates ?? []).slice(0, 1).map((c) => c.instanceId) });
+    return respond({ option: chooseEntry(state, player, eff) });
   }
   if (eff.kind === 'triggerTarget' || eff.kind === 'triggerMode' || eff.kind === 'choose' || eff.kind === 'payX') {
     const all = (pending.options ?? []).map((_, option) => respond({ option }));
@@ -233,11 +257,17 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
       const d = defOf(state, p.id);
       if (!d.cardTypes.includes('creature')) return false;
       if (!canAttackNow(state, p)) return false;
-      return effectivePower(state, p) > 0 || hasKeyword(state, p, 'unblockable');
+      return combatPower(state, p) > 0 || hasKeyword(state, p, 'unblockable');
     }).map((p) => p.id);
     const forced = requiredAttackers(state, player);
     const attack = (ids: string[]): Action => {
-      const attackers = [...new Set([...ids, ...forced])];
+      let attackers = [...new Set([...ids, ...forced])];
+      // Too dear to attack with everything (or not allowed alone): leave the weakest at home.
+      if (attackers.length > 1 && checkDeclareAttackers(state, player, attackers) !== null) {
+        const ranked = attackers.sort((a, b) => effectivePower(state, findPermanent(state, b)!.perm) - effectivePower(state, findPermanent(state, a)!.perm));
+        while (ranked.length > 1 && checkDeclareAttackers(state, player, ranked) !== null) ranked.pop();
+        attackers = ranked;
+      }
       return attackers.length > 0 && checkDeclareAttackers(state, player, attackers) === null ? { type: 'declareAttackers', attackers } : pass;
     };
     if (candidates.length === 0) return attack([]);
@@ -295,10 +325,11 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
       const atWalker = combat.targets?.[attackerId] !== undefined && combat.targets[attackerId] !== player;
       const desperate = atWalker ? worthDefending(state, attackerId, scored[0]!.b)
         : state.players[player].life <= attackerPower + 2 || attackerPower >= 4 || state.players[player].life <= 6;
-      if (hasKeyword(state, attacker, 'menace')) {
+      const need = blockFloor(state, attacker);
+      if (need > 1) {
         // A menacing attacker is legal with either zero or at least two blockers — never exactly one.
-        if (scored.length < 2) continue;
-        const pair = scored.slice(0, 2);
+        if (scored.length < need) continue;
+        const pair = scored.slice(0, need);
         const combinedKills = pair.some((p) => hasKeyword(state, p.b, 'deathtouch')) || pair.reduce((sum, p) => sum + effectivePower(state, p.b), 0) >= aTough;
         if (combinedKills || desperate) {
           for (const p of pair) {
@@ -318,12 +349,11 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
         used.add(pick.b.id);
       }
     }
-    if (requiredBlocks(state, player, blocks)) {
-      const all = completeBlocks(state, player, blocks);
-      return { type: 'declareBlockers', blocks: checkDeclareBlockers(state, player, all) === null ? all : completeBlocks(state, player, {}) };
+    // Some creatures have to block, or be blocked.
+    for (const all of [completeBlocks(state, player, blocks), completeBlocks(state, player, {})]) {
+      if (Object.keys(all).length > 0 && checkDeclareBlockers(state, player, all) === null) return { type: 'declareBlockers', blocks: all };
     }
-    if (Object.keys(blocks).length === 0 || checkDeclareBlockers(state, player, blocks) !== null) return pass;
-    return { type: 'declareBlockers', blocks };
+    return pass;
   }
 
   // Main phase with an empty stack: the bot's proactive turn.

@@ -1,6 +1,7 @@
 // "Blocks if able", "must be blocked if able" and "all creatures able to block it do so".
 import type { GameState, PlayerId } from './types.js';
-import { canBlockNow, defOf, findPermanent, keywordsOf } from './core.js';
+import { blockCap, blockFloor } from './blocking.js';
+import { canBlockNow, findPermanent, keywordsOf } from './core.js';
 import { blockerBlockReason } from './legal.js';
 
 type Blocks = Record<string, string>;
@@ -12,7 +13,7 @@ type Blocks = Record<string, string>;
 export function requiredBlocks(state: GameState, player: PlayerId, blocks: Blocks): [string, string][] | null {
   const attackers = (state.combat?.attackers ?? []).flatMap((id) => {
     const perm = findPermanent(state, id)?.perm;
-    return perm ? [{ id, kws: keywordsOf(state, perm), limit: defOf(state, id).blockLimit }] : [];
+    return perm ? [{ id, kws: keywordsOf(state, perm), least: blockFloor(state, perm), most: blockCap(state, perm) }] : [];
   });
   const mine = state.players[player].battlefield.filter((x) => canBlockNow(state, x)).map((perm) => ({ id: perm.id, kws: keywordsOf(state, perm), provokedBy: perm.provokedBy }));
   const demands = attackers.some((a) => a.kws.has('lure') || a.kws.has('mustBeBlocked'))
@@ -20,7 +21,7 @@ export function requiredBlocks(state: GameState, player: PlayerId, blocks: Block
   if (!demands) return null;
   const byId = new Map(attackers.map((a) => [a.id, a]));
   const count = (a: string): number => Object.values(blocks).filter((x) => x === a).length;
-  const least = (a: (typeof attackers)[number]): number => Math.max(a.kws.has('menace') ? 2 : 1, a.limit?.min ?? 1);
+  const least = (a: (typeof attackers)[number]): number => a.least;
   const can = (b: string, a: string): boolean => blockerBlockReason(state, b, a) === null;
   // Is this creature already doing something it was asked to do?
   const busy = (b: (typeof mine)[number]): boolean => {
@@ -30,7 +31,7 @@ export function requiredBlocks(state: GameState, player: PlayerId, blocks: Block
   };
   /** The extra blockers needed for `b` to block `a`, or null when that is impossible. */
   const join = (b: string, a: (typeof attackers)[number]): [string, string][] | null => {
-    if (!can(b, a.id) || (a.limit?.max !== undefined && count(a.id) >= a.limit.max)) return null;
+    if (!can(b, a.id) || (a.most !== undefined && count(a.id) >= a.most)) return null;
     const out: [string, string][] = [[b, a.id]];
     const alone = Object.keys(blocks).filter((x) => x !== b).length === 0 && !!mine.find((x) => x.id === b)?.kws.has('cantBlockAlone');
     const need = Math.max(least(a) - count(a.id), alone ? 2 : 1);

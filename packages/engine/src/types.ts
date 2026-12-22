@@ -20,7 +20,20 @@ export type Keyword =
   | 'fear' | 'intimidate' | 'shadow' | 'horsemanship' | 'skulk' | 'changeling' | 'infect' | 'wither'
   | 'plainswalk' | 'islandwalk' | 'swampwalk' | 'mountainwalk' | 'forestwalk'
   | 'proW' | 'proU' | 'proB' | 'proR' | 'proG'
-  | 'noCombatDamage' | 'mustBlock' | 'mustBeBlocked' | 'lure' | 'cantAttackAlone' | 'cantBlockAlone' | 'flanking';
+  | 'noCombatDamage' | 'mustBlock' | 'mustBeBlocked' | 'lure' | 'cantAttackAlone' | 'cantBlockAlone' | 'flanking'
+  /** Defender does not stop it attacking; it untaps in the other player's untap step too. */
+  | 'ignoresDefender' | 'untapsEachTurn'
+  /** Its activated abilities can't be activated (at all / unless they are mana abilities). */
+  | 'noActivate' | 'noActivateNonMana'
+  | 'assignsToughness' | 'umbraArmor' | 'exileIfDies'
+  | ParamKeyword;
+
+/**
+ * Keywords with a parameter: a query as JSON, or a number. "pro" protection from; "hexfrom" can't be targeted by
+ * opponents' matching sources, "shroudfrom" by anyone's; "cantBlock" can't block matching creatures; "notBy" / "onlyBy" what can('t) block it;
+ * "minBlockers" / "maxBlockers"; "ward" a cost.
+ */
+export type ParamKeyword = `${'pro' | 'hexfrom' | 'shroudfrom' | 'cantBlock' | 'notBy' | 'onlyBy' | 'minBlockers' | 'maxBlockers' | 'ward'}:${string}`;
 
 export type ManaColor = Color | 'C' | 'any';
 
@@ -58,8 +71,8 @@ export interface Query {
   tap?: boolean; atk?: boolean; blk?: boolean; tok?: boolean; ctr?: boolean;
   /** Historic (artifact, legendary or Saga); was dealt damage this turn; entered this turn; has any counter. */
   hist?: boolean; hurt?: boolean; ent?: boolean; cnt?: boolean;
-  /** Blocking the source, or blocked by it; less / more power than the source. */
-  opposing?: boolean; lessPow?: boolean; morePow?: boolean;
+  /** Blocking the source, or blocked by it. */
+  opposing?: boolean;
   /** Vehicles count as well as the types in `t`. */
   veh?: boolean;
   /** Controlled by the defending player. */
@@ -81,6 +94,12 @@ export interface Query {
   ctl?: 'you' | 'opp';
   /** Also allows players. */
   pl?: 'any' | 'opp';
+  /** Enchanted / equipped / has any counter / modified (counter, Equipment, or its controller's Aura) / monocoloured. */
+  ench?: boolean; eqp?: boolean; anyctr?: boolean; mod?: boolean; mono?: boolean;
+  /** Any of these card names. */
+  name?: string[];
+  /** Power greater ('gt') or less ('lt') than the source's. */
+  pcmp?: 'gt' | 'lt';
 }
 export type QueryKind = `q:${string}`;
 
@@ -118,7 +137,9 @@ export type Amt =
   /** Permanents sacrificed (or cards discarded...) to pay the cost. */
   | { n: 'paid'; of: 'power' | 'toughness' | 'mv' | 'count' }
   /** Named counters on an object, or on all matching ones ('any' = every kind). */
-  | { n: 'countersOn'; name: string; of: AmtObject | QueryKind };
+  | { n: 'countersOn'; name: string; of: AmtObject | QueryKind }
+  /** Attachments of these subtypes on the source ('self') or on what it is attached to. */
+  | { n: 'attachments'; on: 'self' | 'host'; st: string[] };
 
 /**
  * Things counted each turn for each player: life gained and lost, permanents that left, creatures that died,
@@ -176,7 +197,9 @@ export type Cond =
   | { k: 'day'; is?: 'day' | 'night' }
   /** The source has a designation such as "prepared". */
   | { k: 'mark'; name: string }
-  | { k: 'noPlus' } | { k: 'noMinus' } | { k: 'not'; c: Cond };
+  | { k: 'noPlus' } | { k: 'noMinus' } | { k: 'not'; c: Cond }
+  /** The source, or what it is attached to, matches. */
+  | { k: 'self' | 'host'; q: QueryKind };
 
 export type TargetKind =
   | 'anyTarget' | 'creature' | 'creatureYouControl' | 'opponentCreature' | 'otherCreature'
@@ -211,7 +234,7 @@ export type PermanentEffectTarget =
 
 /** `per` multiplies the printed number by a value read from the game. */
 export type Effect =
-  | { kind: 'damage'; target: PermanentEffectTarget | 'opponent' | 'eachOpponent' | 'eachPlayer' | 'you' | 'triggerPlayer' | 'controllerOf0' | 'controllerOf1' | 'controllerOfSubject' | 'attacked' | 'subjectAttacked' | 'defender'; amount: number; per?: Amt; from?: 'chosen0' | 'chosen1' | 'subject' } & Side
+  | { kind: 'damage'; target: PermanentEffectTarget | 'opponent' | 'eachOpponent' | 'eachPlayer' | 'you' | 'triggerPlayer' | 'controllerOf0' | 'controllerOf1' | 'controllerOfSubject' | 'attacked' | 'subjectAttacked' | 'defender'; amount: number; per?: Amt; from?: 'chosen0' | 'chosen1' | 'subject'; exile?: boolean } & Side
   | { kind: 'destroy'; target: PermanentEffectTarget; noRegen?: boolean } & Side
   | { kind: 'exile'; target: PermanentEffectTarget; controllerGainsLife?: boolean; untilLeaves?: boolean } & Side
   | { kind: 'returnToHand'; target: PermanentEffectTarget } & Side
@@ -302,6 +325,8 @@ export type Effect =
   /** With `until`, a triggered ability that only lasts for a while. */
   | { kind: 'emblem'; text: string; until?: 'endOfTurn' | 'yourNextTurn'; player?: EffectTarget; triggers?: TriggerDef[]; static?: StaticEffect[] }
   /** Until end of turn it is also a creature with this size (its printed size when omitted). */
+  /** Until end of turn it has another colour, base size or set of abilities; see layers.ts. */
+  | { kind: 'change'; target: PermanentEffectTarget; change: Omit<ChangeStatic, 'kind' | 'to' | 'if' | 'per'> }
   | { kind: 'animate'; target: PermanentEffectTarget; power?: number; toughness?: number; keywords?: Keyword[]; subtypes?: string[]; colors?: Color[]; artifact?: boolean; duration?: 'yourNextTurn' | 'permanent'; lasting?: boolean }
   | { kind: 'copyToken'; of: PermanentEffectTarget; count: number; haste?: boolean; exileAtEnd?: boolean; tapped?: boolean }
   /** You choose a matching card from that player's hand. */
@@ -319,6 +344,8 @@ export type Effect =
   | { kind: 'mark'; name: string; to: number }
   /** Unlock a door of the source Room. */
   | { kind: 'unlock'; door: 1 | 2 }
+  /** Choose a colour, type...; "$color" and the like in the effects then stand for it. */
+  | { kind: 'nameChoice'; what: EntryChoice; effects: Effect[] }
   | { kind: 'noop' };
 
 /** What a chosen permanent is made to do by `edict`. */
@@ -419,15 +446,84 @@ export type StaticEffect =
   | { kind: 'attachedPump'; power: number; toughness: number; keywords?: Keyword[] }
   | { kind: 'attachedCantAttackOrBlock' }
   /** Bonus to what this is attached to, to itself, or to every permanent matching `q`. */
-  | { kind: 'bonus'; to: 'attached' | 'self' | QueryKind; power: number; toughness: number; keywords?: Keyword[]; per?: Amt; if?: Cond }
+  | { kind: 'bonus'; to: 'attached' | 'self' | QueryKind; power: number; toughness: number; keywords?: Keyword[]; per?: Amt; if?: Cond; cda?: boolean }
   /** Spells cost less generic mana (more when negative). */
-  | { kind: 'costLess'; q: QueryKind; n: number; who: 'you' | 'opp' | 'any'; if?: Cond }
-  | { kind: 'extraLand'; n: number }
+  | { kind: 'costLess'; q: QueryKind; n: number; who: 'you' | 'opp' | 'any'; if?: Cond; per?: Amt; add?: string }
+  | { kind: 'extraLand'; n: number; if?: Cond }
   | { kind: 'noMaxHand' }
-  /** It is not a creature while this holds. */
-  | { kind: 'notCreature'; if: Cond }
   /** You control what this is attached to. */
-  | { kind: 'control' };
+  | { kind: 'control' }
+  | ChangeStatic
+  | RuleStatic
+  | ReplaceStatic
+  /** Activated abilities of matching permanents cost less generic mana, but at least `min` mana. */
+  | { kind: 'abilityLess'; q: QueryKind; n: number; min: number; equip?: boolean; if?: Cond };
+
+/** Changes what permanents are or which abilities they have (see layers.ts). */
+export interface ChangeStatic {
+  kind: 'change';
+  to: 'attached' | 'self' | QueryKind;
+  if?: Cond;
+  /** Card types, subtypes, supertypes and colours: replaced, added or removed. */
+  types?: CardType[]; addTypes?: CardType[]; notTypes?: CardType[];
+  subs?: string[]; addSubs?: string[]; everyCreatureType?: boolean;
+  colors?: Color[]; addColors?: Color[];
+  /** Loses all abilities, or just these keywords; with `forever` it can't have them at all. */
+  lose?: 'all' | Keyword[]; forever?: boolean;
+  /** Base power and toughness; `per` multiplies them. */
+  power?: number; toughness?: number; per?: Amt;
+  /** Abilities it gains, and their text. */
+  mana?: ManaProduction; activated?: ActivatedAbility[]; triggers?: TriggerDef[]; statics?: StaticEffect[];
+  text?: string;
+}
+
+/** Things players can't do, or may do besides the usual. `who` is relative to the permanent's controller. */
+export interface RuleStatic {
+  kind: 'rule';
+  rule: 'cantCast' | 'maxSpells' | 'cantPlayLand' | 'cantGain' | 'uncounterable' | 'flash' | 'hexproof' | 'shroud' | 'skipDraw' | 'lifeLocked'
+    | 'cantLose' | 'noPrevent' | 'attackTax' | 'handSize';
+  who: 'you' | 'opp' | 'any';
+  q?: QueryKind;
+  n?: number;
+  per?: Amt;
+  /** Only during the affected player's own turn, or only during other turns. */
+  turn?: 'own' | 'other';
+  if?: Cond;
+}
+
+/** "If ... would ..., instead": consulted by every damage, life, draw, token, counter, enter and leave (see replace.ts). */
+export interface ReplaceStatic {
+  kind: 'replace';
+  on: 'damage' | 'gainLife' | 'loseLife' | 'draw' | 'token' | 'counter' | 'graveyard' | 'enter';
+  /** Whose life, draw, token...; default the controller. */
+  who?: 'you' | 'opp' | 'any';
+  /** What the event happens to: permanents, and for damage also players. */
+  to?: ('you' | 'opp' | 'self' | 'attached' | QueryKind)[];
+  /** Damage only: its source. */
+  src?: 'self' | 'attached' | QueryKind;
+  combat?: boolean;
+  /** Counters: only +1/+1 or only -1/-1 ones. */
+  sign?: 1 | -1;
+  /** How the amount changes. */
+  prevent?: number | 'all'; allBut?: number; atMost?: number; times?: number; plus?: number; half?: boolean; per?: Amt;
+  /** Damage: instead (or as well) put that many +1/+1 counters on it, or remove one / that many. */
+  counters?: 'add' | 'removeOne' | 'removeMany';
+  /** Life gain: lose it instead. Draw: not the first one in the draw step. */
+  lose?: boolean; exceptDrawStep?: boolean;
+  /** Graveyard: where it goes; `any` also covers cards that are not permanents. */
+  zone?: 'exile' | 'hand' | 'libraryTop' | 'libraryShuffle'; any?: boolean;
+  /** Enter: tapped, or with more +1/+1 counters. */
+  tapped?: boolean; plusCounters?: number;
+  if?: Cond;
+}
+
+/** A choice made as a permanent enters, or while a spell resolves. */
+export type EntryChoice =
+  | { c: 'color'; not?: Color[] }
+  | { c: 'type' } | { c: 'land' }
+  | { c: 'word'; list: string[] }
+  | { c: 'payLife'; n: number }
+  | { c: 'reveal'; q: QueryKind };
 
 export interface AbilityCost {
   mana?: string;
@@ -569,6 +665,13 @@ export interface CardDef {
   cast?: CastOptions;
   /** "Enchant X": what an Aura can be attached to is its first target; this marks it as an Aura. */
   ward?: string;
+  /** Choices made as it enters; the answers are kept in `Permanent.chosen`. */
+  choose?: EntryChoice[];
+  /** An Aura whose own protection does not make it fall off. */
+  keepsAura?: boolean;
+  /** Set by layers.ts: when it lost its abilities, and single keywords it lost. */
+  lostAt?: number;
+  lost?: { k: Keyword[]; at: number }[];
   entersCounters?: { name?: string; count: number; per?: Amt; if?: Cond };
   /** Other parts of the card, numbered from 1 (this definition is face 0). See multipart.ts. */
   faces?: CardDef[];
@@ -620,6 +723,7 @@ export interface Modifier {
   baseToughness?: number;
   switched?: boolean;
   sourceId?: string;
+  stamp?: number;
 }
 
 export interface Permanent {
@@ -675,12 +779,18 @@ export interface Permanent {
   fought?: 'attacked' | 'blocked';
   /** It was cast, and from where. */
   wasCast?: 'hand' | 'other';
-  /** The card it is while a static ability of its own keeps it from being a creature. */
-  dormantFrom?: string;
   /** Modes of "choose one that hasn't been chosen" already used. */
   usedModes?: number[];
   /** Attacked this turn. */
   attackedTurn?: number;
+  /** When it entered or was last attached, to order continuous effects. */
+  stamp?: number;
+  /** When it was last turned into a creature by an effect that ends this turn. */
+  animatedAt?: number;
+  /** Changes that last until end of turn. */
+  changes?: { stamp: number; st: ChangeStatic }[];
+  /** What was chosen as it entered. */
+  chosen?: Partial<Record<'color' | 'type' | 'land' | 'word', string>>;
   /** How it was cast. */
   kicked?: boolean;
   x?: number;
@@ -797,6 +907,8 @@ export type ChoiceEffect =
   | { kind: 'legendRule'; player: PlayerId; ids: string[] }
   | { kind: 'payCost'; player: PlayerId; count: number; action: Action }
   | { kind: 'mulliganBottom'; player: PlayerId; count: number }
+  /** A choice as a permanent enters (`perm`), or one inside a resolving effect. */
+  | { kind: 'entry'; player: PlayerId; what: EntryChoice; values: string[]; perm?: string; effects?: Effect[] }
   | { kind: 'counterUnlessPay'; player: PlayerId; spellId: string; amount: number; cost: string };
 
 export type AfterEffect = 'finishResolution' | 'finishCleanup' | 'finishMulligan' | 'none';
@@ -886,12 +998,17 @@ export interface GameState {
   /** Extra turns to take, next first. */
   extraTurns?: PlayerId[];
   /** Last known information about permanents that left this turn. */
-  left?: Record<string, { perm: Permanent; creature?: boolean; card?: string } & KnownInfo>;
+  left?: Record<string, { perm: Permanent; creature?: boolean; card?: string; def?: CardDef } & KnownInfo>;
   day?: 'day' | 'night';
   /** Spells each player cast last turn. */
   lastCast?: Partial<Record<PlayerId, number>>;
+  /** Definitions of permanents changed by continuous effects or choices (see layers.ts). Never mutated, only replaced. */
+  derived?: Record<string, CardDef>;
+  /** Choices still to be made for permanents that just entered. */
+  entering?: { perm: string; what: EntryChoice }[];
+  clock?: number;
   /** Things that happened this turn. */
-  turnFacts?: { died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[]; tally?: Record<string, number>; hurtBy?: Record<string, string[]>; spells?: Partial<Record<PlayerId, string[]>> };
+  turnFacts?: { counts?: Record<string, number>; died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[]; tally?: Record<string, number>; hurtBy?: Record<string, string[]>; spells?: Partial<Record<PlayerId, string[]>> };
 }
 
 export interface GameConfig {
@@ -963,6 +1080,8 @@ export type GameEvent =
   | { type: 'dayChanged'; to: 'day' | 'night'; from?: 'day' | 'night' }
   | { type: 'countReached'; player: PlayerId; permanentId: string; card: string; name: string; from: number; to: number }
   | { type: 'doorUnlocked'; player: PlayerId; permanentId: string; card: string; door: number; full?: boolean }
+  | { type: 'cardsRevealed'; player: PlayerId; cards: string[] }
+  | { type: 'entryChosen'; player: PlayerId; card: string; value: string }
   | { type: 'turnLimitReached' }
   | { type: 'gameEnded'; winner: PlayerId; reason: EndReason };
 

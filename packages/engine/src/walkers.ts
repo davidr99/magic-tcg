@@ -157,7 +157,7 @@ export function createEmblem(state: GameState, player: PlayerId, source: CardDef
 export function endAnimation(state: GameState, perm: Permanent): void {
   if (!perm.animatedFrom) return;
   state.cardOf[perm.id] = perm.lasting?.card ?? perm.animatedFrom;
-  if (!perm.lasting) delete perm.animatedFrom;
+  if (!perm.lasting) { delete perm.animatedFrom; delete perm.animatedAt; }
 }
 
 /** Emblems standing for a temporary effect go away. */

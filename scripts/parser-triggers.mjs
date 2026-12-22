@@ -31,8 +31,8 @@ export function makeTriggers(h) {
     take(/ defending player controls(?= )/, { def: true });
     take(/ blocking ~(?= )/, { opposing: true, blk: true });
     take(/ with (?:a counter|one or more counters|counters) on (?:it|them)(?= )/, { cnt: true });
-    take(/ with power less than ~'s power(?= )/, { lessPow: true });
-    take(/ with (?:power greater than ~'s power|greater power than ~)(?= )/, { morePow: true });
+    take(/ with power less than ~'s power(?= )/, { pcmp: 'lt' });
+    take(/ with (?:power greater than ~'s power|greater power than ~)(?= )/, { pcmp: 'gt' });
     take(/ that's attacking you(?= )/, { atk: true, ctl: 'opp' });
     take(/ historic(?= )/, { hist: true });
     take(/ creatures?(?:,? (?:and\/)?or|,? and) vehicles?(?= )/, { veh: true });
@@ -743,8 +743,8 @@ export function makeTriggers(h) {
     const grow = (n, t = n) => [{ kind: 'pump', target: 'self', power: n, toughness: t }];
     if (p === 'flanking') { def.keywords.push('flanking'); return trig({ on: 'blockedBy', who: 'self', other: creature({ nk: 'flanking' }), text: 'Flanking', effects: [{ kind: 'pump', target: 'subject', power: -1, toughness: -1 }] }); }
     if ((m = p.match(/^rampage (\d+)$/))) return trig({ on: 'becomesBlocked', who: 'self', text: p, effects: [{ kind: 'pump', target: 'self', power: Number(m[1]), toughness: Number(m[1]), per: { n: 'blockers', over: 1 } }] });
-    if (p === 'mentor') return trig({ on: 'attacks', who: 'self', text: 'Mentor', targets: [creature({ atk: true, lessPow: true })], effects: [{ kind: 'addCounters', target: 'chosen0', count: 1 }] });
-    if (p === 'training') return trig({ on: 'attacks', who: 'self', when: { k: 'count', q: creature({ atk: true, ctl: 'you', oth: true, morePow: true }), min: 1 }, text: 'Training', effects: [{ kind: 'addCounters', target: 'self', count: 1 }] });
+    if (p === 'mentor') return trig({ on: 'attacks', who: 'self', text: 'Mentor', targets: [creature({ atk: true, pcmp: 'lt' })], effects: [{ kind: 'addCounters', target: 'chosen0', count: 1 }] });
+    if (p === 'training') return trig({ on: 'attacks', who: 'self', when: { k: 'count', q: creature({ atk: true, ctl: 'you', oth: true, pcmp: 'gt' }), min: 1 }, text: 'Training', effects: [{ kind: 'addCounters', target: 'self', count: 1 }] });
     if (p === 'dethrone') return trig({ on: 'attacks', who: 'self', when: { k: 'more', a: { n: 'life', who: 'opponent' }, b: { n: 'life', who: 'you' }, eq: true }, text: 'Dethrone', effects: [{ kind: 'addCounters', target: 'self', count: 1 }] });
     if ((m = p.match(/^afflict (\d+)$/))) return trig({ on: 'becomesBlocked', who: 'self', text: p, effects: [{ kind: 'loseLife', player: 'opponent', amount: Number(m[1]) }] });
     if ((m = p.match(/^frenzy (\d+)$/))) return trig({ on: 'unblocked', who: 'self', text: p, effects: grow(Number(m[1]), 0) });

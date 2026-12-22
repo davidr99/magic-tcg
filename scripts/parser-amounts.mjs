@@ -33,6 +33,9 @@ export function amountsParser(h) {
   });
   const unstash = (text) => text.replace(/«(\d+)»/g, (_m, i) => `"${quotes[Number(i)].replaceAll('~', 'this token')}"`);
 
+  /** The same text with its quotes back, "~" left as it is. */
+  const requote = (text) => text.replace(/«(\d+)»/g, (_m, i) => `"${quotes[Number(i)]}"`);
+
   /** Engine data for abilities written on a token. */
   function tokenAbilities(ids, subtypes) {
     const text = ids.map((i) => quotes[i]).join('\n');
@@ -712,7 +715,6 @@ export function amountsParser(h) {
   /** Lines about a permanent as a whole. True when the definition was changed. */
   function line(bare, def, base) {
     let m;
-    if ((m = bare.match(/^as long as (your devotion to .+?), ~ isn't a creature$/)) && base.creature) { const c = h.condition(m[1], {}); if (!c) return false; (def.static ??= []).push({ kind: 'notCreature', if: c }); return true; }
     const enters = (o) => { if (def.entersCounters) (def.moreCounters ??= []).push(o); else def.entersCounters = o; return true; };
     if ((m = bare.match(rx(`^~ enters( tapped)? with (?:(${N})|(x)|(a number of)|(twice x)) (${CTR}) counters? on it(?:(?: for each (.+?))|(?: equal to (.+?))|(?:, where x is (.+?)))?(?: if (.+))?$`)))) {
       const [, tapped, n, , isX, number, twice, word, forEach, equal, where, iff] = m;
@@ -732,7 +734,7 @@ export function amountsParser(h) {
   }
 
   return {
-    amount, each, clause, effects, follow, condition, cost, limits, prefix, mana, choose, keyword, line, noun, stash, unstash,
+    amount, each, clause, effects, follow, condition, cost, limits, prefix, mana, choose, keyword, line, noun, stash, unstash, requote,
     words: (l) => l.replace(WORDS, ''), setCard: (c) => { const old = card; card = c; return old; },
   };
 }

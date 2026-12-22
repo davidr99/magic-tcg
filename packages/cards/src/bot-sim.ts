@@ -12,7 +12,7 @@ const known = new WeakMap<CardDef, boolean>();
 export function needsSim(def: CardDef): boolean {
   let v = known.get(def);
   if (v === undefined) {
-    v = !!(def.triggers || def.cast || def.entersCounters || def.loyalty !== undefined || def.faces || def.faceOf || def.moreCounters) || /"q:|"kind":"(?:bonus|costLess|control|named|cond|may|per|animate|emblem|setLife|loseGame|doubleCounters|moveCounters|removeCounters|playerCounters|proliferate|populate|amass|bolster|explore|connive|incubate|divide|cumulative|switchPT|basePT|roleToken|payX|notCreature)"|"per":/.test(JSON.stringify([def.targets, def.spellEffects, def.static, def.activated]));
+    v = !!(def.triggers || def.cast || def.entersCounters || def.loyalty !== undefined || def.faces || def.faceOf || def.moreCounters) || /"q:|"kind":"(?:bonus|costLess|control|named|cond|may|per|animate|emblem|setLife|loseGame|doubleCounters|moveCounters|removeCounters|playerCounters|proliferate|populate|amass|bolster|explore|connive|incubate|divide|cumulative|switchPT|basePT|roleToken|payX|change|rule|replace|abilityLess|choose|nameChoice)"|"per":/.test(JSON.stringify([def.targets, def.spellEffects, def.static, def.activated]));
     known.set(def, v);
   }
   return v;

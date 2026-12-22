@@ -5,6 +5,7 @@ import {
   type Action, type CardDef, type GameEvent, type GameState, type Permanent, type PlayerId, type Query,
 } from '../src/index.js';
 import { flushTriggers } from '../src/triggers.js';
+import { refreshDerived } from '../src/layers.js';
 import { ALL_CARDS, CURATED_IDS } from '@magic-tcg/cards';
 
 const byName = new Map(ALL_CARDS.map((c) => [c.name, c]));
@@ -37,6 +38,7 @@ function matching(q: Query): CardDef {
     : sub.some((x) => ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest', 'Desert', 'Gate', 'Lair', 'Cave', 'Locus', 'Sphere'].includes(x)) ? 'land'
       : sub.some((x) => ['Arcane', 'Lesson', 'Trap'].includes(x)) ? 'sorcery' : 'creature';
   const types = (q.all ?? (q.t ? [q.t.find((t) => !q.nt?.includes(t)) ?? q.t[0]!] : [])) as CardDef['cardTypes'];
+  if (q.hist && !types.length) types.push('artifact');
   let cardTypes = types.length ? types : q.nt?.includes('creature') ? (['artifact', 'enchantment', 'instant'] as const).filter((t) => !q.nt!.includes(t)).slice(0, 1) : [guess as 'creature'];
   if (q.mc && cardTypes.length === 0) cardTypes = ['creature'];
   const colors = q.cl ? [] : q.mc ? (['G', 'W'] as const).slice() : q.c ? [q.c[0]!] : q.nc ? (['G', 'W', 'R', 'U', 'B'] as const).filter((c) => !q.nc!.includes(c)).slice(0, 1) : (['G'] as const).slice();
@@ -69,7 +71,7 @@ export function world(def: CardDef): GameState {
     for (const b of BASICS) for (let i = 0; i < 7; i++) board(s, p, b);
   }
   // Costs paid with several things of one kind, or with things from the hand or graveyard.
-  for (const cost of [def.cast?.additional, ...(def.activated ?? []).map((a) => a.cost)]) {
+  for (const cost of [def.cast?.additional, ...(def.activated ?? []).map((a) => a.cost), ...(def.static ?? []).flatMap((st) => (st.kind === 'change' ? st.activated ?? [] : [])).map((a) => a.cost)]) {
     if (cost?.tapOther) for (let i = 0; i < cost.tapOther.count; i++) board(s, 'p1', matching(parseQuery(cost.tapOther.q)), parseQuery(cost.tapOther.q).tok ? { isToken: true } : {});
     if (cost?.discardQ) for (let i = 0; i < (cost.discard ?? 1); i++) s.players.p1.hand.push(put(s, matching(parseQuery(cost.discardQ))));
     if (cost?.exileGy) for (let i = 0; i < cost.exileGy.count; i++) s.players.p1.graveyard.push(put(s, cost.exileGy.q ? matching(parseQuery(cost.exileGy.q)) : VANILLA[0]!));
@@ -79,10 +81,16 @@ export function world(def: CardDef): GameState {
       const m = matching(q);
       if (q.z === 'gy') s.players[p].graveyard.push(put(s, m));
       else if (q.z !== 'stack' && !m.cardTypes.some((t) => t === 'instant' || t === 'sorcery')) {
-        const id = board(s, p, m, { tapped: q.tap === true, plus1Counters: q.ctr || q.cn === '+1' || q.cn === 'any' ? 2 : q.cn === '-1' ? -1 : 0, ...(q.cn && !/^[+-]1$|^any$/.test(q.cn) ? { counters: { [q.cn]: 2 } } : {}), ...(q.raided ? { attackedTurn: s.turn } : {}), ...(q.fresh === false ? { enteredTurn: s.turn - 2 } : {}), ...(q.tok ? { isToken: true } : {}) });
+        const id = board(s, p, m, { tapped: q.tap === true, plus1Counters: q.ctr || q.cn === '+1' || q.cn === 'any' || q.anyctr || q.mod ? 2 : q.cn === '-1' ? -1 : 0, ...(q.cn && !/^[+-]1$|^any$/.test(q.cn) ? { counters: { [q.cn]: 2 } } : {}), ...(q.raided ? { attackedTurn: s.turn } : {}), ...(q.fresh === false ? { enteredTurn: s.turn - 2 } : {}), ...(q.tok ? { isToken: true } : {}) });
         // "That was dealt damage this turn".
         if (q.hurt) ((s.turnFacts ??= {}).hurtBy ??= {})[id] = [id];
       }
+    }
+    // Something enchanted or equipped.
+    if (q.ench || q.eqp) for (const p of ['p1', 'p2'] as const) for (let i = 0; i < 2; i++) {
+      const host = board(s, p, matching(q));
+      const on = board(s, p, { ...matching({ t: [q.ench ? 'enchantment' : 'artifact'] }), subtypes: [q.ench ? 'Aura' : 'Equipment'], ...(q.ench ? { targets: [{ for: 'spell', kind: 'q:{}' }] } : {}) }, { attachedTo: host });
+      s.players[p].battlefield.find((x) => x.id === host)!.attachments.push(on);
     }
     if (q.def || q.opposing) s.combat ??= { attackers: [s.players.p1.battlefield[0]!.id], blocks: {}, blocksDeclared: true, damageDone: true } as unknown as NonNullable<GameState['combat']>;
     if (q.atk || q.blk) {
@@ -216,6 +224,27 @@ export function exercise(def: CardDef): string[] {
     }
     settleAll(apply(s, 'p1', acts[Math.floor(acts.length / 2)]!), yes);
   }); });
+
+  // Abilities it hands to other permanents, or to itself.
+  def.static?.forEach((st, idx) => {
+    if (st.kind !== 'change' || !st.activated) return;
+    for (const yes of [true, false]) attempt(`granted ability ${idx}`, () => {
+      let s = world(def);
+      const id = board(s, 'p1', def, { plus1Counters: 3 });
+      if (def.subtypes.includes('Aura') || def.subtypes.includes('Equipment')) attachTo(s, id);
+      refreshDerived(s);
+      s = setTurn(s, def, wantsStack(st.activated));
+      const has = s.players.p1.battlefield.filter((x) => s.derived?.[x.id]?.activated?.some((a) => st.activated!.some((b) => b.name === a.name)));
+      if (has.length === 0) { if (st.if) return; throw new Error('nothing has it'); }
+      const act = getLegalActions(s, 'p1').find((a) => a.type === 'activateAbility' && has.some((x) => x.id === a.permanent) && st.activated!.some((b) => b.name === s.derived![a.permanent]!.activated![a.ability]!.name));
+      if (!act) {
+        const why = activationBlockReason(s, 'p1', has[0]!.id, s.derived![has[0]!.id]!.activated!.findIndex((a) => a.name === st.activated![0]!.name));
+        if (why === 'You cannot activate this right now' || /counter/.test(why ?? '')) return;
+        throw new Error(`not offered: ${why}`);
+      }
+      settleAll(apply(s, 'p1', act), yes);
+    });
+  });
 
   def.triggers?.forEach((t, idx) => { for (const yes of [true, false]) for (const mode of t.modes ? t.modes.keys() : [0]) attempt(`trigger ${idx}`, () => {
     let s = world(def);

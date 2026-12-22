@@ -1,7 +1,9 @@
 // Effects about counters, tokens and paying X: proliferate, populate, amass, bolster, explore, connive and friends.
 import type { AfterEffect, CardDef, Color, Cond, DamageKind, Effect, EffectCtx, GameEvent, GameState, Permanent, PendingChoice, PlayerId } from './types.js';
 import { canPayMana, costWithX, defOf, effectiveToughness, evalAmt, findPermanent, hasSubtype, opponentOf } from './core.js';
-import { MARKERS, changeCounters, countersOn } from './amounts.js';
+import { MARKERS, changeCounters, countersOn, putCounters } from './amounts.js';
+import { lastDef } from './layers.js';
+import { counterCount, graveyardOf } from './replace.js';
 import {
   copyToken, createToken, damagePermanent, damagePlayer, drawCards, moveSelectedFromHandToGraveyard, movePermToZone, payManaCost,
   putCardOntoBattlefield, refs, requestChoice, resolvePermanentTargets, resolvePlayerTargets,
@@ -31,8 +33,8 @@ function addSubtype(state: GameState, perm: Permanent, subtype: string): void {
   state.cardOf[perm.id] = id;
 }
 
-function amassOn(state: GameState, perm: Permanent, subtype: string, n: number): void {
-  perm.plus1Counters += n;
+function amassOn(state: GameState, perm: Permanent, subtype: string, n: number, events: GameEvent[]): void {
+  putCounters(state, perm, '+1', n, events);
   addSubtype(state, perm, subtype);
 }
 
@@ -87,7 +89,7 @@ export function applyAmountEffect(state: GameState, ctx: EffectCtx, e: Effect, e
   switch (e.kind) {
     case 'doubleCounters':
       for (const perm of targets(e.target)) {
-        for (const [name, n] of e.name === 'any' ? bag(perm) : [[e.name ?? '+1', countersOn(perm, e.name ?? '+1')] as [string, number]]) changeCounters(perm, name, n);
+        for (const [name, n] of e.name === 'any' ? bag(perm) : [[e.name ?? '+1', countersOn(perm, e.name ?? '+1')] as [string, number]]) putCounters(state, perm, name, n, events);
       }
       break;
     case 'moveCounters': {
@@ -97,7 +99,7 @@ export function applyAmountEffect(state: GameState, ctx: EffectCtx, e: Effect, e
       if (!to || !from || to.id === from.id) break;
       for (const [name, have] of e.name === 'any' ? bag(from) : [[e.name ?? '+1', countersOn(from, e.name ?? '+1')] as [string, number]]) {
         const n = Math.min(have, e.count ?? have);
-        changeCounters(to, name, n);
+        putCounters(state, to, name, n, events);
         if (findPermanent(state, from.id)) changeCounters(from, name, -n);
       }
       break;
@@ -142,7 +144,7 @@ export function applyAmountEffect(state: GameState, ctx: EffectCtx, e: Effect, e
       const n = times(state, ctx, e);
       if (!mine(state, you, (d) => isCreature(d) && hasSubtype(d, 'Army')).length) createToken(state, you, { count: 1, power: 0, toughness: 0, colors: ['B'], subtypes: [e.subtype, 'Army'] }, events);
       const armies = mine(state, you, (d) => isCreature(d) && hasSubtype(d, 'Army'));
-      if (armies.length === 1) amassOn(state, armies[0]!, e.subtype, n);
+      if (armies.length === 1) amassOn(state, armies[0]!, e.subtype, n, events);
       else ask({ player: you, kind: 'cards', purpose: 'bolster', zone: 'battlefield', prompt: `Amass: choose an Army to get ${n} +1/+1 counters.`, candidates: refs(state, armies.map((x) => x.id)), min: 1, max: 1 }, { kind: 'bolster', player: you, count: n, subtype: e.subtype });
       break;
     }
@@ -151,7 +153,7 @@ export function applyAmountEffect(state: GameState, ctx: EffectCtx, e: Effect, e
       const all = mine(state, you, isCreature);
       const least = Math.min(...all.map((x) => effectiveToughness(state, x)));
       const low = all.filter((x) => effectiveToughness(state, x) === least);
-      if (low.length === 1) low[0]!.plus1Counters += n;
+      if (low.length === 1) putCounters(state, low[0]!, '+1', n, events);
       else if (low.length > 1 && n > 0) ask({ player: you, kind: 'cards', purpose: 'bolster', zone: 'battlefield', prompt: `Bolster ${n}: choose one of your creatures with the least toughness.`, candidates: refs(state, low.map((x) => x.id)), min: 1, max: 1 }, { kind: 'bolster', player: you, count: n });
       break;
     }
@@ -164,14 +166,14 @@ export function applyAmountEffect(state: GameState, ctx: EffectCtx, e: Effect, e
       if (!p) break;
       const ps = state.players[p];
       const card = ps.library[0];
-      if (!card) { if (perm) perm.plus1Counters++; break; }
+      if (!card) { if (perm) putCounters(state, perm, '+1', 1, events); break; }
       if (defOf(state, card).cardTypes.includes('land')) {
         ps.library.shift();
         ps.hand.push(card);
         events.push({ type: 'cardsMoved', player: p, cards: [state.cardOf[card] ?? card], from: 'library', to: 'hand', count: 1 });
         break;
       }
-      if (perm) perm.plus1Counters++;
+      if (perm) putCounters(state, perm, '+1', 1, events);
       ask({ player: p, kind: 'yesNo', purpose: 'explore', prompt: `Explore: you revealed ${defOf(state, card).name}. Put it into your graveyard (otherwise it stays on top of your library)?` }, { kind: 'exploreBin', player: p, card });
       break;
     }
@@ -192,7 +194,7 @@ export function applyAmountEffect(state: GameState, ctx: EffectCtx, e: Effect, e
       const id = `k${state.nextInstance++}`;
       state.cardOf[id] = INCUBATOR.id;
       const perm = putCardOntoBattlefield(state, id, you, { events, reason: 'token' });
-      perm.plus1Counters += times(state, ctx, e);
+      putCounters(state, perm, '+1', times(state, ctx, e), events);
       events.push({ type: 'tokenCreated', player: you, permanentId: id, card: INCUBATOR.id });
       break;
     }
@@ -210,11 +212,11 @@ export function applyAmountEffect(state: GameState, ctx: EffectCtx, e: Effect, e
         if (id) share.set(id, (share.get(id) ?? 0) + 1);
       }
       const source = ctx.sourceId ?? null;
-      const colors = ctx.sourceId ? defOf(state, ctx.sourceId).colors : ctx.card ? defOf(state, ctx.card).colors : [];
+      const by = ctx.sourceId ? lastDef(state, ctx.sourceId) : ctx.card ? state.cardDefs[ctx.spellDef ?? ''] ?? defOf(state, ctx.card) : undefined;
       for (const [id, n] of share) {
         const perm = findPermanent(state, id)?.perm;
-        if (e.what === 'counters') { if (perm) changeCounters(perm, e.name ?? '+1', n); } else if (id === 'p1' || id === 'p2') damagePlayer(state, id, n, source, you, run.stackKind, events);
-        else if (perm) damagePermanent(state, perm, n, source, you, run.stackKind, events, colors);
+        if (e.what === 'counters') { if (perm) putCounters(state, perm, e.name ?? '+1', n, events); } else if (id === 'p1' || id === 'p2') damagePlayer(state, id, n, source, you, run.stackKind, events, by);
+        else if (perm) damagePermanent(state, perm, n, source, you, run.stackKind, events, by?.colors ?? [], by);
       }
       break;
     }
@@ -247,19 +249,19 @@ export function finishAmountChoice(state: GameState, pending: PendingChoice, ans
   const chosen = answer.selected.map((id) => findPermanent(state, id)?.perm).filter((x): x is Permanent => !!x);
   switch (effect.kind) {
     case 'proliferate':
-      for (const perm of chosen) for (const [name] of bag(perm)) changeCounters(perm, name, 1);
+      for (const perm of chosen) for (const [name] of bag(perm)) putCounters(state, perm, name, 1, events);
       break;
     case 'populate':
       for (const perm of chosen) copyToken(state, effect.player, perm, state.cardOf[perm.id]!, COPY_ONCE, events);
       break;
     case 'bolster':
-      for (const perm of chosen) if (effect.subtype) amassOn(state, perm, effect.subtype, effect.count); else perm.plus1Counters += effect.count;
+      for (const perm of chosen) if (effect.subtype) amassOn(state, perm, effect.subtype, effect.count, events); else putCounters(state, perm, '+1', effect.count, events);
       break;
     case 'exploreBin': {
       const ps = state.players[effect.player];
       if (!answer.yes || ps.library[0] !== effect.card) break;
       ps.library.shift();
-      ps.graveyard.push(effect.card);
+      graveyardOf(state, effect.player, effect.card).push(effect.card);
       events.push({ type: 'cardsMoved', player: effect.player, cards: [state.cardOf[effect.card] ?? effect.card], from: 'library', to: 'graveyard', count: 1 });
       break;
     }
@@ -267,7 +269,7 @@ export function finishAmountChoice(state: GameState, pending: PendingChoice, ans
       const spells = answer.selected.filter((id) => !defOf(state, id).cardTypes.includes('land')).length;
       moveSelectedFromHandToGraveyard(state, effect.player, answer.selected, events);
       const perm = findPermanent(state, effect.perm)?.perm;
-      if (perm) perm.plus1Counters += spells;
+      if (perm) putCounters(state, perm, '+1', spells, events);
       break;
     }
     case 'payX':
@@ -283,7 +285,7 @@ export function finishAmountChoice(state: GameState, pending: PendingChoice, ans
 export function cumulativeUpkeep(state: GameState, ctx: EffectCtx, e: Extract<Effect, { kind: 'cumulative' }>): Effect[] {
   const perm = ctx.sourceId ? findPermanent(state, ctx.sourceId)?.perm : undefined;
   if (!perm) return [];
-  changeCounters(perm, 'age', 1);
+  changeCounters(perm, 'age', counterCount(state, perm, 1, true));
   const n = countersOn(perm, 'age');
   const lose: Effect[] = [{ kind: 'sacrifice', target: 'self' }];
   const name = defOf(state, perm.id).name;
@@ -291,30 +293,4 @@ export function cumulativeUpkeep(state: GameState, ctx: EffectCtx, e: Extract<Ef
   const life = (e.life ?? 0) * n;
   if (state.players[ctx.controller].life < life) return lose;
   return [{ kind: 'may', prompt: `Cumulative upkeep: pay ${life} life to keep ${name}?`, effects: [{ kind: 'loseLife', player: 'you', amount: life }], otherwise: lose }];
-}
-
-/** Permanents whose own text says they are not creatures for now ("as long as your devotion ... isn't a creature"). */
-export function updateDormant(state: GameState, holds: (c: Cond, perm: Permanent) => boolean): void {
-  for (const p of ['p1', 'p2'] as const) for (const perm of state.players[p].battlefield) {
-    if (perm.animatedFrom) continue;
-    const base = perm.dormantFrom ?? state.cardOf[perm.id]!;
-    const def = state.cardDefs[base]!;
-    const st = def.static?.find((x) => x.kind === 'notCreature');
-    if (!st || st.kind !== 'notCreature') continue;
-    const off = holds(st.if, perm);
-    if (off === !!perm.dormantFrom) continue;
-    if (off) {
-      const id = `${base}~dormant`;
-      state.cardDefs[id] ??= { ...def, id, art: def.art ?? base, cardTypes: def.cardTypes.filter((t) => t !== 'creature') };
-      state.cardOf[perm.id] = id;
-      perm.dormantFrom = base;
-      if (state.combat) {
-        state.combat.attackers = state.combat.attackers.filter((x) => x !== perm.id);
-        delete state.combat.blocks[perm.id];
-      }
-    } else {
-      state.cardOf[perm.id] = base;
-      delete perm.dormantFrom;
-    }
-  }
 }

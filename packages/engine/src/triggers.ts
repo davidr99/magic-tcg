@@ -4,12 +4,14 @@ import type {
   CardDef, Color, GameEvent, GameState, Permanent, PlayerId, QueuedTrigger, StackItem, TriggerDef, TriggerEvent,
 } from './types.js';
 import {
-  cardInZoneMatches, checkCond, defOf, findPermanent, isQuery, manaValueOfCost, opponentOf, parseQuery, permMatches, targetCandidates,
+  cardInZoneMatches, checkCond, defOf, findPermanent, isQuery, manaValueOfCost, keywordsOf, opponentOf, parseQuery, permMatches, targetCandidates,
 } from './core.js';
 import { drawCards, requestChoice } from './effects.js';
 import { abilityHolders } from './walkers.js';
-import { asItWas, lastDef } from './multipart.js';
+import { asItWas } from './multipart.js';
 import { isCrime, momentOf, noteFacts } from './turn-facts.js';
+import { lastDef } from './layers.js';
+import { paramsOf } from './rules.js';
 
 /** How far each event list has been read. */
 const cursors = new WeakMap<GameEvent[], number>();
@@ -492,10 +494,9 @@ export function triggerWard(state: GameState, item: StackItem): void {
     const perm = findPermanent(state, id)?.perm;
     if (!perm || perm.controller === item.controller) continue;
     const def = defOf(state, id);
-    if (!def.ward) continue;
-    queue(state, {
-      controller: perm.controller, source: id, text: `Ward ${def.ward}`, targets: [], chosen: [item.id],
-      effects: [{ kind: 'counterUnlessPay', target: 'chosen0', amount: 0, cost: def.ward }],
+    for (const cost of [...(def.ward ? [def.ward] : []), ...paramsOf(keywordsOf(state, perm), 'ward')]) queue(state, {
+      controller: perm.controller, source: id, text: `Ward ${cost}`, targets: [], chosen: [item.id],
+      effects: [{ kind: 'counterUnlessPay', target: 'chosen0', amount: 0, cost }],
     });
   }
 }

@@ -119,6 +119,10 @@ export function describeEvent(e: GameEvent, ctx: LogCtx): { text: string; kind: 
       if (e.to === 'hand') return { text: `${name} returns to ${possessive(ctx, e.owner)} hand.`, kind: 'neutral' };
       return null;
     }
+    case 'entryChosen':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'choose')} ${e.value} for ${cardName(e.card)}.`, kind: 'neutral' };
+    case 'cardsRevealed':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'reveal')} ${e.cards.map((id) => cardName(id)).join(', ')}.`, kind: 'neutral' };
     case 'lifeGained':
       return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'gain')} ${e.amount} life (${e.total}).`, kind: e.player === ctx.me ? 'good' : 'bad' };
     case 'lifeLost':

@@ -4,8 +4,9 @@ import type {
 } from './types.js';
 import {
   cardInZoneMatches, checkCond, defOf, effectivePower, effectiveToughness, evalAmt, findPermanent, hasSubtype, infoAbout, isQuery,
-  opponentOf, parseQuery, permMatches, permsMatching,
+  opponentOf, parseQuery, permMatches, permsMatching, valueOf,
 } from './core.js';
+import { counterCount } from './replace.js';
 
 type Ctx = Partial<EffectCtx> & { controller: PlayerId };
 
@@ -94,13 +95,6 @@ export const MARKERS = new Set(['monstrous', 'renowned']);
 
 const permOf = (state: GameState, id: string | undefined): Permanent | undefined => (id ? findPermanent(state, id)?.perm ?? state.left?.[id]?.perm : undefined);
 
-function valueOf(state: GameState, perm: Permanent, of: 'power' | 'toughness' | 'mv' | 'counters', printed: boolean): number {
-  const def = defOf(state, perm.id);
-  if (of === 'mv') return def.manaValue;
-  if (of === 'counters') return Math.max(0, perm.plus1Counters);
-  if (printed) return (of === 'power' ? def.power : def.toughness) ?? 0;
-  return of === 'power' ? effectivePower(state, perm) : effectiveToughness(state, perm);
-}
 
 /** Amounts that core's evalAmt does not work out itself. */
 export function evalMore(state: GameState, a: Amt, ctx: Ctx, printed: boolean): number {
@@ -222,6 +216,17 @@ export function changeCounters(perm: Permanent, name: string, n: number): void {
   if (name === '-1') { perm.plus1Counters += n >= 0 ? -n : Math.min(-n, Math.max(0, -perm.plus1Counters)); return; }
   const left = Math.max(0, (perm.counters?.[name] ?? 0) + n);
   (perm.counters ??= {})[name] = left;
+}
+
+/** Put counters of a kind on a permanent, as many as replacement effects make of it; returns how many. A negative number takes them off. */
+export function putCounters(state: GameState, perm: Permanent, name: string, n: number, events?: GameEvent[], signed = false): number {
+  if (signed && n < 0) { name = '-1'; n = -n; }
+  if (n <= 0) { if (n < 0) changeCounters(perm, name, n); return n; }
+  const count = name === '-1' ? -counterCount(state, perm, -n) : counterCount(state, perm, n, name !== '+1');
+  if (count <= 0) return 0;
+  changeCounters(perm, name, count);
+  events?.push({ type: 'countersPut', player: perm.controller, permanentId: perm.id, count, ...(name === '+1' ? {} : { name }) });
+  return count;
 }
 
 /** Use up one counter that replaces an event (stun, shield). */

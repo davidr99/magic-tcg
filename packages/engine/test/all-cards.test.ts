@@ -204,7 +204,9 @@ function testCast(def: CardDef): void {
       if (own ? effectiveToughness(s, own) <= 0 : !s.players.p1.graveyard.includes(handId)) throw new Error('its toughness and where it ended up do not agree');
       return;
     }
-    if (!onBoard && !zeroToughnessCreature) {
+    // Death's Shadow gets -1/-1 for each point of life, so at this much life it dies at once, as printed.
+    const shrinksItself = !!def.static?.some((x) => x.kind === 'bonus' && x.to === 'self' && x.toughness < 0) && s.players.p1.graveyard.includes(handId);
+    if (!onBoard && !zeroToughnessCreature && !shrinksItself) {
       throw new Error(`permanent did not enter the battlefield (graveyard=${s.players.p1.graveyard.includes(handId)})`);
     }
     if (zeroToughnessCreature && !s.players.p1.graveyard.includes(handId)) {
