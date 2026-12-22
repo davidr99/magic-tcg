@@ -833,6 +833,14 @@ function applyImmediateEffect(
       }
       break;
     }
+    case 'giveAway':
+      for (const perm of resolvePermanentTargets(state, ctx, e.target)) {
+        const to = opponentOf(ctx.controller);
+        if (perm.controller === to) continue;
+        changeControl(state, perm, to, events);
+        delete perm.controlReturnsTo;
+      }
+      break;
     case 'regenerate': {
       for (const perm of resolvePermanentTargets(state, ctx, e.target)) perm.regen = (perm.regen ?? 0) + 1;
       break;

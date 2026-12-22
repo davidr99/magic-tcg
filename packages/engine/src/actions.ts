@@ -96,7 +96,7 @@ const VALID_EFFECTS = new Set([
   'edict', 'attach', 'gainControl', 'regenerate', 'addMana', 'manaChoice', 'may', 'cond', 'delay', 'shuffle', 'fog', 'prevent', 'named', 'energy', 'monarch', 'impulse', 'animate', 'copyToken', 'handPick', 'extraTurn', 'emblem', 'loseGame', 'setLife',
   'transform', 'flickerBack', 'setDay', 'mark', 'unlock',
   'unless', 'forPlayers', 'choose', 'reflex', 'removeFromCombat', 'skipUntap', 'provoke', 'cantBlockMe',
-  'emptyMana', 'spellEnters', 'noteResolved',
+  'emptyMana', 'giveAway', 'spellEnters', 'noteResolved',
   'speed', 'ringTempts', 'ringTempted', 'saddle', 'crewed', 'attachThese', 'unattach',
   'doubleCounters', 'moveCounters', 'removeCounters', 'playerCounters', 'proliferate', 'populate', 'amass', 'bolster', 'explore', 'connive', 'incubate', 'divide',
   'cumulative', 'become', 'switchPT', 'basePT', 'roleToken', 'payX', 'nameChoice',

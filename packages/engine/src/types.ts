@@ -415,6 +415,8 @@ export type Effect =
   | { kind: 'delay'; effects: Effect[]; at?: DelayedAt; /** X in those effects is this amount, read now. */ fix?: Amt }
   /** They lose all unspent mana. */
   | { kind: 'emptyMana'; player: EffectTarget }
+  /** The other player gains control of it. */
+  | { kind: 'giveAway'; target: PermanentEffectTarget }
   /** The permanent the spell of this event becomes enters with more +1/+1 counters or gains keywords. */
   | { kind: 'spellEnters'; plus1?: number; per?: Amt; keywords?: Keyword[]; until?: 'endOfTurn' | 'yourNextTurn' }
   /** Counts resolutions of this ability for `resolvedNth`. */

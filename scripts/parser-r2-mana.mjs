@@ -401,7 +401,7 @@ export function makeR2Mana(t) {
       const masked = odd.replace(KEYCOST, (x, k, cost) => k + mask(cost, HYBRID));
       if (masked !== odd) tries.push(masked);
       for (const t1 of [...tries]) { const w = rules.reword(t1, card, meta); if (w !== t1) tries.push(w); }
-      for (const t1 of [...tries]) { const w = extra.reword(t1); if (w !== t1) tries.push(w); }
+      for (const t1 of [...tries]) { const w = extra.reword(gear.reword(t1)); if (w !== t1) tries.push(w); }
       let first;
       for (const t1 of tries) {
         const def = t1 === text ? convert(card, meta, text) : again(card, meta, t1);
@@ -425,5 +425,16 @@ export function makeR2Mana(t) {
     if (st) { if (st.length) (def.static ??= []).push(...st); return true; }
     return false;
   }
-  return { union: gear.union, verbs: gear.verbs, obj: gear.obj, mana, words: { each: (x, env) => spent.each(x, env) ?? words.each(x, env), condition: (x, env) => spent.condition(x, env) ?? words.condition(x, env) ?? rules.condition(x, env) ?? extra.condition(x, env), amount: (x, env) => spent.amount(x, env) ?? words.amount(x, env) ?? rules.amount(x, env) ?? extra.amount(x, env) }, line, castLine: (l, def, base) => spent.line(l, def, base) || costs.own(l, def, base) || rules.line(l, def, base) || extra.line(l, def, base), cost: extra.cost, keyword: rules.keyword, noun: rules.noun, event: rules.event, effects: (x, env) => spent.effects(x, env) ?? rules.effects(x, env) ?? extra.effects(x, env), abilityPrice: costs.abilityPrice, clause: (text, env) => addClause(text, env) ?? costs.clause(text, env) ?? rules.clause(text, env) ?? extra.clause(text, env), sets, addClause, follow, joinInto, wrap, purposes, castPurpose, limit, plain, COST };
+  return { union: gear.union, verbs: gear.verbs, obj: gear.obj, mana, words: { each: (x, env) => spent.each(x, env) ?? words.each(x, env), condition: (x, env) => spent.condition(x, env) ?? words.condition(x, env) ?? rules.condition(x, env) ?? extra.condition(x, env) ?? gear.condition(x, env), amount: (x, env) => spent.amount(x, env) ?? words.amount(x, env) ?? rules.amount(x, env) ?? extra.amount(x, env) ?? gear.amount(x, env) }, line, castLine: (l, def, base) => spent.line(l, def, base) || costs.own(l, def, base) || rules.line(l, def, base) || extra.line(l, def, base), cost: extra.cost, keyword: rules.keyword, noun: rules.noun, event: (x) => rules.event(x) ?? gear.event(x), effects: (x, env) => spent.effects(x, env) ?? rules.effects(x, env) ?? extra.effects(x, env), abilityPrice: costs.abilityPrice, clause: (text, env) => {
+    // A family that gives up half way leaves nothing behind for the next one.
+    const { targets, ...was } = env;
+    const kept = [...targets];
+    for (const read of [addClause, costs.clause, rules.clause, extra.clause, gear.clause]) {
+      const e = read(text, env);
+      if (e) return e;
+      for (const k of Object.keys(env)) delete env[k];
+      Object.assign(env, was, { targets: [...kept] });
+    }
+    return null;
+  }, sets, addClause, follow, joinInto, wrap, purposes, castPurpose, limit, plain, COST };
 }

@@ -31,10 +31,10 @@ export function makeR2Gear(t) {
       void z;
       any.push(rest);
     }
-    if (any.every((q) => Object.keys(q).length === 1 && q.t) || any.every((q) => Object.keys(q).length === 1 && q.st)) return null;
     const common = noun(`${lead}${zone ? tail.trim() : 'permanent'}${who}`, { zone });
     if (!common) return null;
     if (zone === 'card') delete common.t;
+    for (const k of ['t', 'st']) if (any.every((q) => Object.keys(q).length === 1 && q[k])) return { ...common, [k]: [...new Set(any.flatMap((q) => q[k]))] };
     return { ...common, any };
   }
 
@@ -102,6 +102,11 @@ export function makeR2Gear(t) {
       const g = byGranter(own);
       return g && [{ kind: 'change', ...g, text: t.pretty(own.replaceAll('~', 'this creature').replaceAll('§', 'its source'), inner) }];
     }
+    if ((m = p.match(/^<(\d+)>$/)) && /^equipped creature /.test(said[Number(m[1])])) {
+      const own = said[Number(m[1])].replace(/[.,]$/, '');
+      const st = t.staticLine(own, { ...inner, creature: false, equipment: true, attaches: true });
+      return st?.length && st.every((x) => x.kind === 'bonus' && x.to === 'attached') ? [{ kind: 'change', statics: st, text: t.pretty(own, inner) }] : null;
+    }
     if (!LISTED.test(p)) return null;
     if (p === 'prowess') return [{ kind: 'bonus', power: 0, toughness: 0, keywords: ['prowess'] }];
     if ((m = p.match(/^toxic (\d+)$/))) return [{ kind: 'change', addToxic: Number(m[1]) }];
@@ -125,6 +130,156 @@ export function makeR2Gear(t) {
     if (/^that equipment$/.test(s) && env.trigger && env.it === 'subject') return 'subject';
     return null;
   }
-  void num; void N; void query;
-  return { union, verbs, obj };
+  const STAY = /^(?:it|him|her|that creature|~)$/;
+  const mine = (env) => ({ it: env.it, itKind: env.itKind });
+  const one = (text, env) => { const o = t.obj(text, env, { group: false }); return o && /^(?:chosen\d|self|subject|attachedTo|mem)$/.test(o) ? o : null; };
+  const amtOf = (o) => (/^(?:self|subject|attachedTo|chosen[012])$/.test(o) ? o : null);
+  const GEAR = /^(?:auras?|equipment|auras? (?:and|or) equipment)\b/;
+  const LAND = { forest: 'G', island: 'U', swamp: 'B', mountain: 'R', plains: 'W' };
+
+  function clause(text, env) {
+    const s = text.trim();
+    let m;
+    if (env.trigger && env.on === 'cast' && env.it === 'subject' && !env.targets.length && /^counter that spell$/.test(s)) return [{ kind: 'counterSpell', target: 'subject' }];
+    // Attaching up to one target Equipment, whatever "it" was before the target was named.
+    if ((m = s.match(/^(you may )?attach (up to one )?target (.+?) to (.+)$/)) && GEAR.test(m[3]) && env.permanent) {
+      const q = t.noun(m[3]);
+      if (!q || q.z || env.targets.length > 1 || (env.targets.length && !m[2])) return null;
+      const was = mine(env);
+      let host = null;
+      if (STAY.test(m[4])) { host = one(m[4], { ...env, ...was }); if (!host) return null; }
+      env.targets.push(query({ ...q, ...(m[2] ? { opt: true } : {}) }));
+      const what = `chosen${env.targets.length - 1}`;
+      host ??= one(m[4], env);
+      if (!host) return null;
+      Object.assign(env, STAY.test(m[4]) ? was : {});
+      const e = [{ kind: 'attachThese', what, to: host }];
+      return m[1] ? [{ kind: 'may', prompt: 'Attach that Equipment?', effects: e }] : e;
+    }
+    if ((m = s.match(/^double (.+?)(?:'s|(?<=\bits)) (power|toughness)( and toughness)? until end of turn$/)) || (m = s.match(/^double (its) (power|toughness)( and toughness)? until end of turn$/))) {
+      const o = one(m[1] === 'its' ? 'it' : m[1], env);
+      if (!o || !amtOf(o)) return null;
+      const e = (stat) => ({ kind: 'pump', target: o, power: stat === 'power' ? 1 : 0, toughness: stat === 'power' ? 0 : 1, per: { n: stat, of: o } });
+      return [e(m[2]), ...(m[3] ? [e('toughness')] : [])];
+    }
+    // Damage by the creature the event was about.
+    if ((m = s.match(/^(?:it|that creature) deals (.+ damage to .+)$/)) && env.trigger && env.it === 'subject' && env.itKind === 'perm') {
+      const e2 = { ...env, targets: [...env.targets], it: 'self' };
+      const e = t.clause(`~ deals ${m[1]}`, e2);
+      if (!e || e.length !== 1 || e[0].kind !== 'damage' || e[0].from || /"self"/.test(JSON.stringify(e))) return null;
+      env.targets = e2.targets;
+      return [{ ...e[0], from: 'subject' }];
+    }
+    if ((m = s.match(/^(?:it|that creature) connives x$/)) && env.hasX && env.it) return [{ kind: 'connive', target: env.it, count: 1, per: { n: 'x' } }];
+    if ((m = s.match(/^destroy all permanents other than ~$/)) && env.permanent) return [{ kind: 'destroy', target: query({ oth: true }) }];
+    // Tokens.
+    if ((m = s.match(/^(create .+? tokens?(?: with .+?)?) (?:that's|that are) attacking$/)) && !/tapped/.test(s)) {
+      const e = t.clause(m[1], env);
+      return e?.length === 1 && e[0].kind === 'createTokens' ? [{ ...e[0], attacking: true }] : null;
+    }
+    if ((m = s.match(/^(create .+?) (forest|island|swamp|mountain|plains) ([a-z ]+? )?land creature (tokens?.*)$/))) {
+      const e = t.clause(`${m[1]} ${m[3] ?? ''}creature ${m[4]}`, env);
+      if (e?.length !== 1 || e[0].kind !== 'createTokens' || e[0].abilities) return null;
+      return [{ ...e[0], land: true, subtypes: [m[2][0].toUpperCase() + m[2].slice(1), ...e[0].subtypes], abilities: { text: `({T}: Add {${LAND[m[2]]}}.)`, mana: { colors: [LAND[m[2]]] } } }];
+    }
+    if ((m = s.match(/^create ([a-z' -]+), a legendary (.+? token)( with .+)?$/)) && !/ named /.test(s)) return t.clause(`create a legendary ${m[2]} named ${m[1]}${m[3] ?? ''}`, env);
+    if ((m = s.match(/^(create .+? creature tokens?(?: named [a-z' -]+?)?) with (?:(.+?) and )?toxic (\d+)( and «\d+»)?$/))) {
+      const e = t.clause(`${m[1]}${m[2] || m[4] ? ` with ${m[2] ?? ''}${m[2] && m[4] ? ' and ' : ''}${m[4]?.slice(5) ?? ''}` : ''}`, env);
+      if (e?.length !== 1 || e[0].kind !== 'createTokens') return null;
+      return [{ ...e[0], abilities: { ...e[0].abilities, text: `Toxic ${m[3]}${e[0].abilities ? `\n${e[0].abilities.text}` : ''}`, toxic: Number(m[3]) } }];
+    }
+    // Mana for a player.
+    if ((m = s.match(/^(that player|target player|each player|a player of your choice|the active player) adds (.+)$/))) {
+      if (/any color/.test(m[2])) return null;
+      const who = m[1] === 'the active player' ? 'triggerPlayer' : m[1] === 'a player of your choice' ? 'you' : t.player(m[1], env);
+      if (!who || who === 'subject') return null;
+      const its = m[2].match(/^(.+?) for each (.+?) they control$/);
+      let e;
+      if (its) {
+        const q = t.noun(its[2]);
+        e = q && !q.ctl && who === 'triggerPlayer' && t.clause(`add ${its[1]}`, { ...env, targets: [] });
+        if (e?.[0]?.per) return null;
+        e = e?.map((x) => ({ ...x, per: { n: 'count', q: query({ ...q, ctl: 'you' }), whose: 'them' } }));
+      } else e = t.clause(`add ${m[2]}`, { ...env, targets: [] });
+      if (e?.length !== 1 || e[0].kind !== 'addMana') return null;
+      if (m[1] === 'a player of your choice') return [{ kind: 'choose', prompt: 'Which player adds the mana?', options: [{ text: 'You', effects: e }, { text: 'Your opponent', effects: [{ ...e[0], player: 'opponent' }] }] }];
+      return [{ ...e[0], player: who }];
+    }
+    // Counters of two kinds.
+    if ((m = s.match(/^put (.+? counters?) and (an? [a-z+/\d ]+? counters?) on (.+)$/)) && !/ on /.test(m[1])) {
+      const a = t.clause(`put ${m[1]} on ${m[3]}`, env);
+      const b = a && t.clause(`put ${m[2]} on ${/target /.test(m[3]) ? 'it' : m[3]}`, env);
+      return b ? [...a, ...b] : null;
+    }
+    // Goaded creatures have only one player to attack here.
+    if ((m = s.match(/^goad (all |each )?(.+)$/)) && !/\bthat\b/.test(m[2])) {
+      const o = t.obj(`${m[1] ?? ''}${m[2]}`, env);
+      return o ? [{ kind: 'untilNextTurn', target: o, power: 0, toughness: 0, keywords: ['mustAttack'] }] : null;
+    }
+    // Vehicles turned on.
+    if ((m = s.match(/^(.+?) becomes? (?:an )?artifact creatures? until end of turn$/))) {
+      const o = t.obj(m[1], env);
+      const q = o && (o.startsWith('q:') ? o : /^chosen/.test(o) ? env.targets[Number(o.slice(6))] : o === 'subject' ? env.q && query(env.q) : null);
+      if (!q?.startsWith('q:')) return null;
+      const { st } = JSON.parse(q.slice(2));
+      return st?.length === 1 && st[0] === 'Vehicle' ? [{ kind: 'animate', target: o }] : null;
+    }
+    // "Your choice of": a choice between the same thing said in other words.
+    if ((m = s.match(/^(.*?)\byour choice of (an? )?((?:[a-z+/\d ]+, )*(?:or )?[a-z+/\d ]+?(?:,? or [a-z+/\d ]+?)?)( counter on .+| until end of turn)$/)) && !/\btarget\b/.test(m[4]) && (/^ until/.test(m[4]) ? /gains? $/.test(m[1]) : /put $/.test(m[1]))) {
+      const list = m[3].split(/,? or |, /).filter(Boolean);
+      if (list.length < 2) return null;
+      const before = env.targets.length;
+      const target = m[1].match(/^((?:another )?target .+?) gains? $/);
+      let subject = m[1];
+      if (target) { const o = one(target[1], env); if (!o || env.targets.length !== before + 1) return null; subject = 'it gains '; }
+      const options = [];
+      for (const x of list) {
+        const e2 = { ...env, targets: [...env.targets] };
+        const an = m[2] ? `${/^[aeiou]/.test(x) ? 'an' : 'a'} ` : '';
+        const e = t.clause(`${subject}${an}${x}${m[4]}`, e2);
+        if (!e || e2.targets.length !== env.targets.length) return null;
+        options.push({ text: cap(x), effects: e });
+      }
+      return [{ kind: 'choose', prompt: 'Choose one', options }];
+    }
+    if ((m = s.match(/^(.+?) can attack this turn as though it didn't have defender$/))) { const o = one(m[1], env); return o ? [{ kind: 'pump', target: o, power: 0, toughness: 0, keywords: ['ignoresDefender'] }] : null; }
+    if ((m = s.match(/^target opponent gains control of ~$/)) && env.permanent && !env.targets.length) { env.targets.push('opponent'); return [{ kind: 'giveAway', target: 'self' }]; }
+    if (/^an opponent gains control of ~$/.test(s) && env.permanent) return [{ kind: 'giveAway', target: 'self' }];
+    if ((m = s.match(/^they (mill|draw|discard|lose|gain|sacrifice) (.+)$/)) && env.trigger && env.eventPlayer === 'triggerPlayer') return t.clause(`that player ${m[1]}s ${m[2]}`, env);
+    if (env.hasX && (m = s.match(/^you (gain|lose) x life$/))) return [{ kind: m[1] === 'gain' ? 'gainLife' : 'loseLife', player: 'you', amount: 1, per: { n: 'x' } }];
+    return null;
+  }
+
+  /** Wordings that mean what a more usual one says. */
+  function reword(text) {
+    return text.replace(/ {2,}/g, ' ')
+      // "has "..., draw a card," and is a Rogue": the comma belongs to the sentence around the quotation.
+      .replace(/,"(?= )/g, '",')
+      .replace(/\bdraw (a card|two cards|three cards) and lose (\d+) life\b/g, 'draw $1 and you lose $2 life')
+      .replace(/ also (deals|gains|gets)\b/g, ' $1')
+      .replace(/\battached to (?:him|her)\b/g, 'attached to this creature').replace(/\bif (?:he|she)'s (equipped|enchanted|tapped|untapped)\b/g, 'if this creature is $1')
+      .replace(/^((?:Whenever|When) [^,\n]+, )put (.+ counters? on [^.,]+?)\. (?:He|She) (becomes|gains|gets) /gm, '$1put $2. It $3 ')
+      .replace(/([Pp]ut (?:a|two|three|four|five) \+1\/\+1 counters?(?: and an? [a-z]+ counter)? on [^.,"]+?)\. (?:He|She) (becomes|gains|fights) /g, '$1. It $2 ')
+      .replace(/, where X is the amount of damage it dealt to that player\b/g, ', where X is that damage')
+      .replace(/^Cumulative upkeep \{([WUBRG])\} or \{([WUBRG])\}/gm, 'Cumulative upkeep {$1/$2}');
+  }
+  function howMuch(text, env = {}) {
+    if (/^that damage$/.test(text.trim()) && env.eventAmount && env.trigger) return { n: 'event' };
+    return null;
+  }
+  function whether(text, env = {}) {
+    const s = text.trim();
+    const m = s.match(/^(~|it|that creature)(?:'s| is| was) (not )?enchanted or equipped$/);
+    if (m) {
+      const of = m[1] === '~' ? 'self' : env.it;
+      return /^(?:self|subject|chosen\d)$/.test(of ?? '') ? { k: 'is', of, q: query({ dressed: !m[2] }) } : null;
+    }
+    return null;
+  }
+  function event(text) {
+    if (/^~ becomes renowned$/.test(text)) return [{ on: 'countersPut', who: 'self', it: 'self', def: { counter: 'renowned' } }];
+    return null;
+  }
+  void num; void N;
+  return { union, verbs, obj, clause, reword, amount: howMuch, condition: whether, event };
 }
