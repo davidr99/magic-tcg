@@ -6,7 +6,7 @@ import type {
 import { requiredBlocks } from './block-rules.js';
 import {
   addCosts, adjustCost, canAttackNow, canBlockNow, canPayMana, cardInZoneMatches, checkCond, evalAmt, reduceGeneric, costWithX, defOf, effectivePower, findPermanent, hasKeyword, hasSubtype, hasX, isCreatureCard,
-  isInstantSpeed, isQuery, keywordsOf, manaSources, opponentOf, parseQuery, permMatches, permsMatching, sumStatic, targetCandidates,
+  isInstantSpeed, isQuery, keywordsOf, manaSources, opponentOf, parseQuery, permMatches, permsMatching, reading, sumStatic, targetCandidates,
 } from './core.js';
 import { attackTargetsError, loyaltyBlockReason, loyaltyOf, sorceryOnly } from './walkers.js';
 import { castWays, craftMaterials, faceDef, hasCastFaces, isSpecialAction, landFaces, otherCastable, timingAllows, type CastWay } from './multipart.js';
@@ -33,7 +33,7 @@ export function targetCombos(
   state: GameState, player: PlayerId, asked: TargetKind[], sourceId?: string, optional?: readonly boolean[], colors: readonly Color[] = [], from?: CardDef, x?: number,
 ): string[][] {
   const kinds = bindX(asked, x);
-  return kinds ? combosFor(state, player, kinds, sourceId, optional, colors, from) : [];
+  return kinds ? reading(state, () => combosFor(state, player, kinds, sourceId, optional, colors, from)) : [];
 }
 
 function combosFor(
@@ -57,6 +57,7 @@ function combosFor(
   // With very many choices, targets that mean the same are only offered in one order.
   const same = kinds.map((k) => isQuery(k) && !!parseQuery(k).same);
   const ordered = same.some(Boolean) && lists.reduce((n, l) => n * l.length, 1) > cap;
+  const ties = kinds.map((k) => isQuery(k) && !!parseQuery(k).tie);
   const rec = (i: number): void => {
     if (out.length >= cap) return;
     if (i === lists.length) {
@@ -69,7 +70,7 @@ function combosFor(
       if (rep && i > 0 && chosen[i - 1] !== id && (lists[i]!.indexOf(id) < lists[i]!.indexOf(chosen[i - 1]!) || new Set([...chosen, id]).size > rep)) continue;
       if (differ[i] && id !== '' && chosen.includes(id)) continue;
       if (ordered && same[i] && id !== '' && i > 0 && lists[i]!.indexOf(id) < lists[i - 1]!.indexOf(chosen[i - 1]!)) continue;
-      if (i > 0 && !tied(state, kinds[i]!, chosen[0]!, id)) continue;
+      if (ties[i] && i > 0 && !tied(state, kinds[i]!, chosen[0]!, id)) continue;
       if (single[i] && id !== '' && i > 0 && state.players.p1.graveyard.includes(id) !== state.players.p1.graveyard.includes(chosen[0]!)) continue;
       // Leaving out an earlier optional target instead of a later one is the same choice.
       if (differ[i] && id !== '' && i > 0 && chosen[i - 1] === '') continue;
