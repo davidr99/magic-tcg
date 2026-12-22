@@ -191,7 +191,7 @@ export function makeMore(h, k) {
       if (!isGroup(o) || !kw || subs.some((w) => !singular.has(w)) || (!m[4] && !words.includes('artifact'))) return null;
       return [{ kind: 'animate', target: o, ...(m[4] ? { power: +m[4], toughness: +m[5] } : {}), ...(kw.length ? { keywords: kw } : {}), ...(subs.length ? { subtypes: subs.map((w) => singular.get(w)) } : {}), ...(colors.length ? { colors } : {}), ...(words.includes('artifact') ? { artifact: true } : {}), ...(/your next turn/.test(s) ? { duration: 'yourNextTurn' } : {}) }];
     }
-    if ((m = s.match(/^(.+?) gains? all (creature|basic land) types until end of turn$/))) { const o = obj(m[1], env); return o ? [{ kind: 'change', target: o, change: m[2] === 'creature' ? { everyCreatureType: true } : { addSubs: ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'] } }] : null; }
+    if ((m = s.match(/^(.+?) gains? all (creature|basic land) types until end of turn$/)) && !/ and$/.test(m[1])) { const o = obj(m[1], env); return o ? [{ kind: 'change', target: o, change: m[2] === 'creature' ? { everyCreatureType: true } : { addSubs: ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'] } }] : null; }
     if ((m = s.match(/^(.+?) ((?:gets?|have|has) .+?) and gains? all creature types until end of turn$/))) { const e = clause(`${m[1]} ${m[2]} until end of turn`, env); return e?.length === 1 && e[0].target ? [...e, { kind: 'change', target: e[0].target, change: { everyCreatureType: true } }] : null; }
     if ((m = s.match(/^all (.+?) become ((?:basic )?[a-z]+)s? until end of turn$/)) && singular.has(m[2].replace(/s$/, '')) && /^(?:plains|island|swamp|mountain|forest)/.test(m[2])) { const o = obj(`all ${m[1]}`, env); return isGroup(o) ? [{ kind: 'change', target: o, change: { subs: [cap(m[2] === 'plains' ? 'plains' : m[2].replace(/s$/, ''))] } }] : null; }
     // Sizes.
@@ -425,9 +425,9 @@ export function makeMore(h, k) {
   function ofSide(e, who) { return e?.length && e.every((x) => SIDED.includes(x.kind) && isGroup(x.target) && !x.side) ? e.map((x) => ({ ...x, side: who })) : null; }
 
   function watch(env, target, how, body, all) {
-    const inner = { targets: [], trigger: true, permanent: false, it: 'subject', itKind: 'perm', subjectGone: true, on: how === 'dies' ? 'dies' : 'leaves', evIt: 'subject', cardName: env.cardName };
+    const inner = { targets: [], trigger: true, permanent: !!env.permanent, it: 'subject', itKind: 'perm', subjectGone: true, on: how === 'dies' ? 'dies' : 'leaves', evIt: 'subject', cardName: env.cardName };
     const e = effects(body.replace(/\b(?:that card|the creature)\b/g, 'it'), inner);
-    if (!e || inner.upTo || /"(?:self|attachedTo|mem)"/.test(text(e))) return null;
+    if (!e || inner.upTo || /"(?:self|attachedTo|mem)"/.test(text(e).replaceAll('"target":"self"', ''))) return null;
     return [{ kind: 'watchFor', target, until: 'endOfTurn', text: cap(all.replaceAll('~', env.cardName ?? 'this')), triggers: [{ on: how === 'dies' ? 'dies' : 'leaves', text: cap(body.replaceAll('~', env.cardName ?? 'this')), ...(inner.targets.length ? { targets: inner.targets } : {}), effects: e }] }];
   }
 
@@ -547,12 +547,25 @@ export function makeMore(h, k) {
       const last = { kind: 'unless', who: 'opponent', pay, prompt: ask, effects: none ? e : [], ...(none ? {} : { then: e }) };
       return m[1] === 'opponent' ? [last] : [{ kind: 'unless', who: 'you', pay, prompt: ask, effects: [last], ...(none ? {} : { then: e }) }];
     });
+    // Clauses other rules refuse or cut in two.
+    const head1 = /^(?:when (?:that|it|target|another target) .+ this turn, |target (?:opponent|player) chooses |each opponent chooses |that player chooses )/;
+    if (!s.includes('. ') || (head1.test(s) && /^(?:target|each|that)/.test(s))) { const e = attempt(env, () => clauseMore(s, env)); if (e) return e; }
+    if (/\. then if /.test(s)) { const e = attempt(env, () => effects(s.replace(/\. then if /g, '. if '), env)); if (e) return e; }
+    // "Destroy target creature. If a creature is destroyed this way, ..."
+    if ((m = s.match(/^(you may )?((?:destroy|exile) (?:another )?target [^.]+)\. if an? [a-z]+ (?:is|was) (destroyed|exiled) this way, (.+)$/)) && !/\. /.test(m[4])) return attempt(env, () => {
+      const a = clause(m[2], env);
+      if (a?.length !== 1 || env.targets.length !== 1 || env.it !== 'chosen0') return null;
+      const b = effects(m[4], env);
+      if (!b || env.targets.length !== 1) return null;
+      const all = [...a, { kind: 'cond', if: { k: 'amt', a: { n: 'done', what: m[3] === 'destroyed' ? 'destroyed' : 'left' }, min: 1 }, effects: b }];
+      return m[1] ? [{ kind: 'may', prompt: sentence(m[2], env), effects: all }] : all;
+    });
     // One sentence at a time, for clauses only this file knows.
     const list = s.split('. ');
     if (list.length > 1 && !/\b(?:instead|otherwise|if you do|if they do|when you do|this way|if a player does|if no one)\b/.test(s)) return attempt(env, () => {
       const out = [];
       for (const [i, x] of list.entries()) {
-        const e = clause(x, env) ?? (i === 0 || !/^(?:they|those|it|that)/.test(x) ? h.sentenceOf(x, env) : null);
+        const e = (head1.test(x) ? attempt(env, () => clauseMore(x, env)) : null) ?? clause(x, env) ?? attempt(env, () => clauseMore(x, env)) ?? (i === 0 || !/^(?:they|those|it|that)/.test(x) ? h.sentenceOf(x, env) : null);
         if (!e) return null;
         out.push(...e);
         k.noteGroup(x, e, env);

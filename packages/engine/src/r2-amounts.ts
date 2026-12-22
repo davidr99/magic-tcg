@@ -171,12 +171,14 @@ interface Answer { selected: string[]; yes: boolean; option: number }
 
 /** An emblem-like holder for an ability that watches one permanent ("when that creature dies this turn"). */
 function watch(state: GameState, player: PlayerId, perm: Permanent, e: Extract<R2Effect, { kind: 'watchFor' }>, from: string | undefined): void {
-  const cardId = `watch:${perm.id}:${from ? state.cardOf[from] : ''}:${e.text}`;
+  const cardId = `watch:${perm.id}:${from ?? ''}:${e.text}`;
   const q = `q:${JSON.stringify({ id: [perm.id] })}` as const;
+  // "Sacrifice this creature" means the permanent whose ability set up the watch.
+  const triggers = JSON.parse(JSON.stringify(e.triggers).replaceAll('"target":"self"', `"target":${JSON.stringify(`q:${JSON.stringify({ id: [from ?? ''] })}`)}`)) as TriggerDef[];
   const src = from ? state.cardDefs[state.cardOf[from] ?? ''] : undefined;
   state.cardDefs[cardId] ??= {
     id: cardId, name: src?.name ?? 'Effect', manaCost: null, manaValue: 0, colors: src?.colors ?? [], typeLine: 'Effect', cardTypes: [], supertypes: [], subtypes: [], keywords: [], oracleText: e.text, isToken: true,
-    ...(src ? { art: src.art ?? src.id } : {}), triggers: e.triggers.map((t): TriggerDef => (t.other === 'q:{"id":[]}' ? { ...t, other: q } : { ...t, who: q })),
+    ...(src ? { art: src.art ?? src.id } : {}), triggers: triggers.map((t): TriggerDef => (t.other === 'q:{"id":[]}' ? { ...t, other: q } : { ...t, who: q })),
   };
   const id = `k${state.nextInstance++}`;
   state.cardOf[id] = cardId;
