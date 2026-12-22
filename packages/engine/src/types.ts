@@ -109,6 +109,10 @@ export interface Query {
   notName?: string;
   /** Has the same name as the source. */
   sameName?: boolean;
+  /** No other permanent matching this has its name. */
+  unlike?: QueryKind;
+  /** A card in a graveyard that was put there this turn ('field': from the battlefield). */
+  gyNow?: 'any' | 'field';
   /** Power greater ('gt') or less ('lt') than the source's. */
   pcmp?: 'gt' | 'lt';
   /** Target slots only: from the same graveyard as the first target. */
@@ -523,7 +527,9 @@ export interface CopyExcept {
 /** Objects an ability knows about: what it targets or remembers, permanents that left because of it, what was paid, cards exiled with its source. */
 export type ObjectsOf = PermanentEffectTarget | 'gone' | 'paid' | 'pool' | 'linked' | 'targets'
   /** Cards that because of this were put from a library into a graveyard, discarded, or exiled from a zone other than the battlefield. */
-  | 'milled' | 'discarded' | 'exiledCards';
+  | 'milled' | 'discarded' | 'exiledCards'
+  /** The permanents that the spell which caused the trigger targets. */
+  | 'aimed';
 export type R2TokenEffect =
   /** Run the effects once for each of these objects, which is then the subject. With `collect`, what each run made is remembered together. */
   | { kind: 'perObject'; of: ObjectsOf; q?: QueryKind; /** Only those of this player. */ whose?: EffectTarget; effects: Effect[]; collect?: boolean }
@@ -537,6 +543,10 @@ export type R2TokenEffect =
   /** Copy cards into exile, where the copies can be cast; those left over cease to exist with `copyCardEnd`. */
   | { kind: 'copyCard'; of: ObjectsOf; q?: QueryKind; count?: number; per?: Amt }
   | { kind: 'copyCardCast' }
+  /** The tokens just made block this attacker. */
+  | { kind: 'tokensBlock'; of: ObjectsOf }
+  /** Each player gains control of all matching permanents they own. */
+  | { kind: 'ownersRegain'; q: QueryKind }
   | { kind: 'copyCardEnd' };
 /**
  * Moving cards between zones, copying and chance (see zones.ts). `gather` collects cards into a
@@ -1450,7 +1460,7 @@ export interface GameState {
   /** Cards exiled with a permanent, for its abilities that refer to them. */
   linked?: Record<string, string[]>;
   /** Things that happened this turn. */
-  turnFacts?: { /** Permanents that died, entered, were sacrificed or put into a graveyard this turn. */ log?: { ev: 'died' | 'in' | 'sac' | 'toGy'; p: PlayerId; id: string }[]; counts?: Record<string, number>; discarded?: string[]; hit?: Partial<Record<PlayerId, string[]>>; died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[]; tally?: Record<string, number>; hurtBy?: Record<string, string[]>; spells?: Partial<Record<PlayerId, string[]>>; playedFrom?: string[] };
+  turnFacts?: { /** The graveyards as this turn began. */ gyStart?: string[]; /** Permanents that died, entered, were sacrificed or put into a graveyard this turn. */ log?: { ev: 'died' | 'in' | 'sac' | 'toGy'; p: PlayerId; id: string }[]; counts?: Record<string, number>; discarded?: string[]; hit?: Partial<Record<PlayerId, string[]>>; died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[]; tally?: Record<string, number>; hurtBy?: Record<string, string[]>; spells?: Partial<Record<PlayerId, string[]>>; playedFrom?: string[] };
 }
 
 export interface GameConfig {

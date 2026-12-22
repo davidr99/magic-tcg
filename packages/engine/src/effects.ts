@@ -1008,7 +1008,7 @@ export function attachPermanent(state: GameState, perm: Permanent, to: Permanent
   emit(events, { type: 'permanentAttached', card: defOf(state, perm.id).id, permanentId: perm.id, target: to.id });
 }
 
-function changeControl(state: GameState, perm: Permanent, to: PlayerId, events: GameEvent[]): void {
+export function changeControl(state: GameState, perm: Permanent, to: PlayerId, events: GameEvent[]): void {
   const from = state.players[perm.controller].battlefield;
   from.splice(from.indexOf(perm), 1);
   if (state.combat) {

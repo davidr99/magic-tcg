@@ -10,7 +10,7 @@ import type {
 } from './types.js';
 import { splitPaid } from './castways.js';
 import {
-  canPayMana, cardInZoneMatches, cardNameOf, checkCond, defOf, evalAmt, findPermanent, hasKeyword, hasX, isQuery, opponentOf, parseQuery, permsMatching, targetCandidates,
+  canPayMana, cardInZoneMatches, gyNowOk, cardNameOf, checkCond, defOf, evalAmt, findPermanent, hasKeyword, hasX, isQuery, opponentOf, parseQuery, permsMatching, targetCandidates,
 } from './core.js';
 import {
   attachPermanent, drawCards, loseLife, movePermToZone, payManaCost, putCardOntoBattlefield, requestChoice, resolvePermanentTargets, resolvePlayerTargets, shuffleLibrary,
@@ -312,7 +312,7 @@ function spot(state: GameState, id: string): { owner: PlayerId; zone: Zone } | n
 export function matchingCards(state: GameState, ids: readonly string[], q: QueryKind | undefined): string[] {
   if (!q) return [...ids];
   const parsed = parseQuery(q);
-  return ids.filter((id) => !!state.cardOf[id] && cardInZoneMatches(defOf(state, id), parsed));
+  return ids.filter((id) => !!state.cardOf[id] && gyNowOk(state, id, parsed) && cardInZoneMatches(defOf(state, id), parsed));
 }
 
 function reveal(state: GameState, player: PlayerId, ids: readonly string[], from: 'library' | 'hand', events: GameEvent[]): void {

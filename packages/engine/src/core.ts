@@ -201,6 +201,14 @@ export function cardMatches(def: CardDef, q: Query): boolean {
 const limitsOff = (def: CardDef, q: Query): boolean => !!q.lc && !!q.t?.some((t) => t !== 'creature' && (def.cardTypes as string[]).includes(t));
 
 /** Does a card outside the battlefield match (uses printed characteristics)? */
+/** `gyNow`: was this card in a graveyard put there this turn? */
+export function gyNowOk(state: GameState, id: string, q: Query): boolean {
+  if (!q.gyNow) return true;
+  const facts = state.turnFacts;
+  if (facts?.log?.some((x) => x.ev === 'toGy' && x.id === id)) return true;
+  return q.gyNow === 'any' && (!facts?.gyStart?.includes(id) || !!facts?.discarded?.includes(id));
+}
+
 export function cardInZoneMatches(def: CardDef, q: Query): boolean {
   if (!cardMatches(def, q)) return false;
   if (q.any && !q.any.some((x) => cardInZoneMatches(def, x))) return false;
@@ -223,6 +231,10 @@ export function permMatches(state: GameState, perm: Permanent, q: Query, player:
   const def = lastDef(state, perm.id);
   // "Other" on an Aura or Equipment means other than the creature it is on.
   if (q.oth && (perm.id === sourceId || (perm.attachments.length > 0 && perm.attachments.includes(sourceId ?? '')))) return false;
+  if (q.unlike) {
+    const name = def.name;
+    if (permsMatching(state, q.unlike, player, sourceId, printed).some((x) => x.id !== perm.id && lastDef(state, x.id).name === name)) return false;
+  }
   if (q.sameName && (!sourceId || def.name !== lastDef(state, sourceId).name)) return false;
   if (q.ctl === 'you' && perm.controller !== player) return false;
   if (q.ctl === 'opp' && perm.controller === player) return false;
@@ -892,7 +904,7 @@ export function targetCandidates(state: GameState, player: PlayerId, kind: Targe
     } else if (q.z === 'gy') {
       for (const p of [player, opp]) {
         if ((q.ctl === 'you' && p !== player) || (q.ctl === 'opp' && p === player)) continue;
-        for (const id of state.players[p].graveyard) if (!(q.oth && id === sourceId) && cardInZoneMatches(defOf(state, id), q)) out.push(id);
+        for (const id of state.players[p].graveyard) if (!(q.oth && id === sourceId) && gyNowOk(state, id, q) && cardInZoneMatches(defOf(state, id), q)) out.push(id);
       }
     }
   } else if (kind === 'anyTarget' || kind === 'player' || kind === 'anyPlayer') {

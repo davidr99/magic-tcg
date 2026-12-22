@@ -24,6 +24,10 @@ export function makeR2Copies(h, lib) {
     let types;
     let extra = false;
     if (/^it has (?:~'s|its) other abilities$/.test(s)) return { abilities: 'OTHERS' };
+    if (env.it && /^its power is half that creature's power and its toughness is half that creature's toughness$/.test(s)) {
+      const [p, t] = ['power', 'toughness'].map((x) => h.amount(`that creature's ${x}`, env));
+      return p && t ? { sizes: { power: { n: 'half', a: p, up: true }, toughness: { n: 'half', a: t, up: true } } } : null;
+    }
     const others = s.match(/^(.+) and it has its other abilities$/);
     if (others) { const e = exceptOf(others[1], env); return e && !e.abilities ? { ...e, abilities: 'OTHERS' } : null; }
     for (const p0 of parts) {
@@ -101,7 +105,9 @@ export function makeR2Copies(h, lib) {
   function sourceOf(text, env) {
     const w = text.trim();
     let m;
-    if (/^(?:~|this (?:creature|permanent|artifact|enchantment|land|token))$/.test(w)) return env.permanent ? 'self' : null;
+    if (/^(?:~|this (?:creature|permanent|artifact|enchantment|land|token))$/.test(w)) return env.permanent || env.fromGraveyard ? 'self' : null;
+    if (w === 'it' && env.on === 'castSelf') return 'self';
+    if (env.aimsOne && /^that (?:creature|permanent|artifact|artifact or creature|creature or planeswalker|land)$/.test(w)) return 'aimed';
     if (/^the sacrificed [a-z]+$/.test(w)) return env.paidOne === 'sac' ? 'paid' : null;
     if (/^(?:the exiled|the discarded|the milled|the revealed|that|the chosen) (?:[a-z]+ )?card$/.test(w)) {
       if (env.itKind === 'card' && env.it) return env.it;
@@ -181,6 +187,13 @@ export function makeR2Copies(h, lib) {
     const e = maker(out);
     if (!e) return false;
     let m;
+    if (line === 'round up each time') return !!e.except?.sizes;
+    if (e.kind === 'copyToken' && (m = line.match(new RegExp(`^${THEM} (?:gains?|has|have) ((?:[a-z ]+ and )?«\\d+»)$`))) && !e.except?.abilities) {
+      const x = exceptOf(`it has ${m[1]}`, env);
+      if (!x) return false;
+      e.except = { ...e.except, ...x, ...(x.keywords ? { keywords: [...(e.except?.keywords ?? []), ...x.keywords] } : {}) };
+      return true;
+    }
     if (new RegExp(`^${THEM} gains? haste$`).test(line)) { if (e.kind === 'copyToken') { e.haste = true; return true; } if (e.kind === 'createTokens') { e.keywords = [...new Set([...(e.keywords ?? []), 'haste'])]; return true; } return false; }
     if (new RegExp(`^${THEM} enters? tapped and attacking$`).test(line)) { if (e.kind === 'namedToken' || e.forPlayer) return false; e.tapped = e.attacking = true; return true; }
     if (new RegExp(`^${THEM} enters? tapped$`).test(line)) { e.tapped = true; return true; }
@@ -339,6 +352,13 @@ export function makeR2Copies(h, lib) {
       env.it = 'chosen0'; env.itKind = 'spell';
       return 'chosen0';
     }
+    if ((m = s.match(/^target (.*?spell)(?: (you control|an opponent controls))? with mana value (\d+) or (less|greater)$/))) {
+      const q = h.noun(m[1], { zone: 'stack' });
+      if (!q) return null;
+      env.targets.push(query({ ...q, z: 'stack', [m[4] === 'less' ? 'mvmax' : 'mvmin']: Number(m[3]), ...(m[2] ? { ctl: m[2] === 'you control' ? 'you' : 'opp' } : {}) }));
+      env.it = 'chosen0'; env.itKind = 'spell';
+      return 'chosen0';
+    }
     if ((m = s.match(/^target (.*?spell)(?: (you control|an opponent controls))?$/))) {
       const q = h.noun(m[1], { zone: 'stack' });
       if (!q) return null;
@@ -432,5 +452,5 @@ export function makeR2Copies(h, lib) {
   }
 
   void QUOTE;
-  return { whenNext, clause, follow, line, exceptOf, sourceOf, finish, maker };
+  return { whenNext, clause, becomes, follow, line, exceptOf, sourceOf, finish, maker };
 }

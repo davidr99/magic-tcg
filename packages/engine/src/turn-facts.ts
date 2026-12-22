@@ -53,6 +53,8 @@ export function noteFacts(state: GameState, events: GameEvent[]): void {
       case 'turnStarted':
         if (state.turnFacts?.tally) delete state.turnFacts.tally;
         if (state.turnFacts?.log) delete state.turnFacts.log;
+        (state.turnFacts ??= {}).gyStart = [...state.players.p1.graveyard, ...state.players.p2.graveyard];
+        if (!state.turnFacts.gyStart!.length) delete state.turnFacts.gyStart;
         break;
       case 'lifeGained': bump(state, 'gained', e.player, e.amount); break;
       case 'lifeLost': bump(state, 'lost', e.player, e.amount); break;

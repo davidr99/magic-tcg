@@ -6,7 +6,7 @@ import type {
 import { cardInZoneMatches, defOf, effectivePower, effectiveToughness, evalAmt, findPermanent, isQuery, parseQuery, permMatches, permsMatching, targetCandidates } from './core.js';
 import { lastDef } from './layers.js';
 import { asItWas } from './multipart.js';
-import { resolvePermanentTargets, resolvePlayerTargets } from './effects.js';
+import { changeControl, resolvePermanentTargets, resolvePlayerTargets } from './effects.js';
 import { spellParts } from './legal.js';
 import { splitPaid } from './castways.js';
 import { putCounters } from './amounts.js';
@@ -90,6 +90,7 @@ export function objectIds(state: GameState, ctx: Ctx, of: ObjectsOf): string[] {
     case 'milled': case 'discarded': case 'exiledCards': return (ctx.movedCards ?? []).filter((x) => x.how === of).map((x) => x.card);
     case 'self': return ctx.sourceId ? [ctx.sourceId] : [];
     case 'subject': return ctx.subject ? [ctx.subject] : [];
+    case 'aimed': return [...new Set(state.stack.find((x) => x.kind === 'spell' && x.card === ctx.subject)?.targets ?? state.goneSpells?.[ctx.subject ?? '']?.targets ?? [])].filter((x) => x && !!findPermanent(state, x));
     default: {
       const slot = /^chosen(\d)$/.exec(of);
       if (slot) { const id = ctx.targets?.[Number(slot[1])]; return id && !isPlayerId(id) ? [id] : []; }
@@ -385,6 +386,19 @@ export function r2TokenEffect(state: GameState, ctx: EffectCtx, e: Effect, event
       ctx.mem = made;
       return [];
     }
+    case 'tokensBlock': {
+      const attacker = objectIds(state, ctx, e.of)[0];
+      const c = state.combat;
+      if (!c || c.damageDone || !attacker || !c.attackers.includes(attacker)) return [];
+      for (const id of ctx.mem ?? []) if (findPermanent(state, id) && findPermanent(state, id)!.perm.controller !== state.activePlayer) c.blocks[id] = attacker;
+      return [];
+    }
+    case 'ownersRegain':
+      for (const perm of permsMatching(state, e.q, ctx.controller, ctx.sourceId)) if (perm.controller !== perm.owner) {
+        changeControl(state, perm, perm.owner, events);
+        delete perm.controlReturnsTo;
+      }
+      return [];
     case 'copyCardCast':
       return (ctx.mem ?? []).map((id): Effect => ({ kind: 'castNow', id, cost: defOf(state, id).manaCost ?? '' }));
     case 'copyCardEnd':

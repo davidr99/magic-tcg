@@ -97,6 +97,7 @@ const VALID_EFFECTS = new Set([
   'castFree', 'mayPlay', 'becomeCopy', 'exileIfDies', 'haste', 'untilNextTurn', 'drawReveal', 'link', 'recall', 'showMem', 'venture', 'initiative',
   ...WAY_KINDS,
   'perObject', 'whenLater', 'markOnce', 'copyForEach', 'copyCard', 'copyCardCast', 'copyCardEnd',
+  'tokensBlock', 'ownersRegain',
 ]);
 const VALID_TRIGGERS = new Set([
   'enters', 'dies', 'leaves', 'toGraveyard', 'attacks', 'attacksAlone', 'youAttack', 'blocks', 'becomesBlocked', 'combatDamagePlayer',

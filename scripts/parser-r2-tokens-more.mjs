@@ -46,6 +46,7 @@ export function makeR2More(h, lib) {
       const whose = q && !q.ctl && h.player(m[2], env);
       return whose ? { of: query(q), whose } : null;
     }
+    if (/ this turn$/.test(s) && / that entered this turn$/.test(s)) { const q = h.noun(s); return q ? { of: query(q) } : null; }
     if (/ this turn$|^other |^another | card| spell/.test(s) && !/^other (?!opponent|player)[^.]*you control$/.test(s)) return null;
     const q = h.noun(s);
     return q ? { of: query(q) } : null;
@@ -311,7 +312,12 @@ export function makeR2More(h, lib) {
 
   // --- small sentences ----------------------------------------------------------
   /** "Create two tokens attacking that player": there is one player to attack. */
-  const plainer = (s) => s.replace(/\b(attacking) (?:that player|that opponent|that player or planeswalker)\b/g, '$1');
+  const plainer = (s) => s.replace(/\b(attacking) (?:that player|that opponent|that player or planeswalker)( or a planeswalker they control)?\b/g, '$1')
+    .replace(/^for each opponent, (?:you )?create (a token that's a copy of up to one target creature) that player controls$/, 'create $1 an opponent controls')
+    .replace(/^investigate once for each (.+)$/, 'for each $1, investigate')
+    .replace(/^(if x is \d+ or more, )also /, '$1')
+    .replace(/^it also (gains .+ until end of turn)$/, 'it $1')
+    .replace(/^(if .+, )it also (gains .+ until end of turn)$/, '$1it $2');
 
   /** "(Then) if CONDITION, EFFECT", with commas anywhere and targets of its own. */
   function thenIf(list, out, env) {

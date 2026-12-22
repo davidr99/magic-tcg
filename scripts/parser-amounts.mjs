@@ -38,7 +38,7 @@ export function amountsParser(h) {
 
   /** Engine data for abilities written on a token. */
   function tokenAbilities(ids, subtypes, as = {}) {
-    let text = as.words ? ids.join('\n') : ids.map((i) => quotes[i]).join('\n');
+    let text = as.words ? ids.join('\n') : ids.map((i) => quotes[i].replace(/,$/, '')).join('\n');
     // A token whose own ability makes a token with an ability: "... with '{r}: this token gets +1/+0 until end of turn.'"
     text = text.replace(/ with '((?:when|whenever|\{).+?\.?)'(?=\.?$)/s, (_x, q) => ` with "${q.replaceAll('this token', '~')}"`);
     // A named token speaks of itself by its name.
@@ -741,6 +741,6 @@ export function amountsParser(h) {
 
   return {
     amount, each, clause, effects, follow, condition, cost, limits, prefix, mana, choose, keyword, line, noun, stash, unstash, requote, tokenAbilities, tokenType, quoted: (i) => quotes[i],
-    words: (l) => l.replace(WORDS, ''), setCard: (c) => { const old = card; card = c; return old; },
+    raw: () => card.raw ?? '', words: (l) => l.replace(WORDS, ''), setCard: (c) => { const old = card; card = c; return old; },
   };
 }

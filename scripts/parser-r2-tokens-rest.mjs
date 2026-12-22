@@ -201,7 +201,125 @@ export function makeR2Rest(h, lib) {
     }) ?? 0;
   }
 
-  const rules = [payOtherwise, removeThen, theySacrifice, whoControls, laterThen, exileCopy, chooseTarget, populated, chooseOpponent, ordinals, andThose, permanentCopy, copyNext, copyThenReturn];
+  /** "Create a token that's blocking that creature." */
+  function blockingToken(list, out, env) {
+    const m = list[0].match(/^(create an? .+? token(?: that's a copy of that creature)?(?: with [a-z ]+)?) (?:and )?that's blocking (that creature|target creature attacking you)$/);
+    if (!m) return 0;
+    return attempt(env, () => {
+      const o = h.obj(m[2].replace(/^target creature attacking you$/, 'target attacking creature an opponent controls'), env, { group: false });
+      if (!/^(?:subject|chosen0)$/.test(o ?? '')) return null;
+      const e = h.effects(m[1], env);
+      if (e?.length !== 1 || !['createTokens', 'copyToken'].includes(e[0].kind)) return null;
+      if (e[0].kind === 'createTokens') e[0].note = true;
+      out.push(...e, { kind: 'tokensBlock', of: o });
+      return 1;
+    }) ?? 0;
+  }
+
+  /** "It gains your choice of A, B, or C until end of turn", "put your choice of an A counter or a B counter on it". */
+  function yourChoice(list, out, env) {
+    const s = list[0];
+    const m = s.match(/^(.*?)your choice of (.+?)((?: until end of turn| on (?:it|that creature|that token|~))?)$/);
+    if (!m || /\btokens?\b/.test(m[2])) return 0;
+    const parts = m[2].split(/,? or |, /);
+    if (parts.length < 2) return 0;
+    return attempt(env, () => {
+      const it = { it: env.it, itKind: env.itKind };
+      const options = [];
+      for (const p of parts) {
+        const slots = env.targets.length;
+        Object.assign(env, it);
+        const e = h.effects(`${m[1]}${p}${m[3]}`, env);
+        if (!e || env.targets.length !== slots) return null;
+        options.push({ text: h.sentence(p, env).replace(/\?$/, ''), effects: e });
+      }
+      Object.assign(env, it);
+      out.push({ kind: 'choose', prompt: 'Choose one', options });
+      return 1;
+    }) ?? 0;
+  }
+
+  /** "Put a number of +1/+1 counters equal to AMOUNT on WHAT": "its" in the amount is what was meant before. */
+  function countersEqual(list, out, env) {
+    const s = list[0];
+    let m = s.match(/^put a number of \+1\/\+1 counters equal to (.+?) on ((?:up to one |each |another |target |it$|that ).*|~)$/);
+    let what = m && m[2], how = m && m[1];
+    if (!m && (m = s.match(/^put (?:a number of )?\+1\/\+1 counters on (it|that token|that creature|~|target .+?) equal to (.+)$/))) { what = m[1]; how = m[2]; }
+    if (!m) return 0;
+    return attempt(env, () => {
+      const keep = { it: env.it, itKind: env.itKind };
+      const per = h.amount(how, env);
+      if (!per) return null;
+      Object.assign(env, keep);
+      const e = h.effects(`put a +1/+1 counter on ${what}`, env);
+      if (e?.length !== 1 || e[0].kind !== 'addCounters' || e[0].per || e[0].count !== 1) return null;
+      out.push({ ...e[0], per });
+      return 1;
+    }) ?? 0;
+  }
+
+  /** "EFFECT if CONDITION. Otherwise, EFFECT." */
+  function ifAfter(list, out, env) {
+    const m = list[0].match(/^((?:draw|create|scry|you) .+?) if ((?:it|that) .+)$/);
+    const k = m && list[1]?.match(/^otherwise, (.+)$/);
+    if (!k) return 0;
+    return attempt(env, () => {
+      const c = h.condition(m[2], env);
+      const slots = env.targets.length, it = { it: env.it, itKind: env.itKind };
+      const a = c && h.effects(m[1], env);
+      Object.assign(env, it);
+      const b = a && h.effects(k[1], env);
+      if (!b || env.targets.length !== slots) return null;
+      out.push({ kind: 'cond', if: c, effects: a, otherwise: b });
+      return 2;
+    }) ?? 0;
+  }
+
+  /** "Whenever ... this turn, create ... tokens. Sacrifice them at ...": the sentences about the tokens belong to it. */
+  function turnTrigger(list, out, env) {
+    const m = list[0].match(/^(until end of turn, )?whenever (.+?)( this turn)?, (.+)$/);
+    if (!m || !m[1] === !m[3] || /~/.test(list.join('. '))) return 0;
+    let used = 1;
+    while (used < list.length && /\b(?:them|they|those tokens|that token|it|that spell|the cop(?:y|ies))\b/.test(list[used])) used++;
+    const body = [m[4], ...list.slice(1, used)].join('. ');
+    if (/\bx\b/.test(body)) return 0;
+    const text = `whenever ${m[2]}, ${body}`;
+    return attempt(env, () => {
+      const t = h.trigger(h.A.requote ? h.A.requote(text) : text, [], { cardName: 'This effect', creature: false, emblem: true });
+      if (!t || /"self"|\\"oth\\"/.test(JSON.stringify(t))) return null;
+      out.push({ kind: 'emblem', text: h.pretty(`whenever ${m[2]} this turn, ${body}`, { cardName: env.cardName ?? 'This' }), until: 'endOfTurn', triggers: t });
+      return used;
+    }) ?? 0;
+  }
+
+  /** "... a (creature) card exiled with ~": chosen among those cards as the ability resolves. */
+  function exiledWith(list, out, env) {
+    const m = list[0].match(/^(.*?)\ban? ((?:[a-z]+ )?card) exiled with (?:~|it)\b(.*)$/);
+    if (!m || !env.permanent || env.selfGone || env.eventAmount) return 0;
+    return attempt(env, () => {
+      const q = m[2] === 'card' ? {} : h.noun(m[2], { zone: 'card' });
+      if (!q) return null;
+      const steps = [{ kind: 'recall', ...(Object.keys(q).length ? { q: query(q) } : {}) }, { kind: 'gather', from: ['mem'] }, { kind: 'take', max: 1, to: 'none' }];
+      const may = m[1].match(/^you may (?:have )?/)?.[0] ?? '';
+      const target = m[1].slice(may.length).match(/^(target .+?|~) becomes? a copy of $/);
+      if (!target && !/^create a token that's a copy of $/.test(m[1])) return null;
+      let effs;
+      if (target) {
+        const o = h.obj(target[1], env, { group: false });
+        const e = o && copies.becomes(`~ becomes a copy of that card${m[3]}`, { ...env, it: 'mem', itKind: 'card' });
+        if (e?.length !== 1 || e[0].of !== 'mem') return null;
+        effs = [{ ...e[0], target: o }];
+      } else {
+        env.it = 'mem'; env.itKind = 'card';
+        effs = h.effects(`create a token that's a copy of that card${m[3]}`, env);
+        if (effs?.length !== 1 || effs[0].of !== 'mem') return null;
+      }
+      out.push(...(may ? [{ kind: 'may', prompt: h.sentence(list[0].replace(/^you may /, ''), env), effects: [...steps, ...effs] }] : [...steps, ...effs]));
+      return 1;
+    }) ?? 0;
+  }
+
+  const rules = [blockingToken, yourChoice, countersEqual, ifAfter, turnTrigger, exiledWith, payOtherwise, removeThen, theySacrifice, whoControls, laterThen, exileCopy, chooseTarget, populated, chooseOpponent, ordinals, andThose, permanentCopy, copyNext, copyThenReturn];
 
   // --- tokens of printed cards --------------------------------------------------
   /** "Create a Black Lotus token": found by name among all cards; `printed` fills it in once this card is read. */
@@ -376,6 +494,10 @@ export function makeR2Rest(h, lib) {
       const of = /^the sacrificed/.test(m[1]) ? (env.paidOne === 'sac' ? 'paid' : null) : /^the discarded/.test(m[1]) ? (env.paidDiscard ? 'paid' : null) : /^(?:subject|chosen\d)$/.test(env.it ?? '') && env.itKind === 'perm' ? env.it : null;
       return q && of ? { k: 'objs', of, q: query(q) } : null;
     }
+    if ((m = s.match(/^an opponent controlled an? (.+?) (returned|destroyed|exiled|sacrificed) this way$/))) { const w = words.thisWay(`${m[1]} ${m[2]} this way`, env); return w && w.of === 'gone' ? { k: 'objs', of: 'gone', q: query({ ...w.q, ctl: 'opp' }) } : null; }
+    if ((m = s.match(/^(?:the|that) creature had power (\d+) or (greater|less)$/)) && env.subjectGone && env.it) return { k: 'objs', of: env.it, q: query({ [m[2] === 'greater' ? 'pmin' : 'pmax']: Number(m[1]) }) };
+    if (/^it was attacking$/.test(s) && env.subjectGone && env.it === 'subject') return { k: 'objs', of: 'subject', q: query({ atk: true }) };
+    if ((m = s.match(/^x is (\d+) or more$/)) && env.hasX) return { k: 'amt', a: { n: 'x' }, min: Number(m[1]) };
     if ((m = s.match(/^there are no (.+) on the battlefield$/))) { const q = h.noun(m[1]); return q && !q.ctl ? { k: 'count', q: query(q), max: 0 } : null; }
     if ((m = s.match(/^you control no (.+?)( other than ~)?$/))) { const q = h.noun(m[1]); return q && !q.ctl ? { k: 'count', q: query({ ...q, ...(m[2] ? { oth: true } : {}), ctl: 'you' }), max: 0 } : null; }
     if ((m = s.match(/^that player didn't cast an? (.*?)spell this turn$/)) && env.trigger && env.eventPlayer) {
@@ -396,6 +518,10 @@ export function makeR2Rest(h, lib) {
       .replace(/^(whenever you activate an ability(?: of [^,]+)?), if it isn't a mana ability, /, "$1 that isn't a mana ability, ")
       .replace(/^whenever a player attacks (one or more of your opponents), that attacking player creates /, 'whenever you attack $1, you create ')
       .replace(/\bthe ~/g, '~')
+      .replace(/\bput an? (\d+\/\d+ [^.]*? token) onto the battlefield\b/g, 'create a $1')
+      .replace(/\bactivate only (if .+?) and only (during your turn)$/, 'activate only $2 and only $1')
+      .replace(/^for each opponent, create (.+? creature tokens .*?) that attack that opponent this turn if able\. they gain haste until end of turn/, 'create $1. they gain haste until end of turn. they attack this turn if able')
+      .replace(/^each other player (sacrifices|discards|loses|creates)\b/, 'each opponent $1')
       .replace(/^(whenever a creature an opponent controls attacks), if you're the defending player, /, '$1, ')
       .replace(/^when ~ enter, if they're not a token, create two tokens that are copies of them,/, 'when ~ enters, if it\'s not a token, create two tokens that are copies of it,')
       .replace(/^until end of turn, (whenever you cast .+?), copy it\b/, '$1 this turn, copy that spell');
@@ -420,6 +546,7 @@ export function makeR2Rest(h, lib) {
   // --- clauses ------------------------------------------------------------------------------
   function clause(s, env) {
     let m;
+    if ((m = s.match(/^each player gains control of all (.+?) they own$/))) { const q = h.noun(m[1]); return q && !q.ctl && !q.own ? [{ kind: 'ownersRegain', q: query(q) }] : null; }
     if ((m = s.match(/^sacrifice all (.+ you control)$/))) { const q = h.noun(m[1]); return q ? [{ kind: 'sacrifice', target: query(q) }] : null; }
     return printedTokens(s, env);
   }

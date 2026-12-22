@@ -218,7 +218,9 @@ export function makeR2Tokens(h) {
     if (!toks && (voja = what.match(/^([a-zà-ü',. -]+?), (an? .+)$/))) {
       // "create Voja, a legendary 4/2 ... token"
       toks = counted(voja[2].replace(/\b(legendary )/, '$1'), wideNow() ? { ...env, tokenName: voja[1] } : env);
-      toks = toks && toks.kind === 'createTokens' && !toks.name ? [{ ...toks, name: title(voja[1].replaceAll('~', env.cardName ?? '')) }] : null;
+      // The part of the name the card shares with the token: "Tuktuk the Returned" of Tuktuk the Explorer.
+      const full = /~/.test(voja[1]) && wideNow() ? A.raw().match(/\bcreate ([A-Z][^."“]*?), an? legendary /i)?.[1] : null;
+      toks = toks && toks.kind === 'createTokens' && !toks.name ? [{ ...toks, name: full ?? title(voja[1].replaceAll('~', env.cardName ?? '')) }] : null;
     }
     if (!toks) {
       // "for each ..." after a list belongs to the last one only; leave it to a reader.
@@ -254,7 +256,7 @@ export function makeR2Tokens(h) {
   /** A sentence about what the one before did. Returns how many sentences it took in (0: not known). */
   function follow(list, prev, out, env) { return copies.follow(list, out, env); }
 
-  const words3 = makeR2Words(h, { typeOf, copies });
+  const words3 = makeR2Words(h, { typeOf, copies, title });
   const { condition, amount, each, eventOf, noun, widen, isWide } = words3;
   wideNow = isWide;
   let cards = null;

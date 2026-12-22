@@ -24,6 +24,11 @@ export function makeR2Words(h, lib) {
     let m;
     const q = {};
     const card = zone ? ' (?:cards?|spells?)' : '';
+    if (zone && (m = s.match(/^(.*?cards?) named (~|§|[a-z][a-z',. -]+)$/))) { const r = /^cards?$/.test(m[1]) ? {} : h.noun(m[1], { zone }); const n = /[~§]/.test(m[2]) ? h.selfName?.() : lib.title(m[2]); return r && n ? { ...r, name: [n] } : null; }
+    if (zone && zone !== 'stack' && (m = s.match(/^(.*?cards?) (?:in a graveyard )?that was put there (from the battlefield |from anywhere )?this turn$/))) { const r = /^cards?$/.test(m[1]) ? {} : h.noun(m[1], { zone }); return r && { ...r, gyNow: /battle/.test(m[2] ?? '') ? 'field' : 'any' }; }
+    if (!zone && /^creatures? attacking you(?: or a planeswalker you control)?$/.test(s)) return { t: ['creature'], atk: true, ctl: 'opp' };
+    if (!zone && (m = s.match(/^(.+?) that doesn't have the same name as (another|a) (.+)$/))) { const r = h.noun(m[1]), o = h.noun(m[3]); return r && o ? { ...r, unlike: query(o) } : null; }
+    if (!zone && (m = s.match(/^(.+?) that entered(?: the battlefield)?(?: under your control)? this turn$/))) { const r = h.noun(m[1]); return r && { ...r, fresh: true }; }
     if (!zone && (m = s.match(/^(.+?) (not )?named ~$/))) { const r = h.noun(m[1]), n = h.selfName?.(); return r && n ? { ...r, ...(m[2] ? { notName: n } : { name: [n] }) } : null; }
     if (!zone && (m = s.match(/^(.+?) that(?:'s| is|'re| are) (?:an? )?tokens? or (?:an? )?([a-z]+)$/)) && singular.has(m[2])) { const r = h.noun(m[1]); return r && !r.any ? { ...r, any: [{ tok: true }, { st: [singular.get(m[2])] }] } : null; }
     if ((m = s.match(/^(legendary) or ([a-z]+) (cards?|creatures?|permanents?)$/)) && singular.has(m[2])) { const r = /^card/.test(m[3]) ? (zone ? {} : null) : h.noun(m[3], { zone }); return r && { ...r, ...(zone ? h.noun('card', { zone }) ?? {} : {}), any: [{ sup: ['legendary'] }, { st: [singular.get(m[2])] }] }; }
@@ -144,6 +149,8 @@ export function makeR2Words(h, lib) {
       return p ? { n: 'controls', of: p, q: query(q) } : null;
     }
     if (/^players? who lost life this turn$/.test(s)) return { n: 'sum', all: [{ n: 'truth', if: amt({ n: 'turn', f: 'lost', who: 'you' }, 1) }, { n: 'truth', if: amt({ n: 'turn', f: 'lost', who: 'opp' }, 1) }] };
+    if ((m = s.match(/^(?:of )?your opponents with (\w+) or more cards in hand$/)) && num(m[1])) return { n: 'truth', if: amt({ n: 'handOf', who: 'opponent' }, num(m[1])) };
+    if (/^other spell you've cast this turn$|^spell you've cast this turn other than the first$/.test(s)) return { n: 'minus', a: { n: 'spells', who: 'you' }, b: 1 };
     if ((m = s.match(/^experience counters? you have$/))) return { n: 'experience', who: 'you' };
     return null;
   }
@@ -352,7 +359,7 @@ export function makeR2Words(h, lib) {
     const q = s === 'spell' ? {} : quick(s);
     if (!q) return null;
     const def = { ...(how ? { how } : {}), ...(when ? { when } : {}) };
-    return { on: 'cast', player: WHO[p], spell: true, ...(Object.keys(q).length ? { who: query(q) } : {}), ...that, ...(Object.keys(def).length ? { def } : {}) };
+    return { on: 'cast', player: WHO[p], spell: true, ...(Object.keys(q).length ? { who: query(q) } : {}), ...that, ...(Object.keys(def).length ? { def } : {}), ...(aim?.only && aim.q && !aim.me && !aim.players && !aim.you ? { env: { aimsOne: true } } : {}) };
   }
   const quick = (t) => { const q = h.noun(t, { zone: 'stack' }); if (!q || q.ctl || q.oth) return null; delete q.z; return q; };
 
