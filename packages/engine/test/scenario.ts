@@ -56,9 +56,22 @@ export function addPermanent(state: GameState, player: PlayerId, nameOrId: strin
   return id;
 }
 
+/** New games, by first player and seed: loading the whole card pool every time is slow. */
+const newGames = new Map<string, GameState>();
+function newGame(firstPlayer: PlayerId, seed: number): GameState {
+  const key = `${firstPlayer} ${seed}`;
+  let made = newGames.get(key);
+  if (!made) {
+    const mountains = Array(60).fill(CURATED_IDS['Mountain']!);
+    made = createGame({ cards: ALL_CARDS, skipDeckValidation: true, skipMulligans: true, firstPlayer, turnLimit: 80 }, [mountains, mountains], seed).state;
+    newGames.set(key, made);
+  }
+  const { cardDefs, ...rest } = made;
+  return { ...structuredClone(rest), cardDefs: { ...cardDefs } };
+}
+
 export function freshGame(opts: ScenarioOptions = {}, seed = 12345): GameState {
-  const mountains = Array(60).fill(CURATED_IDS['Mountain']!);
-  const { state } = createGame({ cards: ALL_CARDS, skipDeckValidation: true, skipMulligans: true, firstPlayer: opts.active ?? 'p1', turnLimit: 80 }, [mountains, mountains], seed);
+  const state = newGame(opts.active ?? 'p1', seed);
   // Reset to a controlled main phase.
   const active = opts.active ?? 'p1';
   state.phase = 'play';

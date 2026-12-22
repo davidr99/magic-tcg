@@ -39,4 +39,18 @@ describe('card menu', () => {
     }
     expect(missing.length, missing.slice(0, 30).join('\n')).toBe(0);
   });
+
+  it('names each loyalty ability of every planeswalker by its printed line', () => {
+    const missing: string[] = [];
+    for (const def of ALL_CARDS.filter((c) => c.cardTypes.includes('planeswalker'))) {
+      const s = freshGame({ p1Board: [def.id, 'Grizzly Bears', 'Forest'], p2Board: ['Grizzly Bears', 'Bonesplitter'], p1Graveyard: ['Grizzly Bears'] });
+      const perm = s.players.p1.battlefield[0]!;
+      perm.counters = { loyalty: 12 };
+      const actions = actionsFor(getLegalActions(s, 'p1'), perm.id);
+      const labels = waysOf(actions).map((w) => wayLabel(w.actions[0]!, def));
+      const got = reachable(actions);
+      if (!labels.length || !labels.every((l) => /^(?:X = \d+ — )?[+−]?(?:\d+|X): ./.test(l)) || new Set(labels).size !== labels.length || actions.some((a) => !got.has(JSON.stringify(a)))) missing.push(`${def.name}: ${labels.join(' | ')}`);
+    }
+    expect(missing).toEqual([]);
+  });
 });

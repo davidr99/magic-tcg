@@ -20,6 +20,7 @@ import {
   validateDeclareAttackers, validateDeclareBlockers,
 } from './legal.js';
 import { nextRandom, seedToRng, shuffle } from './rng.js';
+import { payLoyalty } from './walkers.js';
 
 export { ENGINE_VERSION } from './core.js';
 
@@ -34,6 +35,7 @@ const VALID_CARD_TYPES = new Set(['land', 'creature', 'artifact', 'enchantment',
 const VALID_KEYWORDS = new Set([
   'flying', 'reach', 'vigilance', 'haste', 'trample', 'firstStrike', 'doubleStrike', 'deathtouch', 'lifelink',
   'hexproof', 'shroud', 'defender', 'menace', 'flash', 'indestructible', 'prowess', 'unblockable', 'cantBlock',
+  'unharmed', 'harmless',
   'cantAttack', 'mustAttack', 'doesntUntap', 'blocksOnlyFlying', 'uncounterable', 'fear', 'intimidate', 'shadow', 'horsemanship',
   'skulk', 'changeling', 'infect', 'wither', 'plainswalk', 'islandwalk', 'swampwalk', 'mountainwalk', 'forestwalk',
   'proW', 'proU', 'proB', 'proR', 'proG',
@@ -49,11 +51,12 @@ const VALID_EFFECTS = new Set([
   'damage', 'destroy', 'exile', 'returnToHand', 'pump', 'tap', 'untap', 'addCounters', 'fight', 'draw', 'discard',
   'gainLife', 'loseLife', 'mill', 'scry', 'createTokens', 'searchLand', 'counterSpell', 'counterUnlessPay',
   'returnFromGraveyardToHand', 'noop', 'toLibrary', 'namedToken', 'search', 'dig', 'fromGraveyard', 'exileGraveyard', 'sacrifice',
-  'edict', 'attach', 'gainControl', 'regenerate', 'addMana', 'may', 'cond', 'delay', 'shuffle', 'fog', 'prevent', 'named', 'energy', 'monarch', 'impulse', 'animate', 'copyToken', 'handPick', 'extraTurn',
+  'edict', 'attach', 'gainControl', 'regenerate', 'addMana', 'may', 'cond', 'delay', 'shuffle', 'fog', 'prevent', 'named', 'energy', 'monarch', 'impulse', 'animate', 'copyToken', 'handPick', 'extraTurn', 'emblem', 'loseGame', 'setLife',
 ]);
 const VALID_TRIGGERS = new Set([
   'enters', 'dies', 'leaves', 'toGraveyard', 'attacks', 'attacksAlone', 'youAttack', 'blocks', 'becomesBlocked', 'combatDamagePlayer',
   'damagePlayer', 'dealtDamage', 'upkeep', 'endStep', 'beginCombat', 'cast', 'gainLife', 'draw', 'discard', 'sacrificed',
+  'loyaltyAbility',
 ]);
 
 function validTargetKind(kind: unknown): boolean {
@@ -68,8 +71,23 @@ function validTargetKind(kind: unknown): boolean {
 
 /** Every chosenN an effect list mentions must have a matching target. */
 function checkChosen(effects: unknown, slots: number, where: string, errs: string[]): void {
-  for (const m of JSON.stringify(effects ?? []).matchAll(/"(?:chosen|controllerOf)(\d)"/g)) {
+  // Emblems and tokens made by an effect have targets of their own; checkNested looks at those.
+  const own = JSON.stringify(effects ?? [], (k, v: unknown) => (k === 'triggers' || k === 'abilities' ? undefined : v));
+  for (const m of own.matchAll(/"(?:chosen|controllerOf)(\d)"/g)) {
     if (Number(m[1]) >= slots) errs.push(`${where}: uses target ${m[1]} but has ${slots}`);
+  }
+}
+
+/** Abilities an effect hands out: an emblem's, or those printed on a token. */
+function checkNested(e: { triggers?: unknown; abilities?: { triggers?: unknown; activated?: unknown } }, where: string, errs: string[]): void {
+  const parts = [e.triggers, e.abilities?.triggers, e.abilities?.activated].flatMap((x) => (Array.isArray(x) ? x : [])) as { on?: string; targets?: unknown[]; effects?: unknown; modes?: { targets?: unknown[]; effects?: unknown }[] }[];
+  for (const t of parts) {
+    if (t.on !== undefined && !VALID_TRIGGERS.has(t.on)) errs.push(`${where}: unknown trigger "${t.on}"`);
+    for (const part of [t, ...(t.modes ?? [])]) {
+      for (const k of part.targets ?? []) if (!validTargetKind(k)) errs.push(`${where}: nested ability has unknown target kind`);
+      checkEffectList(part.effects, `${where} nested`, errs);
+      checkChosen(part.effects, part.targets?.length ?? 0, `${where} nested`, errs);
+    }
   }
 }
 
@@ -85,6 +103,7 @@ function checkEffectList(list: unknown, where: string, errs: string[]): void {
       continue;
     }
     const eff = e as { kind: string; amount?: unknown; count?: unknown; target?: unknown; effects?: unknown; otherwise?: unknown };
+    checkNested(e as Parameters<typeof checkNested>[0], where, errs);
     checkEffectList(eff.effects, where, errs);
     checkEffectList(eff.otherwise, where, errs);
     if (eff.kind === 'damage' && (typeof eff.amount !== 'number' || eff.amount < 0)) errs.push(`${where}: damage amount must be a non-negative number`);
@@ -114,6 +133,7 @@ export function validateCardDef(def: unknown): string[] {
     if (typeof d.power !== 'number' || !Number.isFinite(d.power)) errs.push(`${where}: creature needs numeric power`);
     if (typeof d.toughness !== 'number' || !Number.isFinite(d.toughness)) errs.push(`${where}: creature needs numeric toughness`);
   }
+  if (d.cardTypes?.includes('planeswalker') && (typeof d.loyalty !== 'number' || d.loyalty < 0)) errs.push(`${where}: planeswalker needs a starting loyalty`);
   if (d.targets !== undefined) {
     if (!Array.isArray(d.targets)) errs.push(`${where}: targets must be an array`);
     else for (const t of d.targets) {
@@ -538,6 +558,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       if (!pay) return;
       if (paid.mana && !payManaCost(state, player, paid.mana, events, cost.tap ? [action.permanent] : [])) throw new ActionError('Not enough mana');
       if (cost.life) loseLife(state, player, cost.life, events);
+      if (perm) payLoyalty(state, perm, ability, paid.x);
       if (perm && ability.once) (perm.abilityUses ??= {})[`a${action.ability}`] = 1;
       if (cost.tap && perm) {
         if (perm.tapped) throw new ActionError('This permanent is already tapped');
@@ -580,7 +601,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       };
       state.stack.push(item);
       triggerWard(state, item);
-      events.push({ type: 'abilityActivated', player, permanent: action.permanent, card: def.id, ability: action.ability, name: abilityName, targets: [...targets] });
+      events.push({ type: 'abilityActivated', player, permanent: action.permanent, card: def.id, ability: action.ability, name: abilityName, targets: [...targets], ...(ability.cost.loyalty !== undefined ? { loyalty: true } : {}) });
       // A creature sacrificed as a cost dies: its "when this creature dies" trigger runs.
       if (sacrificed && isCreatureCard(def)) runDiesTrigger(state, sacrificed.controller, action.permanent, def, events);
       state.priority = opponentOf(player);
@@ -589,9 +610,9 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       return;
     }
     case 'declareAttackers': {
-      const why = validateDeclareAttackers(state, player, action.attackers);
+      const why = validateDeclareAttackers(state, player, action.attackers, action.targets);
       if (why) throw new ActionError(why);
-      performDeclareAttackers(state, player, action.attackers, events);
+      performDeclareAttackers(state, player, action.attackers, events, action.targets);
       settle(state, events);
       return;
     }

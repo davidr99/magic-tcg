@@ -153,6 +153,7 @@ export const KEYWORD_LABELS: Record<string, string> = {
   hexproof: 'Hexproof', shroud: 'Shroud', defender: 'Defender', menace: 'Menace', flash: 'Flash',
   indestructible: 'Indestructible', prowess: 'Prowess', unblockable: "Can't be blocked", cantBlock: "Can't block",
   cantAttack: "Can't attack", mustAttack: 'Attacks each combat if able', doesntUntap: "Doesn't untap", blocksOnlyFlying: 'Can block only fliers',
+  unharmed: 'Damage to it is prevented', harmless: 'Damage it would deal is prevented',
   uncounterable: "Can't be countered", fear: 'Fear', intimidate: 'Intimidate', shadow: 'Shadow', horsemanship: 'Horsemanship', skulk: 'Skulk',
   changeling: 'Changeling', infect: 'Infect', wither: 'Wither', plainswalk: 'Plainswalk', islandwalk: 'Islandwalk', swampwalk: 'Swampwalk',
   mountainwalk: 'Mountainwalk', forestwalk: 'Forestwalk', proW: 'Protection from white', proU: 'Protection from blue',

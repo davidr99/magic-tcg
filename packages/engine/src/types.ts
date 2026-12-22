@@ -6,7 +6,7 @@ export type Color = 'W' | 'U' | 'B' | 'R' | 'G';
 export type CardType = 'land' | 'creature' | 'artifact' | 'enchantment' | 'instant' | 'sorcery' | 'planeswalker';
 export type Phase = 'setup' | 'play' | 'ended';
 export type Step = 'upkeep' | 'main1' | 'beginCombat' | 'declareAttackers' | 'declareBlockers' | 'combatDamage' | 'endCombat' | 'main2' | 'end';
-export type EndReason = 'life' | 'deckOut' | 'concede' | 'turnLimit';
+export type EndReason = 'life' | 'deckOut' | 'concede' | 'turnLimit' | 'effect';
 export type Zone = 'library' | 'hand' | 'battlefield' | 'graveyard' | 'exile' | 'stack';
 
 export type Keyword =
@@ -14,6 +14,8 @@ export type Keyword =
   | 'firstStrike' | 'doubleStrike' | 'deathtouch' | 'lifelink'
   | 'hexproof' | 'shroud' | 'defender' | 'menace' | 'flash'
   | 'indestructible' | 'prowess' | 'unblockable' | 'cantBlock'
+  /** Damage dealt to it / by it is prevented. */
+  | 'unharmed' | 'harmless'
   | 'cantAttack' | 'mustAttack' | 'doesntUntap' | 'blocksOnlyFlying' | 'uncounterable'
   | 'fear' | 'intimidate' | 'shadow' | 'horsemanship' | 'skulk' | 'changeling' | 'infect' | 'wither'
   | 'plainswalk' | 'islandwalk' | 'swampwalk' | 'mountainwalk' | 'forestwalk'
@@ -49,6 +51,8 @@ export interface Query {
   /** Any of these colours / none of these; colourless; multicoloured. */
   c?: Color[]; nc?: Color[]; cl?: boolean; mc?: boolean;
   k?: Keyword; nk?: Keyword;
+  /** The k, nk, power and toughness limits only apply to the creatures of a mixed list ("artifact or creature with flying"). */
+  lc?: boolean;
   pmin?: number; pmax?: number; tmin?: number; tmax?: number; mvmin?: number; mvmax?: number;
   tap?: boolean; atk?: boolean; blk?: boolean; tok?: boolean; ctr?: boolean;
   /** Not the source itself. */
@@ -75,6 +79,8 @@ export type Cond =
   /** Named counters on the source. */
   | { k: 'counters'; name: string; min?: number; max?: number }
   | { k: 'energy'; min: number }
+  /** The source entered the battlefield this turn. */
+  | { k: 'entered' }
   | { k: 'and'; all: Cond[] } | { k: 'or'; any: Cond[] }
   | { k: 'noPlus' } | { k: 'noMinus' } | { k: 'not'; c: Cond };
 
@@ -99,21 +105,27 @@ export type EffectTarget =
   | 'opponent' | 'eachOpponent' | 'eachPlayer' | 'triggerPlayer'
   | 'controllerOf0' | 'controllerOf1' | 'controllerOfSubject';
 
+/** Limits a group (a query) to permanents one player controls: "each creature target player controls". */
+export interface Side { side?: EffectTarget }
+
 export type PermanentEffectTarget =
   | 'chosen0' | 'chosen1' | 'chosen2' | 'self' | 'triggerCreature'
   | 'allCreatures' | 'allOtherCreatures' | 'eachCreature' | 'opponentsCreatures' | 'creaturesYouControl' | 'otherCreaturesYouControl'
   | 'allArtifacts' | 'allEnchantments' | 'allNonlandPermanents' | 'subject' | 'attachedTo' | QueryKind;
 
+/** Abilities printed on a token; `text` next to it holds their words. */
+export type TokenAbilities = Pick<CardDef, 'triggers' | 'static' | 'activated' | 'mana'>;
+
 /** `per` multiplies the printed number by a value read from the game. */
 export type Effect =
-  | { kind: 'damage'; target: PermanentEffectTarget | 'opponent' | 'eachOpponent' | 'eachPlayer' | 'you' | 'triggerPlayer' | 'controllerOf0' | 'controllerOf1' | 'controllerOfSubject'; amount: number; per?: Amt; from?: 'chosen0' }
-  | { kind: 'destroy'; target: PermanentEffectTarget; noRegen?: boolean }
-  | { kind: 'exile'; target: PermanentEffectTarget; controllerGainsLife?: boolean; untilLeaves?: boolean }
-  | { kind: 'returnToHand'; target: PermanentEffectTarget }
+  | { kind: 'damage'; target: PermanentEffectTarget | 'opponent' | 'eachOpponent' | 'eachPlayer' | 'you' | 'triggerPlayer' | 'controllerOf0' | 'controllerOf1' | 'controllerOfSubject' | 'attacked' | 'subjectAttacked'; amount: number; per?: Amt; from?: 'chosen0' } & Side
+  | { kind: 'destroy'; target: PermanentEffectTarget; noRegen?: boolean } & Side
+  | { kind: 'exile'; target: PermanentEffectTarget; controllerGainsLife?: boolean; untilLeaves?: boolean } & Side
+  | { kind: 'returnToHand'; target: PermanentEffectTarget } & Side
   | { kind: 'toLibrary'; target: PermanentEffectTarget; top?: boolean; shuffle?: boolean }
-  | { kind: 'pump'; target: PermanentEffectTarget; power: number; toughness: number; keywords?: Keyword[]; duration?: 'endOfTurn'; per?: Amt }
-  | { kind: 'tap'; target: PermanentEffectTarget; stun?: boolean }
-  | { kind: 'untap'; target: PermanentEffectTarget }
+  | { kind: 'pump'; target: PermanentEffectTarget; power: number; toughness: number; keywords?: Keyword[]; duration?: 'endOfTurn' | 'yourNextTurn'; per?: Amt } & Side
+  | { kind: 'tap'; target: PermanentEffectTarget; stun?: boolean; /** Skips its next untap step without being tapped now. */ onlyStun?: boolean } & Side
+  | { kind: 'untap'; target: PermanentEffectTarget } & Side
   | { kind: 'addCounters'; target: PermanentEffectTarget; count: number; per?: Amt }
   | { kind: 'fight'; a: 'chosen0' | 'chosen1' | 'self'; b: 'chosen0' | 'chosen1' }
   | { kind: 'draw'; player: EffectTarget; count: number; per?: Amt }
@@ -122,11 +134,11 @@ export type Effect =
   | { kind: 'loseLife'; player: EffectTarget; amount: number; per?: Amt }
   | { kind: 'mill'; player: EffectTarget; count: number; per?: Amt }
   | { kind: 'scry'; player: EffectTarget; count: number; surveil?: boolean }
-  | { kind: 'createTokens'; attachSource?: boolean; count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[]; artifact?: boolean; enchantment?: boolean; tapped?: boolean; attacking?: boolean; per?: Amt; forPlayer?: EffectTarget }
+  | { kind: 'createTokens'; attachSource?: boolean; count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[]; artifact?: boolean; enchantment?: boolean; tapped?: boolean; attacking?: boolean; per?: Amt; forPlayer?: EffectTarget; abilities?: TokenAbilities; text?: string; hasteNow?: boolean; atEnd?: 'exile' | 'sacrifice' }
   | { kind: 'namedToken'; name: 'Treasure' | 'Food' | 'Clue' | 'Blood'; count: number; tapped?: boolean; per?: Amt }
   | { kind: 'searchLand'; count: number; tapped: boolean; oneToHand?: boolean }
   | { kind: 'search'; q: QueryKind; count: number; to: 'hand' | 'battlefield' | 'top'; tapped?: boolean }
-  | { kind: 'dig'; count: number; take: number; q?: QueryKind; rest: 'bottom' | 'graveyard'; optional?: boolean }
+  | { kind: 'dig'; count: number; take: number; q?: QueryKind; rest: 'bottom' | 'graveyard' | 'top'; optional?: boolean }
   | { kind: 'counterSpell'; target: 'chosen0'; exile?: boolean }
   | { kind: 'counterUnlessPay'; target: 'chosen0'; amount: number; cost?: string; per?: Amt }
   | { kind: 'returnFromGraveyardToHand'; target: 'chosen0' }
@@ -135,7 +147,9 @@ export type Effect =
   | { kind: 'sacrifice'; target: PermanentEffectTarget }
   | { kind: 'edict'; player: EffectTarget; q: QueryKind; count: number }
   | { kind: 'attach'; target: 'chosen0' | 'subject' }
-  | { kind: 'gainControl'; target: 'chosen0'; untilEndOfTurn?: boolean }
+  | { kind: 'gainControl'; target: PermanentEffectTarget; untilEndOfTurn?: boolean } & Side
+  | { kind: 'loseGame'; player: EffectTarget }
+  | { kind: 'setLife'; player: EffectTarget; amount: number }
   | { kind: 'regenerate'; target: PermanentEffectTarget }
   | { kind: 'addMana'; mana: Color2[]; per?: Amt }
   | { kind: 'may'; prompt: string; cost?: string; effects: Effect[]; otherwise?: Effect[] }
@@ -143,11 +157,14 @@ export type Effect =
   | { kind: 'delay'; effects: Effect[]; at?: 'upkeep' }
   | { kind: 'fog' }
   | { kind: 'prevent'; target: EffectTarget; amount: number; per?: Amt }
-  | { kind: 'named'; name: string; count: number; per?: Amt }
+  /** Put named counters on the source, or on `target`. */
+  | { kind: 'named'; name: string; count: number; per?: Amt; target?: PermanentEffectTarget }
   | { kind: 'energy'; count: number; per?: Amt }
   | { kind: 'monarch' }
+  /** With `until`, a triggered ability that only lasts for a while. */
+  | { kind: 'emblem'; text: string; until?: 'endOfTurn' | 'yourNextTurn'; player?: EffectTarget; triggers?: TriggerDef[]; static?: StaticEffect[] }
   /** Until end of turn it is also a creature with this size (its printed size when omitted). */
-  | { kind: 'animate'; target: PermanentEffectTarget; power?: number; toughness?: number; keywords?: Keyword[]; subtypes?: string[]; colors?: Color[]; artifact?: boolean }
+  | { kind: 'animate'; target: PermanentEffectTarget; power?: number; toughness?: number; keywords?: Keyword[]; subtypes?: string[]; colors?: Color[]; artifact?: boolean; duration?: 'yourNextTurn' | 'permanent' }
   | { kind: 'copyToken'; of: PermanentEffectTarget; count: number; haste?: boolean; exileAtEnd?: boolean; tapped?: boolean }
   /** You choose a matching card from that player's hand. */
   | { kind: 'handPick'; player: EffectTarget; q?: QueryKind; exile?: boolean }
@@ -160,7 +177,9 @@ export type Effect =
 export type TriggerEvent =
   | 'enters' | 'dies' | 'leaves' | 'toGraveyard' | 'attacks' | 'attacksAlone' | 'youAttack' | 'blocks' | 'becomesBlocked'
   | 'combatDamagePlayer' | 'damagePlayer' | 'dealtDamage' | 'upkeep' | 'endStep' | 'beginCombat'
-  | 'cast' | 'gainLife' | 'draw' | 'discard' | 'sacrificed';
+  | 'cast' | 'gainLife' | 'draw' | 'discard' | 'sacrificed'
+  /** A loyalty ability of `who` was activated. */
+  | 'loyaltyAbility';
 
 export interface AbilityMode { text: string; targets?: TargetKind[]; effects: Effect[] }
 
@@ -169,6 +188,10 @@ export interface TriggerDef {
   on: TriggerEvent;
   /** The object that must cause the event: this permanent, what it is attached to, or anything matching a query. */
   who?: 'self' | 'attachedTo' | QueryKind;
+  /** Damage events: damage dealt to a planeswalker counts too. */
+  walkers?: boolean;
+  /** Attacks: only when the creature attacks a player, not a planeswalker. */
+  atPlayer?: boolean;
   /** Whose step, spell, draw... it must be (relative to the controller). */
   player?: 'you' | 'opp' | 'any';
   if?: Cond;
@@ -213,6 +236,8 @@ export interface AbilityCost {
   energy?: number;
   /** Tap other untapped creatures with this much total power. */
   crew?: number;
+  /** A loyalty ability: change this planeswalker's loyalty by this much ('X' removes X). */
+  loyalty?: number | 'X';
 }
 
 /** An extra or alternative way to cast a card. */
@@ -239,6 +264,8 @@ export interface ActivatedAbility {
   effects: Effect[];
   /** Can only be activated during your main phase with an empty stack. */
   sorcery?: boolean;
+  /** ...unless this holds: then at instant speed. */
+  instantIf?: Cond;
   once?: boolean;
   /** Can only be activated while this holds. */
   if?: Cond;
@@ -263,6 +290,8 @@ export interface CardDef {
   subtypes: string[];
   power?: number;
   toughness?: number;
+  /** Starting loyalty of a planeswalker. */
+  loyalty?: number;
   keywords: Keyword[];
   oracleText: string;
   flavorText?: string;
@@ -307,7 +336,9 @@ export interface Modifier {
   power: number;
   toughness: number;
   keywords?: Keyword[];
-  expires: 'endOfTurn' | 'permanent';
+  /** 'nextTurn' ends as the next turn of player `by` begins. */
+  expires: 'endOfTurn' | 'permanent' | 'nextTurn';
+  by?: PlayerId;
   sourceId?: string;
 }
 
@@ -344,6 +375,8 @@ export interface Permanent {
   /** An Aura that took control of this, and who gets it back. */
   /** The card it is again once a temporary change ends. */
   animatedFrom?: string;
+  /** The changed card it stays beyond this turn, and until whose turn. */
+  lasting?: { card: string; until: PlayerId | 'always' | 'endOfTurn' };
   exileIfLeaves?: boolean;
   heldBy?: { aura: string; from: PlayerId };
   /** How it was cast. */
@@ -358,8 +391,12 @@ export interface PlayerState {
   graveyard: string[];
   exile: string[];
   battlefield: Permanent[];
+  /** Emblems: like permanents, but nothing can touch them. */
+  emblems?: Permanent[];
   landsPlayedThisTurn: number;
   deckOut: boolean;
+  /** An effect said this player loses the game. */
+  lost?: boolean;
   /** Unspent mana; empties when the step changes. */
   mana?: Color2[];
   poison?: number;
@@ -407,6 +444,8 @@ export interface QueuedTrigger {
 
 export interface CombatState {
   attackers: string[];
+  /** Attackers attacking a planeswalker instead of the player: attacker id -> planeswalker id. */
+  targets?: Record<string, string>;
   /** blocker permanent id -> attacker permanent id */
   blocks: Record<string, string>;
   blocksDeclared?: boolean;
@@ -427,7 +466,8 @@ export type ChoiceEffect =
   | { kind: 'edict'; player: PlayerId; count: number }
   | { kind: 'handPick'; player: PlayerId; victim: PlayerId; exile?: boolean }
   | { kind: 'search'; player: PlayerId; to: 'hand' | 'battlefield' | 'top'; tapped?: boolean }
-  | { kind: 'dig'; player: PlayerId; count: number; rest: 'bottom' | 'graveyard' }
+  | { kind: 'dig'; player: PlayerId; count: number; rest: 'bottom' | 'graveyard' | 'top' }
+  | { kind: 'legendRule'; player: PlayerId; ids: string[] }
   | { kind: 'payCost'; player: PlayerId; count: number; action: Action }
   | { kind: 'mulliganBottom'; player: PlayerId; count: number }
   | { kind: 'counterUnlessPay'; player: PlayerId; spellId: string; amount: number; cost: string };
@@ -448,6 +488,8 @@ export interface EffectCtx {
   kicked?: boolean;
   /** Information about targets as the spell or ability began to resolve. */
   known?: Record<string, KnownInfo>;
+  /** Whose permanents a group effect is limited to. */
+  side?: PlayerId;
 }
 
 export interface KnownInfo { controller: PlayerId; power: number; toughness: number; mv: number; counters: number }
@@ -531,7 +573,8 @@ export type Action =
   | { type: 'playLand'; card: string }
   | { type: 'castSpell'; card: string; targets?: string[]; x?: number; modes?: number[]; kicked?: boolean; flashback?: boolean; pay?: string[] }
   | { type: 'activateAbility'; permanent: string; ability: number; targets?: string[]; x?: number; pay?: string[] }
-  | { type: 'declareAttackers'; attackers: string[] }
+  /** `targets` sends attackers at a planeswalker; the others attack the player. */
+  | { type: 'declareAttackers'; attackers: string[]; targets?: Record<string, string> }
   | { type: 'declareBlockers'; blocks: Record<string, string> }
   | { type: 'pass' }
   | { type: 'resolveChoice'; choiceId: string; selected?: string[]; yes?: boolean; option?: number }
@@ -555,7 +598,7 @@ export type GameEvent =
   | { type: 'landPlayed'; player: PlayerId; card: string; permanentId: string }
   | { type: 'manaPaid'; player: PlayerId; cost: string; sources: string[] }
   | { type: 'spellCast'; player: PlayerId; card: string; stackId: string; targets: string[] }
-  | { type: 'abilityActivated'; player: PlayerId; permanent: string; card: string; ability: number; name: string; targets: string[] }
+  | { type: 'abilityActivated'; player: PlayerId; permanent: string; card: string; ability: number; name: string; targets: string[]; loyalty?: boolean }
   | { type: 'spellCountered'; player: PlayerId; card: string; by: string }
   | { type: 'spellFizzled'; player: PlayerId; card: string }
   | { type: 'spellResolved'; player: PlayerId; card: string }
@@ -566,7 +609,7 @@ export type GameEvent =
   | { type: 'lifeLost'; player: PlayerId; amount: number; total: number }
   | { type: 'damageDealt'; target: string; source: string | null; amount: number; kind: DamageKind; controller?: PlayerId }
   | { type: 'creatureDestroyed'; permanentId: string; card: string; controller: PlayerId; reason: 'damage' | 'destroy' | 'toughness' | 'sacrifice' }
-  | { type: 'attacked'; player: PlayerId; attackers: string[] }
+  | { type: 'attacked'; player: PlayerId; attackers: string[]; targets?: Record<string, string> }
   | { type: 'blocked'; player: PlayerId; blocks: Record<string, string> }
   | { type: 'combatDamageDone'; player: PlayerId }
   | { type: 'tokenCreated'; player: PlayerId; permanentId: string; card: string }
@@ -575,6 +618,7 @@ export type GameEvent =
   | { type: 'controlChanged'; permanentId: string; card: string; player: PlayerId }
   | { type: 'regenerated'; permanentId: string; card: string; player: PlayerId }
   | { type: 'abilityTriggered'; player: PlayerId; permanent: string; card: string; name: string; targets: string[] }
+  | { type: 'emblemCreated'; player: PlayerId; card: string; permanentId: string; text: string }
   | { type: 'turnLimitReached' }
   | { type: 'gameEnded'; winner: PlayerId; reason: EndReason };
 

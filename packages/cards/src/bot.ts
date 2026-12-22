@@ -2,10 +2,11 @@
 // answers pending choices, so it always plays by the same rules as a human.
 import {
   applyAction, canAttackNow, canBlockNow, defOf, effectivePower, effectiveToughness, findPermanent, getLegalActions, hasKeyword,
-  keywordsOf, manaSources, opponentOf, blockerBlockReason, checkDeclareAttackers, checkDeclareBlockers, evasionReason, isManaAbility, requiredAttackers,
+  keywordsOf, isWalker, loyaltyOf, manaSources, opponentOf, blockerBlockReason, checkDeclareAttackers, checkDeclareBlockers, evasionReason, isManaAbility, requiredAttackers,
   type Action, type CardDef, type GameState, type Permanent, type PlayerId, type PendingChoice,
 } from '@magic-tcg/engine';
 
+import { attackPlans, healthOf, threatOf, worthDefending } from './bot-walkers.js';
 import { bestOf, evaluate, needsSim, playOut, setBudget, thin, tryAction } from './bot-sim.js';
 
 export const COMPUTER_NAME = 'Arcane AI';
@@ -28,6 +29,7 @@ function cardValue(state: GameState, instanceId: string): number {
   const d = defOf(state, instanceId);
   if (d.cardTypes.includes('creature')) return 2 + (d.power ?? 0) + (d.toughness ?? 0) + (d.keywords.length * 0.5);
   if (d.cardTypes.includes('land')) return 1.2;
+  if (d.cardTypes.includes('planeswalker')) return 4 + d.manaValue * 0.8;
   return 1.5 + d.manaValue * 0.4;
 }
 
@@ -37,6 +39,7 @@ function keepValue(state: GameState, id: string): number {
   if (!perm) return cardValue(state, id);
   const d = defOf(state, id);
   if (perm.isToken && !d.cardTypes.includes('creature')) return 0.5;
+  if (isWalker(state, perm)) return 3 + loyaltyOf(state, perm) + d.manaValue * 0.3;
   if (d.cardTypes.includes('creature')) return 1 + effectivePower(state, perm) + effectiveToughness(state, perm) + d.manaValue * 0.3;
   return d.cardTypes.includes('land') ? 3 : 2 + d.manaValue;
 }
@@ -54,7 +57,7 @@ function answerChoice(state: GameState, player: PlayerId, pending: PendingChoice
     if (depth >= 2) return all[0]!;
     return bestOf(state, player, thin(all, depth === 0 ? 20 : 6), answer, depth + 1, !!state.combat)?.action ?? all[0]!;
   }
-  if (eff.kind === 'payCost' || eff.kind === 'edict' || eff.kind === 'search' || eff.kind === 'dig' || eff.kind === 'handPick') {
+  if (eff.kind === 'payCost' || eff.kind === 'edict' || eff.kind === 'search' || eff.kind === 'dig' || eff.kind === 'handPick' || eff.kind === 'legendRule') {
     const ids = (pending.candidates ?? []).map((c) => c.instanceId).sort((a, b) => keepValue(state, a) - keepValue(state, b));
     if (eff.kind === 'edict') return respond({ selected: ids.slice(0, pending.min ?? 1) });
     if (eff.kind === 'payCost') {
@@ -222,7 +225,12 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
         return !isBadAttack(state, p, opp);
       });
     }
-    return attack(chosen);
+    const plain = attack(chosen);
+    if (difficulty === 'easy' || plain.type !== 'declareAttackers') return plain;
+    const plans = attackPlans(state, player, plain.attackers);
+    if (plans.length === 1) return plain;
+    // With planeswalkers on the other side, compare who is worth attacking.
+    return bestOf(state, player, plans, (s, p, c, d) => answerChoice(s, p, c, difficulty, d), 1, true)?.action ?? plain;
   }
 
   // Declare blockers step.
@@ -251,7 +259,9 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
         const kills = bPower >= aTough || hasKeyword(state, b, 'deathtouch');
         return { b, score: (kills ? 10 : 0) + (survives ? 6 : 0) + bPower + bTough };
       }).sort((x, y) => y.score - x.score);
-      const desperate = state.players[player].life <= attackerPower + 2 || attackerPower >= 4 || state.players[player].life <= 6;
+      const atWalker = combat.targets?.[attackerId] !== undefined && combat.targets[attackerId] !== player;
+      const desperate = atWalker ? worthDefending(state, attackerId, scored[0]!.b)
+        : state.players[player].life <= attackerPower + 2 || attackerPower >= 4 || state.players[player].life <= 6;
       if (hasKeyword(state, attacker, 'menace')) {
         // A menacing attacker is legal with either zero or at least two blockers — never exactly one.
         if (scored.length < 2) continue;
@@ -392,8 +402,8 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
         else {
           const p = findPermanent(state, t)?.perm;
           if (p && p.controller === opp) {
-            const lethal = dmg >= effectiveToughness(state, p) - p.damage;
-            score = lethal ? 18 + effectivePower(state, p) * 2 : 3;
+            const lethal = dmg >= healthOf(state, p);
+            score = isWalker(state, p) ? (lethal ? 20 + loyaltyOf(state, p) : 5 + dmg) : lethal ? 18 + effectivePower(state, p) * 2 : 3;
           } else continue;
         }
       } else if (effs.some((e) => e.kind === 'discard')) {
@@ -432,7 +442,7 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
         } else {
           const p = findPermanent(state, t)?.perm;
           if (p && p.controller === opp) {
-            const lethal = !hasKeyword(state, p, 'indestructible') && dmg >= effectiveToughness(state, p) - p.damage;
+            const lethal = !hasKeyword(state, p, 'indestructible') && dmg >= healthOf(state, p);
             if (lethal || difficulty !== 'hard') choices.push({ action: a, score: lethal ? 17 + effectivePower(state, p) * 2 : 2 });
           }
         }
@@ -503,7 +513,7 @@ function pickTargetsForCard(state: GameState, player: PlayerId, def: CardDef, ac
   if (isBounce) {
     const good = casts.filter((a) => {
       const p = findPermanent(state, a.targets?.[0] ?? '')?.perm;
-      return p && p.controller === opp && (effectivePower(state, p) >= 3 || hasKeyword(state, p, 'flying'));
+      return p && p.controller === opp && (isWalker(state, p) || effectivePower(state, p) >= 3 || hasKeyword(state, p, 'flying'));
     });
     return good[0] ?? null;
   }
@@ -516,7 +526,7 @@ function pickTargetsForCard(state: GameState, player: PlayerId, def: CardDef, ac
     good.sort((a, b) => {
       const pa = findPermanent(state, a.targets?.[0] ?? '')?.perm;
       const pb = findPermanent(state, b.targets?.[0] ?? '')?.perm;
-      return (pb ? effectivePower(state, pb) + effectiveToughness(state, pb) : 0) - (pa ? effectivePower(state, pa) + effectiveToughness(state, pa) : 0);
+      return (pb ? threatOf(state, pb) : 0) - (pa ? threatOf(state, pa) : 0);
     });
     return good[0]!;
   }
@@ -534,8 +544,8 @@ function pickTargetsForCard(state: GameState, player: PlayerId, def: CardDef, ac
       if (t === opp) return state.players[opp].life <= amount ? 100 : 3;
       const p = findPermanent(state, t)?.perm;
       if (!p) return 0;
-      const kills = !hasKeyword(state, p, 'indestructible') && amount >= effectiveToughness(state, p) - p.damage;
-      return (kills ? 20 : 5) + effectivePower(state, p);
+      const kills = !hasKeyword(state, p, 'indestructible') && amount >= healthOf(state, p);
+      return (kills ? 20 : 5) + (isWalker(state, p) ? 2 + loyaltyOf(state, p) / 2 : effectivePower(state, p));
     };
     options.sort((x, y) => score(y.target) - score(x.target));
     return options[0]!.a;
@@ -691,7 +701,7 @@ function chooseInstantAction(state: GameState, player: PlayerId, legal: Action[]
         if (t === undefined) return a; // each opponent
         if (t === opp) return a;
         const p = findPermanent(state, t)?.perm;
-        if (p && p.controller === opp && dmg >= effectiveToughness(state, p) - p.damage) return a;
+        if (p && p.controller === opp && dmg >= healthOf(state, p)) return a;
       }
     }
   }

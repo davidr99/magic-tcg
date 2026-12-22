@@ -245,7 +245,7 @@ function parseSpellLine(lineRaw) {
   if ((m = low.match(/^(?:~ deals?|deal) (\d+) damage to target creature$/i))) {
     return { targets: ['creature'], effects: [{ kind: 'damage', target: 'chosen0', amount: Number(m[1]) }] };
   }
-  if ((m = low.match(/^(?:~ deals?|deal) (\d+) damage to target (?:player|opponent)(?: or planeswalker)?$/i))) {
+  if ((m = low.match(/^(?:~ deals?|deal) (\d+) damage to target (?:player|opponent)$/i))) {
     const isOpp = /target opponent/.test(low);
     return { targets: [isOpp ? 'opponent' : 'player'], effects: [{ kind: 'damage', target: 'chosen0', amount: Number(m[1]) }] };
   }
@@ -553,6 +553,7 @@ function baseMeta(c, parsed) {
     keywords: [], oracleText: cardText(c), rarity: c.rarity,
     ...(c.power && /^-?\d+$/.test(c.power) ? { power: Number(c.power) } : {}),
     ...(c.toughness && /^-?\d+$/.test(c.toughness) ? { toughness: Number(c.toughness) } : {}),
+    ...(c.loyalty && /^(?:\d+|X)$/.test(c.loyalty) ? { loyalty: c.loyalty === 'X' ? 'X' : Number(c.loyalty) } : {}),
   };
 }
 

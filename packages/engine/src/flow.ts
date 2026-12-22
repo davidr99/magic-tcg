@@ -10,6 +10,7 @@ import {
 } from './effects.js';
 import { blockerBlockReason, hasInstantActions, hasPossibleBlockers, possibleAttackers, spellParts } from './legal.js';
 import { collectTriggers, flushTriggers, hasUpkeepTriggers } from './triggers.js';
+import { applyLegendRule, endUntilNextTurn, isWalker } from './walkers.js';
 
 function emit(events: GameEvent[], e: GameEvent): void {
   events.push(e);
@@ -63,6 +64,7 @@ export function settle(state: GameState, events: GameEvent[]): void {
     checkStateBasedActions(state, events);
     collectTriggers(state, events);
     if (state.phase !== 'play' || state.pending) return;
+    if (applyLegendRule(state, events)) return;
     if (state.priority && flushTriggers(state, events)) continue;
     if (state.step === 'combatDamage') {
       resolveCombatDamage(state, events);
@@ -186,6 +188,7 @@ export function beginNextTurn(state: GameState, events: GameEvent[]): void {
   state.activePlayer = extra ?? opponentOf(state.activePlayer);
   const p = state.activePlayer;
   const ps = state.players[p];
+  endUntilNextTurn(state, p);
   for (const perm of ps.battlefield) {
     if (perm.stunned) delete perm.stunned;
     else if (!hasKeyword(state, perm, 'doesntUntap')) perm.tapped = false;
@@ -259,7 +262,7 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
     const { kinds, effects } = spellParts(def, item.modes);
     const { targets, fizzled } = recheckTargets(state, item, kinds);
     const how = { ...(item.x !== undefined ? { x: item.x } : {}), ...(item.kicked ? { kicked: true } : {}) };
-    const isPermanent = def.cardTypes.includes('creature') || def.cardTypes.includes('artifact') || def.cardTypes.includes('enchantment');
+    const isPermanent = def.cardTypes.includes('creature') || def.cardTypes.includes('artifact') || def.cardTypes.includes('enchantment') || def.cardTypes.includes('planeswalker');
     if (isPermanent) {
       const isAura = def.subtypes.some((s) => s.toLowerCase() === 'aura') || !!def.static?.some((s) => s.kind === 'attachedPump' || s.kind === 'attachedCantAttackOrBlock');
       if (isAura) {
@@ -327,8 +330,10 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
 // Declaring attackers and blockers (called by the action dispatcher)
 // ---------------------------------------------------------------------------
 
-export function performDeclareAttackers(state: GameState, player: PlayerId, attackers: string[], events: GameEvent[]): void {
-  const combat = { attackers: [...attackers], blocks: {}, blocksDeclared: false, damageDone: false };
+export function performDeclareAttackers(state: GameState, player: PlayerId, attackers: string[], events: GameEvent[], at: Record<string, string> = {}): void {
+  const walkers = Object.entries(at).filter(([, id]) => id !== 'p1' && id !== 'p2');
+  const targets = walkers.length ? { targets: Object.fromEntries(walkers) } : {};
+  const combat = { attackers: [...attackers], ...targets, blocks: {}, blocksDeclared: false, damageDone: false };
   state.combat = combat;
   for (const id of attackers) {
     const perm = findPermanent(state, id)?.perm;
@@ -336,7 +341,7 @@ export function performDeclareAttackers(state: GameState, player: PlayerId, atta
     if (!hasKeyword(state, perm, 'vigilance')) perm.tapped = true;
   }
   if (attackers.length) (state.turnFacts ??= {}).attacked = player;
-  emit(events, { type: 'attacked', player, attackers: [...attackers] });
+  emit(events, { type: 'attacked', player, attackers: [...attackers], ...targets });
   // Attack triggers are non-targeted and resolve immediately.
   for (const id of attackers) {
     const perm = findPermanent(state, id)?.perm;
@@ -426,6 +431,13 @@ function dealCombatRound(state: GameState, events: GameEvent[], combat: NonNulla
     if (!eligibleForRound(attacker, state, firstRound)) continue;
     const power = effectivePower(state, attacker);
     if (power <= 0) continue;
+    // What gets through hits the player or planeswalker it attacks; nothing if that planeswalker is gone.
+    const hit = (amount: number): void => {
+      const at = combat.targets?.[attackerId];
+      if (!at) { damagePlayer(state, defender, amount, attackerId, active, 'combat', events); return; }
+      const walker = findPermanent(state, at)?.perm;
+      if (walker && walker.controller === defender && isWalker(state, walker)) damagePermanent(state, walker, amount, attackerId, active, 'combat', events);
+    };
 
     // A creature that was ever blocked stays blocked even if its blockers have left.
     const assignedBlockers = Object.entries(combat.blocks).filter(([, a]) => a === attackerId).map(([b]) => b);
@@ -438,7 +450,7 @@ function dealCombatRound(state: GameState, events: GameEvent[], combat: NonNulla
       const aKws = keywordsOf(state, attacker);
       const wasBlocked = assignedBlockers.length > 0;
       if (!wasBlocked || aKws.has('trample')) {
-        damagePlayer(state, defender, power, attackerId, active, 'combat', events);
+        hit(power);
       }
       continue;
     }
@@ -463,7 +475,7 @@ function dealCombatRound(state: GameState, events: GameEvent[], combat: NonNulla
       remaining -= assign;
     }
     if (remaining > 0 && aKws.has('trample')) {
-      damagePlayer(state, defender, remaining, attackerId, active, 'combat', events);
+      hit(remaining);
     }
   }
 

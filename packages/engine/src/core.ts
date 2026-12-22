@@ -2,6 +2,7 @@
 import type {
   Amt, CardDef, CardType, Color, Color2, Cond, EffectCtx, GameState, Keyword, KnownInfo, ManaColor, ManaProduction, Permanent, PlayerId, Query, TargetKind,
 } from './types.js';
+import { abilityHolders, namedCounters } from './walkers.js';
 
 export const ENGINE_VERSION = '1.0.0';
 export const DECK_SIZE = 60;
@@ -40,7 +41,7 @@ export function isCreatureCard(def: CardDef): boolean {
 
 export function isPermanentCard(def: CardDef): boolean {
   return def.cardTypes.includes('creature') || def.cardTypes.includes('artifact')
-    || def.cardTypes.includes('enchantment') || def.cardTypes.includes('land');
+    || def.cardTypes.includes('enchantment') || def.cardTypes.includes('land') || def.cardTypes.includes('planeswalker');
 }
 
 export function isBasicLand(def: CardDef): boolean {
@@ -180,9 +181,13 @@ export function cardMatches(def: CardDef, q: Query): boolean {
   return true;
 }
 
+/** "Artifact or creature with flying": an artifact qualifies whether or not it flies. */
+const limitsOff = (def: CardDef, q: Query): boolean => !!q.lc && !!q.t?.some((t) => t !== 'creature' && (def.cardTypes as string[]).includes(t));
+
 /** Does a card outside the battlefield match (uses printed characteristics)? */
 export function cardInZoneMatches(def: CardDef, q: Query): boolean {
   if (!cardMatches(def, q)) return false;
+  if (limitsOff(def, q)) return true;
   if (q.k && !def.keywords.includes(q.k)) return false;
   if (q.nk && def.keywords.includes(q.nk)) return false;
   const pw = def.power ?? 0, tg = def.toughness ?? 0;
@@ -210,6 +215,7 @@ export function permMatches(state: GameState, perm: Permanent, q: Query, player:
   if (q.atk && q.blk) { if (!atk && !blk) return false; } else if (q.atk && !atk) return false; else if (q.blk && !blk) return false;
   if (printed) return cardInZoneMatches(def, q);
   if (!cardMatches(def, q)) return false;
+  if (limitsOff(def, q)) return true;
   if (q.k && !hasKeyword(state, perm, q.k)) return false;
   if (q.nk && hasKeyword(state, perm, q.nk)) return false;
   if (q.pmin !== undefined && effectivePower(state, perm) < q.pmin) return false;
@@ -257,7 +263,7 @@ export function evalAmt(state: GameState, a: Amt | undefined, ctx: Partial<Effec
   if (!a) return 1;
   switch (a.n) {
     case 'count': return countMatching(state, a.q, ctx.controller, ctx.sourceId, printed, ctx.card);
-    case 'named': return sourcePerm(state, ctx)?.counters?.[a.name] ?? 0;
+    case 'named': { const src = sourcePerm(state, ctx); return src ? namedCounters(state, src, a.name) : 0; }
     case 'x': return ctx.x ?? sourcePerm(state, ctx)?.x ?? 0;
     case 'event': return ctx.amount ?? 0;
     case 'hand': return state.players[a.who === 'you' ? ctx.controller : opponentOf(ctx.controller)].hand.length;
@@ -296,9 +302,11 @@ export function checkCond(state: GameState, c: Cond | undefined, ctx: Partial<Ef
     case 'oppDamaged': return !!state.turnFacts?.damaged?.includes(opponentOf(ctx.controller));
     case 'monarch': return state.monarch === ctx.controller;
     case 'counters': {
-      const n = sourcePerm(state, ctx)?.counters?.[c.name] ?? 0;
+      const src = sourcePerm(state, ctx);
+      const n = src ? namedCounters(state, src, c.name) : 0;
       return n >= (c.min ?? 0) && n <= (c.max ?? Infinity);
     }
+    case 'entered': return sourcePerm(state, ctx)?.enteredTurn === state.turn;
     case 'energy': return (me.energy ?? 0) >= c.min;
     case 'and': return c.all.every((x) => checkCond(state, x, ctx, printed));
     case 'or': return c.any.some((x) => checkCond(state, x, ctx, printed));
@@ -312,7 +320,7 @@ export function staticBonuses(state: GameState, perm: Permanent): StaticBonus {
   const out: StaticBonus = { power: 0, toughness: 0, keywords: [], cantAttackOrBlock: false };
   const def = defOf(state, perm.id);
   for (const p of ['p1', 'p2'] as const) {
-    for (const source of state.players[p].battlefield) {
+    for (const source of abilityHolders(state, p)) {
       const sdef = defOf(state, source.id);
       if (!sdef.static) continue;
       for (const st of sdef.static) {
@@ -539,7 +547,7 @@ export function adjustCost(state: GameState, player: PlayerId, instanceId: strin
     const ctx = { controller: player, sourceId: instanceId };
     if (checkCond(state, l.if, ctx)) n += l.n * evalAmt(state, l.per, ctx);
   }
-  for (const p of ['p1', 'p2'] as const) for (const perm of state.players[p].battlefield) {
+  for (const p of ['p1', 'p2'] as const) for (const perm of abilityHolders(state, p)) {
     for (const st of defOf(state, perm.id).static ?? []) {
       if (st.kind !== 'costLess' || (st.who !== 'any' && (st.who === 'you') !== (p === player))) continue;
       if (cardInZoneMatches(def, parseQuery(st.q)) && checkCond(state, st.if, { controller: p, sourceId: perm.id })) n += st.n;
@@ -551,7 +559,7 @@ export function adjustCost(state: GameState, player: PlayerId, instanceId: strin
 /** How many times a static ability of this kind applies to the player. */
 export function sumStatic(state: GameState, player: PlayerId, kind: 'extraLand' | 'noMaxHand'): number {
   let n = 0;
-  for (const perm of state.players[player].battlefield) for (const st of defOf(state, perm.id).static ?? []) if (st.kind === kind) n += st.kind === 'extraLand' ? st.n : 1;
+  for (const perm of abilityHolders(state, player)) for (const st of defOf(state, perm.id).static ?? []) if (st.kind === kind) n += st.kind === 'extraLand' ? st.n : 1;
   return n;
 }
 
@@ -583,7 +591,7 @@ function permMatchesKind(state: GameState, perm: Permanent, kind: TargetKind, pl
   const opp = opponentOf(player);
   switch (kind) {
     case 'anyTarget':
-      return isCreature;
+      return isCreature || types.includes('planeswalker');
     case 'creature': return isCreature;
     case 'creatureYouControl': return isCreature && perm.controller === player;
     case 'opponentCreature': return isCreature && perm.controller === opp;

@@ -1,11 +1,13 @@
 // Clause-by-clause rules text parser. Turns oracle text into engine data, and returns null as soon
 // as any part of the text is not understood, so a converted card never silently loses an ability.
 
-const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
-const N = '(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\\d+)';
+import { makeWalkerRules, maskQuotes, walkerNames } from './parser-walkers.mjs';
+
+const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fifteen: 15, twenty: 20 };
+const N = '(a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fifteen|twenty|\\d+)';
 const num = (w) => (/^\d+$/.test(w) ? Number(w) : NUM[w] ?? null);
 const COLORS = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
-const TYPES = ['creature', 'artifact', 'enchantment', 'land', 'instant', 'sorcery'];
+const TYPES = ['creature', 'artifact', 'enchantment', 'land', 'instant', 'sorcery', 'planeswalker'];
 const KEYWORDS = {
   flying: 'flying', vigilance: 'vigilance', haste: 'haste', trample: 'trample', reach: 'reach', 'first strike': 'firstStrike',
   'double strike': 'doubleStrike', deathtouch: 'deathtouch', lifelink: 'lifelink', hexproof: 'hexproof', shroud: 'shroud', defender: 'defender',
@@ -40,7 +42,7 @@ export function makeParser(subtypes) {
 
   /** Parse a noun phrase such as "nonblack creature with power 3 or less an opponent controls". */
   function noun(text, { zone } = {}) {
-    let s = ` ${text.trim()} `;
+    let s = ` ${text.trim().replace(/\b(creatures?|artifacts?|lands?) and (?:each )?(planeswalkers?)\b/, '$1 or $2').replace(/^((?:[a-z]+s, )+)and ([a-z]+s)\b/, '$1or $2')} `;
     const q = {};
     const take = (re, fn) => { const m = s.match(re); if (!m) return false; if (fn(m) === false) return false; s = s.replace(re, ' '); return true; };
     take(/ (?:you don't control|an opponent controls|your opponents control|that an opponent controls|target opponent controls)(?= )/, (m) => { if (m[0].includes('target')) return false; q.ctl = 'opp'; });
@@ -53,6 +55,7 @@ export function makeParser(subtypes) {
     take(/ with ([a-z ]+?) (?=$)/, (m) => { if (!GRANTABLE.has(m[1])) return false; q.k = KEYWORDS[m[1]]; });
     take(/ without ([a-z ]+?) (?=$)/, (m) => { if (!GRANTABLE.has(m[1])) return false; q.nk = KEYWORDS[m[1]]; });
     take(/ that player controls(?= )/, () => false);
+    if (!zone) take(/ that's (white|blue|black|red|green)(?: (?:or|and\/or) (white|blue|black|red|green))? $/, (m) => { q.c = [COLORS[m[1]], ...(m[2] ? [COLORS[m[2]]] : [])]; });
     s = s.trim();
     let m;
     if ((m = s.match(/^(?:another|other) /))) { q.oth = true; s = s.slice(m[0].length); }
@@ -76,12 +79,18 @@ export function makeParser(subtypes) {
     if (/ tokens?$/.test(s) && !zone) { q.tok = true; s = s.replace(/ tokens?$/, ''); }
     if (/^permanents?$/.test(s)) {
       if (zone === 'stack') return null;
-      if (zone) q.t = ['creature', 'artifact', 'enchantment', 'land'];
+      if (zone) q.t = ['creature', 'artifact', 'enchantment', 'land', 'planeswalker'];
       return q;
     }
-    // Lists: "artifact, creature, or land", "artifact or enchantment"; planeswalkers and battles are never in this card pool.
-    const parts = s.split(/,? or |, and\/or |, |,? and\/or /).filter((x) => x && !/^(?:planeswalkers?|battles?|vehicles?)$/.test(x) || x === 'vehicle' || x === 'vehicles');
+    // Lists: "artifact, creature, or land", "artifact or enchantment"; battles are never in this card pool.
+    const parts = s.split(/,? or |, and\/or |, |,? and\/or /).filter((x) => x && !/^(?:battles?|vehicles?)$/.test(x) || x === 'vehicle' || x === 'vehicles');
     if (parts.length > 1 || typeWord(s)) {
+      // "Planeswalker or creature with flying": the limit is only meant for the creatures.
+      if (parts.length > 1 && ['k', 'nk', 'pmin', 'pmax', 'tmin', 'tmax', 'ctr'].some((x) => q[x] !== undefined)) {
+        if (q.ctr || !parts.every((x) => typeWord(x)) || typeWord(parts.at(-1)) !== 'creature') return null;
+        q.lc = true;
+      }
+      if (parts.length > 1 && (q.atk || q.blk) && parts.some((x) => typeWord(x) === 'planeswalker')) return null;
       if (parts.every((x) => typeWord(x))) { q.t = parts.map(typeWord); return q; }
       if (parts.every((x) => singular.has(x))) { q.st = parts.map((x) => singular.get(x)); return q; }
       if (parts.length === 1) s = parts[0]; else return null;
@@ -187,7 +196,8 @@ export function makeParser(subtypes) {
     if (s === 'you') return 'you';
     if (s === 'each opponent') return set('eachOpponent');
     if (s === 'each player') return set('eachPlayer');
-    if (/^target (?:player|opponent)(?: or planeswalker)?$/.test(s)) {
+    if (s === "that player or that planeswalker's controller") return env.walkerTarget ?? null;
+    if (/^target (?:player|opponent)$/.test(s)) {
       if (env.targets.length >= 3 || env.upTo) return null;
       env.targets.push(s.includes('opponent') ? 'opponent' : 'player');
       env.itKind = 'player';
@@ -212,7 +222,7 @@ export function makeParser(subtypes) {
     const artifact = words.includes('artifact'), enchantment = words.includes('enchantment');
     const sub = words.filter((w) => w !== 'artifact' && w !== 'enchantment');
     if (sub.length === 0 || sub.some((w) => !singular.has(w))) return null;
-    const keywords = m[6] ? keywordList(m[6]) : [];
+    const keywords = m[6] ? (m[6] === 'prowess' ? ['prowess'] : keywordList(m[6])) : [];
     if (!keywords) return null;
     return {
       kind: 'createTokens', power: Number(m[2]), toughness: Number(m[3]), colors, subtypes: sub.map((w) => singular.get(w)),
@@ -250,6 +260,16 @@ export function makeParser(subtypes) {
 
   /** One clause. Returns effects or null; may add targets to env. */
   function clause(text, env) {
+    const before = snapshot(env);
+    const own = walkers.clause(text, env);
+    if (own) return walkers.remember(text, own, env);
+    restore(env, before);
+    if (own === null) return null;
+    const out = usual(text, env);
+    return out && walkers.remember(text, out, env);
+  }
+
+  function usual(text, env) {
     if (/\b(?:two|three) (?:other )?target /.test(text) && !/^you may /.test(text)) return multi(text.trim().replace(/^then /, ''), env);
     return clauseOne(text, env);
   }
@@ -272,7 +292,7 @@ export function makeParser(subtypes) {
       const per = each(m[2]);
       if (!per) return null;
       const effs = clause(m[1], env);
-      if (!effs || effs.length !== 1 || effs[0].per || !['damage', 'pump', 'addCounters', 'draw', 'gainLife', 'loseLife', 'mill', 'createTokens', 'namedToken', 'counterUnlessPay', 'addMana'].includes(effs[0].kind)) return null;
+      if (!effs || effs.length !== 1 || effs[0].per || !['damage', 'pump', 'addCounters', 'draw', 'gainLife', 'loseLife', 'mill', 'createTokens', 'namedToken', 'counterUnlessPay', 'addMana', 'named'].includes(effs[0].kind)) return null;
       if (effs[0].keywords && effs[0].kind === 'pump') return null;
       return [{ ...effs[0], per }];
     }
@@ -297,11 +317,14 @@ export function makeParser(subtypes) {
       if (m[3]) { per = amount(m[3], env); if (!per) return null; } else if (m[2] === 'x') { if (!env.hasX) return null; per = { n: 'x' }; } else if (m[2] === 'twice x') return null; else n = Number(m[2]);
       const dmg = (target, k = n, p = per) => ({ kind: 'damage', target, amount: k, ...(p ? { per: p } : {}), ...(from ? { from } : {}) });
       const two = m[4].match(/^(.+?) and (\d+) damage to (.+)$/);
+      const groups = !from && walkers.damageGroups(m[4]);
+      if (groups) return groups.map((g) => dmg(g));
       const whom = (t) => {
+        const w = walkers.damageTarget(t, env);
+        if (w !== undefined) return w;
         if (/^any target$/.test(t)) return addTarget(env, 'anyTarget');
         if (/^target creature or player$/.test(t)) return addTarget(env, 'anyTarget');
-        if (/^any other target$/.test(t)) return null;
-        if (/^target (?:player|opponent)(?: or planeswalker)?$/.test(t) || /^(?:you|that player|each player|each opponent|its controller|that creature's controller)$/.test(t)) return player(t, env);
+        if (/^target (?:player|opponent)$/.test(t) || /^(?:you|that player|each player|each opponent|its controller|that creature's controller)$/.test(t)) return player(t, env);
         return obj(t.replace(/^that player or .*$/, ''), env);
       };
       if (two) {
@@ -412,7 +435,7 @@ export function makeParser(subtypes) {
     if (/^prevent all combat damage that would be dealt this turn$/.test(s)) return [{ kind: 'fog' }];
     if ((m = s.match(/^prevent the next (\d+|x) damage that would be dealt to (.+?) this turn$/))) {
       if (m[1] === 'x' && !env.hasX) return null;
-      const o = m[2] === 'any target' || m[2] === 'target creature or player' ? addTarget(env, 'anyTarget') : m[2] === 'you' ? 'you' : /^target player/.test(m[2]) ? player('target player', env) : obj(m[2], env);
+      const o = m[2] === 'any target' || m[2] === 'target creature or player' ? addTarget(env, 'anyTarget') : m[2] === 'you' ? 'you' : m[2] === 'target player or planeswalker' ? walkers.damageTarget(m[2], env) : /^target player$/.test(m[2]) ? player('target player', env) : obj(m[2], env);
       return o ? [{ kind: 'prevent', target: o, amount: m[1] === 'x' ? 1 : Number(m[1]), ...(m[1] === 'x' ? { per: { n: 'x' } } : {}) }] : null;
     }
     if (/^prevent all combat damage that would be dealt (?:by creatures )?this turn$/.test(s)) return [{ kind: 'fog' }];
@@ -596,10 +619,12 @@ export function makeParser(subtypes) {
 
   /** A whole effect: sentences, with the few patterns that span more than one. */
   function effects(text, env) {
-    let s = text.trim().replace(/\.$/, '');
+    let s = walkers.normalize(text.trim().replace(/\.$/, ''));
     let m;
     const out = [];
     const rest = (t) => { if (!t) return true; const e = effects(t, env); if (!e) return false; out.push(...e); return true; };
+    const looked = walkers.look(s);
+    if (looked) { out.push(looked.effect); return rest(looked.rest) ? out : null; }
     // Look at the top cards.
     if ((m = s.match(new RegExp(`^look at the top ${N} cards of your library\\. put ${N} of (?:them|those cards) into your hand and the (?:rest|other) (on the bottom of your library(?: in (?:any|a random) order)?|into your graveyard)(?:\\. (.+))?$`)))) {
       out.push({ kind: 'dig', count: num(m[1]), take: num(m[2]), rest: m[3].startsWith('into') ? 'graveyard' : 'bottom' });
@@ -670,6 +695,7 @@ export function makeParser(subtypes) {
       let k;
       if (/^(?:it|that creature|they|a creature destroyed this way|that permanent|creatures destroyed this way) can't be regenerated$/.test(line)) { if (prev?.kind !== 'destroy') return null; prev.noRegen = true; continue; }
       if (/^(?:it's|they're|that land is|it is) still (?:a |an )?(?:lands?|artifacts?|enchantments?)$/.test(line)) { if (prev?.kind !== 'animate') return null; continue; }
+      if (walkers.follow(line, prev)) continue;
       if (prev?.kind === 'copyToken') {
         if (/^(?:that token|it|the token) gains haste$/.test(line)) { prev.haste = true; continue; }
         if (/^(?:exile|sacrifice) (?:that token|it|the token|those tokens|them) at the beginning of the next end step$/.test(line)) { prev.exileAtEnd = true; continue; }
@@ -709,7 +735,11 @@ export function makeParser(subtypes) {
   // -------------------------------------------------------------------------
   /** Returns the engine events a trigger phrase stands for, plus how pronouns resolve. */
   function eventOf(text) {
-    const s = text.trim().replace(/a player or planeswalker$/, 'a player').replace(/^~ and at least two other creatures attack$/, '~ attacks with two others');
+    if (/ damage to a player or planeswalker$/.test(text.trim())) return eventOf(text.trim().replace(/ or planeswalker$/, ''))?.map((ev) => ({ ...ev, walkers: true })) ?? null;
+    { const w = walkers.event(text.trim()); if (w) return w; }
+    if (/^a creature attacks you$/.test(text.trim())) return [{ on: 'attacks', who: query({ t: ['creature'], ctl: 'opp' }), it: 'subject', atPlayer: true }];
+    if (/^a creature attacks you or a planeswalker you control$/.test(text.trim())) return [{ on: 'attacks', who: query({ t: ['creature'], ctl: 'opp' }), it: 'subject' }];
+    const s = text.trim().replace(/^~ and at least two other creatures attack$/, '~ attacks with two others');
     let m;
     const self = (on, extra = {}) => ({ on, who: 'self', it: 'self', ...extra });
     const gone = { selfGone: true };
@@ -764,7 +794,7 @@ export function makeParser(subtypes) {
 
   function envFor(ev, base) {
     return {
-      targets: [], trigger: true, permanent: true, it: ev.it, itKind: ev.it ? 'perm' : undefined, cardName: base.cardName, equipment: base.equipment, vehicle: base.vehicle, hasX: base.hasX && ev.on === 'enters' && ev.who === 'self',
+      targets: [], trigger: true, permanent: true, it: ev.it, itKind: ev.it ? 'perm' : undefined, cardName: base.cardName, quotes: base.quotes, equipment: base.equipment, vehicle: base.vehicle, hasX: base.hasX && ev.on === 'enters' && ev.who === 'self',
       eventPlayer: ev.eventPlayer, eventAmount: ev.eventAmount, selfGone: ev.selfGone || ev.left, subjectGone: ev.subjectGone,
     };
   }
@@ -790,7 +820,7 @@ export function makeParser(subtypes) {
         if (ev.cond) cond = ev.cond;
         const c = text.match(/^if (.+?), (.+)$/);
         if (c) { const c1 = condition(c[1], env); if (!c1) return null; cond = cond ? { k: 'and', all: [cond, c1] } : c1; t = c[2]; }
-        const def = { on: ev.on, ...(ev.who ? { who: ev.who } : {}), ...(ev.player ? { player: ev.player } : {}), ...(ev.nth ? { nth: ev.nth } : {}), ...(cond ? { if: cond } : {}), ...(once ? { once: true } : {}), text: pretty(t, base) };
+        const def = { on: ev.on, ...(ev.who ? { who: ev.who } : {}), ...(ev.player ? { player: ev.player } : {}), ...(ev.nth ? { nth: ev.nth } : {}), ...(ev.walkers ? { walkers: true } : {}), ...(ev.atPlayer ? { atPlayer: true } : {}), ...(cond ? { if: cond } : {}), ...(once ? { once: true } : {}), text: pretty(t, base) };
         if (/^choose one —$/.test(t)) {
           const modes = bullets.map((b) => modeOf(b, () => envFor(ev, base), base));
           if (!modes.length || modes.some((x) => !x)) return null;
@@ -1046,15 +1076,24 @@ export function makeParser(subtypes) {
     const vehicle = subs.includes('Vehicle');
     const creature = types.includes('creature') || vehicle;
     const base = { cardName: card.name, creature, vehicle, spell, equipment: subs.includes('Equipment'), attaches: subs.includes('Equipment') || subs.includes('Aura'), hasX: /\{X\}/.test(meta.manaCost ?? '') };
+    let quotes;
+    const isWalker = types.includes('planeswalker');
+    if (isWalker && (meta.loyalty === undefined || creature || spell)) return null;
+    if (isWalker || (spell && /emblem with/.test(rawText))) {
+      const masked = maskQuotes(isWalker ? walkerNames(card, rawText) : rawText);
+      quotes = masked.quotes;
+      rawText = masked.text;
+    }
     let text = rawText.replace(/\r/g, '').replace(/−/g, '-').replace(/’/g, "'");
     const names = [card.name, ...(meta.supertypes.includes('legendary') ? [card.name.split(',')[0], card.name.split(' of ')[0], card.name.split(' the ')[0]] : [])];
     for (const n of [...new Set(names)].sort((a, b) => b.length - a.length)) text = text.replace(new RegExp(`(?<![A-Za-z])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z])`, 'g'), '~');
     text = text.toLowerCase().replace(/\bthis (?:creature|artifact|land|enchantment|aura|equipment|permanent|card|vehicle|spacecraft|saga|token)\b/g, '~').replace(/[ \t]+/g, ' ').replace(/ +([.,])/g, '$1').replace(/\benters the battlefield\b/g, 'enters');
+    if (quotes) base.quotes = quotes.map((raw) => ({ raw, low: raw.toLowerCase().replace(/−/g, '-').replace(/’/g, "'").replace(/\bthis (?:emblem|token|creature)\b/g, '~').replace(/\benters the battlefield\b/g, 'enters') }));
     if (spell) text = text.replace(/\bthis spell deals\b/g, '~ deals').replace(/\bthis spell was kicked\b/g, '~ was kicked');
     const lines = text.split('\n').map((l) => l.trim().replace(new RegExp(`^(?:${ABILITY_WORDS}) — `), '')).filter((l) => l && l !== '.');
 
     const def = { ...meta, keywords: [] };
-    const env = { targets: [], permanent: false, cardName: card.name, hasX: base.hasX };
+    const env = { targets: [], permanent: false, cardName: card.name, hasX: base.hasX, ...(base.quotes ? { quotes: base.quotes } : {}) };
     const spellEffects = [];
     parser.rejected = null;
     if (creature && (meta.power === undefined || meta.toughness === undefined)) {
@@ -1103,6 +1142,13 @@ export function makeParser(subtypes) {
         def.targets = [{ for: 'spell', kind: query(q) }];
         continue;
       }
+      if (isWalker) {
+        const own = walkers.loyalty(line, base);
+        if (own === null) return null;
+        if (own) { (def.activated ??= []).push(...own); continue; }
+        const quick = walkers.instantLoyalty(line);
+        if (quick) { def.quickLoyalty = quick.if ?? { k: 'or', any: [{ k: 'yourTurn' }, { k: 'not', c: { k: 'yourTurn' } }] }; continue; }
+      }
       // Permanents.
       if (/^~ enters tapped$/.test(bare)) { def.entersTapped = true; continue; }
       if ((m = bare.match(/^~ enters tapped unless (.+)$/))) {
@@ -1148,6 +1194,15 @@ export function makeParser(subtypes) {
       return null;
     }
     parser.rejected = null;
+    if (def.quickLoyalty) {
+      for (const a of def.activated ?? []) if (a.cost.loyalty !== undefined) a.instantIf = def.quickLoyalty;
+      delete def.quickLoyalty;
+    }
+    if (def.hasOwnProperty('loyalty') && meta.loyalty === 'X') {
+      if (!base.hasX || def.entersCounters) return null;
+      def.loyalty = 0;
+      def.entersCounters = { name: 'loyalty', count: 1, per: { n: 'x' } };
+    }
     if (types.includes('land')) {
       const basics = { Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G' };
       const own = subs.filter((x) => basics[x]).map((x) => basics[x]);
@@ -1176,6 +1231,7 @@ export function makeParser(subtypes) {
     return def;
   }
 
+  const walkers = makeWalkerRules({ noun, clause, parseSentence, effects, obj, player, statics, trigger, activated, condition, amount, token, addTarget, query, snapshot, restore, singular, pretty, sentence, keywordList, COUNTERS });
   const parser = { convert, noun, effects, statics, rejected: null };
   return parser;
 }

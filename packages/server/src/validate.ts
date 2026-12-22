@@ -41,6 +41,15 @@ function abilityHow(a: Obj): { x?: number; pay?: string[] } {
   return { ...(x !== undefined ? { x } : {}), ...(pay ? { pay } : {}) };
 }
 
+/** Which planeswalker (or player) each attacker attacks. */
+function attackTargets(v: unknown): { targets?: Record<string, string> } {
+  if (v === undefined) return {};
+  need(isObj(v), 'declareAttackers.targets');
+  const entries = Object.entries(v);
+  need(entries.length <= 40 && entries.every(([k, x]) => isStr(k) && isStr(x)), 'declareAttackers.targets entry');
+  return { targets: Object.fromEntries(entries) as Record<string, string> };
+}
+
 function choiceFields(a: Obj): { choiceId: string; selected?: string[]; yes?: boolean; option?: number } {
   need(isStr(a.choiceId), 'choiceId');
   need(optStrList(a.selected), 'selected');
@@ -79,7 +88,7 @@ export function validateAction(a: unknown): Action {
       return { type: 'activateAbility', permanent: a.permanent, ability: a.ability as number, ...abilityHow(a), ...(a.targets ? { targets: a.targets as string[] } : {}) };
     case 'declareAttackers':
       need(isStrList(a.attackers, 40), 'declareAttackers.attackers');
-      return { type: 'declareAttackers', attackers: a.attackers as string[] };
+      return { type: 'declareAttackers', attackers: a.attackers as string[], ...attackTargets(a.targets) };
     case 'declareBlockers': {
       need(isObj(a.blocks), 'declareBlockers.blocks');
       const entries = Object.entries(a.blocks);

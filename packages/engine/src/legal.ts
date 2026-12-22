@@ -6,6 +6,7 @@ import {
   addCosts, adjustCost, canAttackNow, canBlockNow, canPayMana, checkCond, costWithX, defOf, effectivePower, findPermanent, hasKeyword, hasSubtype, hasX, isCreatureCard,
   isInstantSpeed, isQuery, keywordsOf, manaSources, opponentOf, parseQuery, permMatches, permsMatching, sumStatic, targetCandidates,
 } from './core.js';
+import { attackTargetsError, loyaltyBlockReason, loyaltyOf, sorceryOnly } from './walkers.js';
 
 /** All target kinds a card's cast action must satisfy (spell targets plus ETB targets, in order). */
 export function spellTargetKinds(def: CardDef): TargetKind[] {
@@ -159,7 +160,7 @@ export function costChoices(state: GameState, player: PlayerId, cost: AbilityCos
 
 /** Abilities that just make mana resolve at once and never give a reason to stop and wait. */
 export function isManaAbility(a: ActivatedAbility): boolean {
-  return a.effects[0]?.kind === 'addMana' && !a.targets?.length;
+  return a.effects[0]?.kind === 'addMana' && !a.targets?.length && a.cost.loyalty === undefined;
 }
 
 function costBlockReason(state: GameState, player: PlayerId, cost: AbilityCost | undefined, card: string): string | null {
@@ -239,9 +240,11 @@ export function activationBlockReason(state: GameState, player: PlayerId, permId
     if (!perm) return 'That permanent is no longer on the battlefield';
     if (perm.controller !== player) return 'You do not control that permanent';
     if (ability.once && perm.abilityUses?.[`a${idx}`]) return 'You can only activate this once each turn';
+    const whyLoyalty = loyaltyBlockReason(state, perm, ability);
+    if (whyLoyalty) return whyLoyalty;
   }
   if (requirePriority && state.priority !== player) return 'You do not have priority';
-  if (ability.sorcery) {
+  if (sorceryOnly(state, player, permId, ability)) {
     if (state.activePlayer !== player) return 'You can only activate this during your own main phase';
     if (state.step !== 'main1' && state.step !== 'main2') return 'You can only activate this during your main phase';
     if (state.stack.length > 0) return 'You can only activate this when the stack is empty';
@@ -265,6 +268,10 @@ export function activationBlockReason(state: GameState, player: PlayerId, permId
 export function abilityCosts(state: GameState, player: PlayerId, permId: string, ability: ActivatedAbility): { x?: number; mana: string }[] {
   const mana = ability.cost.mana ?? '';
   const exclude = ability.cost.tap ? [permId] : [];
+  if (ability.cost.loyalty === 'X') {
+    const perm = findPermanent(state, permId)?.perm;
+    return Array.from({ length: (perm ? loyaltyOf(state, perm) : 0) + 1 }, (_, x) => ({ x, mana }));
+  }
   if (hasX(mana)) return xValues(state, player, mana, exclude).map((x) => ({ x, mana: costWithX(mana, x) }));
   return canPayMana(state, player, mana, exclude) ? [{ mana }] : [];
 }
@@ -296,7 +303,7 @@ export function hasInstantActions(state: GameState, player: PlayerId): boolean {
     const def = defOf(state, id);
     if (!def.activated?.length) continue;
     for (let i = 0; i < def.activated.length; i++) {
-      if (def.activated[i]!.sorcery || isManaAbility(def.activated[i]!)) continue;
+      if (sorceryOnly(state, player, id, def.activated[i]!) || isManaAbility(def.activated[i]!)) continue;
       if (activationBlockReason(state, player, id, i, true) === null) return true;
     }
   }
@@ -376,7 +383,7 @@ export function hasPossibleBlockers(state: GameState, defender: PlayerId): boole
   return false;
 }
 
-export function validateDeclareAttackers(state: GameState, player: PlayerId, attackers: string[]): string | null {
+export function validateDeclareAttackers(state: GameState, player: PlayerId, attackers: string[], targets?: Record<string, string>): string | null {
   if (state.phase !== 'play') return 'The game is not in progress';
   if (state.priority !== player || state.activePlayer !== player) return 'Not your turn to attack';
   if (state.step !== 'declareAttackers') return 'You can only declare attackers in your declare attackers step';
@@ -397,7 +404,7 @@ export function validateDeclareAttackers(state: GameState, player: PlayerId, att
     }
   }
   if (requiredAttackers(state, player).some((id) => !seen.has(id))) return 'A creature that attacks each combat if able must attack';
-  return null;
+  return attackTargetsError(state, player, attackers, targets);
 }
 
 export function validateDeclareBlockers(state: GameState, player: PlayerId, blocks: Record<string, string>): string | null {

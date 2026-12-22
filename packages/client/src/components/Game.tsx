@@ -15,7 +15,7 @@ const KW_SHORT: Record<string, string> = {
   flying: 'Fly', reach: 'Reach', vigilance: 'Vig', haste: 'Haste', trample: 'Trmp', firstStrike: 'FS', doubleStrike: 'DS',
   deathtouch: 'DT', lifelink: 'LL', hexproof: 'Hex', shroud: 'Shroud', defender: 'Def', menace: 'Men', flash: 'Flash',
   indestructible: 'Ind', prowess: 'Prow', unblockable: 'Unblk', cantBlock: "Can't block",
-  cantAttack: "Can't attack", mustAttack: 'Must attack', doesntUntap: "Won't untap", blocksOnlyFlying: 'Blocks fliers', uncounterable: 'Uncounterable',
+  cantAttack: "Can't attack", mustAttack: 'Must attack', doesntUntap: "Won't untap", blocksOnlyFlying: 'Blocks fliers', uncounterable: 'Uncounterable', unharmed: 'Protected', harmless: 'Harmless',
   fear: 'Fear', intimidate: 'Intim', shadow: 'Shadow', horsemanship: 'Horse', skulk: 'Skulk', changeling: 'Changeling', infect: 'Infect', wither: 'Wither',
   proW: 'Pro W', proU: 'Pro U', proB: 'Pro B', proR: 'Pro R', proG: 'Pro G',
 };
@@ -35,6 +35,7 @@ function PlayerBar({ side, playerId, name, mine, active, away, targetable, onCli
         {!!side.poison && <span class="count" title="Poison counters: ten lose the game">Poison <b class="low">{side.poison}/10</b></span>}
         {!!side.energy && <span class="count" title="Energy counters">Energy <b>{side.energy}</b></span>}
         {side.monarch && <span class="count" title="The monarch draws an extra card each turn">♛ Monarch</span>}
+        {(side.emblems ?? []).map((x) => <span key={x.id} class="count emblem" title={x.text}>✦ Emblem</span>)}
         {!!side.mana?.length && <span class="count" title="Unspent mana">Mana <ManaCost cost={side.mana.map((m) => `{${m}}`).join('')} size={14} /></span>}
         <span class="count" title="Cards in library">Library <b>{side.libraryCount}</b></span>
         {!mine && <span class="count" title="Cards in hand">Hand <b>{side.handCount}</b></span>}
@@ -73,10 +74,11 @@ function BattlefieldCard({ perm, defs, fx, selected, targetable, attackPickable,
           {perm.power}/{perm.toughness}
         </span>
       )}
+      {perm.loyalty !== undefined && <span class={`loyalty-badge ${isCreature ? 'above-pt' : ''}`} title={`Loyalty: ${perm.loyalty}`} aria-label={`Loyalty ${perm.loyalty}`}>{perm.loyalty}</span>}
       {perm.damage > 0 && <span class="damage-badge" title={`${perm.damage} damage marked`}>{perm.damage}</span>}
       {perm.plus1Counters > 0 && <span class="counter-badge" title={`${perm.plus1Counters} +1/+1 counter${perm.plus1Counters === 1 ? '' : 's'}`}>+{perm.plus1Counters}</span>}
       {perm.plus1Counters < 0 && <span class="counter-badge" title={`${-perm.plus1Counters} -1/-1 counters`}>{perm.plus1Counters}</span>}
-      {!perm.plus1Counters && perm.counters && Object.entries(perm.counters).filter(([, n]) => n > 0).slice(0, 1).map(([name, n]) => <span key={name} class="counter-badge" title={`${n} ${name} counter${n === 1 ? '' : 's'}`}>{n} {name}</span>)}
+      {!perm.plus1Counters && perm.counters && Object.entries(perm.counters).filter(([name, n]) => n > 0 && !(name === 'loyalty' && perm.loyalty !== undefined)).slice(0, 1).map(([name, n]) => <span key={name} class="counter-badge" title={`${n} ${name} counter${n === 1 ? '' : 's'}`}>{n} {name}</span>)}
       {perm.summoningSick && isCreature && !isLand && !perm.keywords.includes('haste') && <span class="sick-badge" title="Summoning sickness: cannot attack or use tap abilities yet">zZ</span>}
       {shortKws.length > 0 && <span class="kw-badges">{shortKws.map((k) => <span key={k} class="kw-chip" title={k}>{k}</span>)}</span>}
       {attacking && <span class="combat-badge attack">ATTACKING</span>}
@@ -125,6 +127,8 @@ export function Game({ s }: { s: AppState }) {
   const [selPerm, setSelPerm] = useState<string | null>(null);
   const [pile, setPile] = useState<{ player: PlayerId; zone: 'graveyard' | 'exile' } | null>(null);
   const [selectedAttackers, setSelectedAttackers] = useState<string[]>([]);
+  /** Attackers sent at a planeswalker instead of the player. */
+  const [attackTargets, setAttackTargets] = useState<Record<string, string>>({});
   const [selBlocker, setSelBlocker] = useState<string | null>(null);
   const [blocks, setBlocks] = useState<Record<string, string>>({});
   const [confirmConcede, setConfirmConcede] = useState(false);
@@ -139,6 +143,7 @@ export function Game({ s }: { s: AppState }) {
     setSelPerm(null);
     setConfirmConcede(false);
     setSelectedAttackers(canDeclareAttackers ? mine.battlefield.filter((p) => p.canAttack && p.keywords.includes('mustAttack')).map((p) => p.id) : []);
+    setAttackTargets({});
     setSelBlocker(null);
     setBlocks({});
   }, [game.seq]);
@@ -173,6 +178,13 @@ export function Game({ s }: { s: AppState }) {
   const onBoard = (id: string) => v.players.p1.battlefield.some((b) => b.id === id) || v.players.p2.battlefield.some((b) => b.id === id);
   const targetPlayerIds = new Set(targetChoices.filter((id) => id === 'p1' || id === 'p2'));
   const targetIds = new Set(targetChoices.filter(onBoard));
+
+  // Planeswalkers that can be attacked instead of the player.
+  const theirWalkers = theirs.battlefield.filter((x) => x.loyalty !== undefined);
+  const permLabel = (id: string) => {
+    const b = [...theirs.battlefield, ...mine.battlefield].find((x) => x.id === id);
+    return b ? getDef(b.cardId, v.defs)?.name ?? cardName(b.cardId, v.defs) : 'a planeswalker';
+  };
 
   // Blocker helpers.
   const attackingIds = new Set(combat?.attackers ?? []);
@@ -300,7 +312,8 @@ export function Game({ s }: { s: AppState }) {
 
   const declareAttackersNow = () => {
     if (selectedAttackers.length === 0) return;
-    act({ type: 'declareAttackers', attackers: selectedAttackers });
+    const targets = Object.fromEntries(Object.entries(attackTargets).filter(([id, at]) => selectedAttackers.includes(id) && theirWalkers.some((w) => w.id === at)));
+    act({ type: 'declareAttackers', attackers: selectedAttackers, ...(Object.keys(targets).length ? { targets } : {}) });
   };
   const confirmBlocksNow = () => {
     act({ type: 'declareBlockers', blocks });
@@ -402,6 +415,7 @@ export function Game({ s }: { s: AppState }) {
                   return (
                     <div class="combat-attacker" key={aId}>
                       <b>{a ? (getDef(a.cardId, v.defs)?.name ?? cardName(a.cardId, v.defs)) : 'Attacker'}</b>
+                      {combat.targets?.[aId] && <span class="small">→ {permLabel(combat.targets[aId]!)}</span>}
                       <span class="muted small">{bs.length ? `blocked by ${bs.map((b) => getDef(b.cardId, v.defs)?.name ?? 'creature').join(', ')}` : 'unblocked'}</span>
                     </div>
                   );
@@ -452,6 +466,21 @@ export function Game({ s }: { s: AppState }) {
             )}
           </span>
         </div>
+
+        {canDeclareAttackers && theirWalkers.length > 0 && selectedAttackers.length > 0 && (
+          <div class="block-planner" role="group" aria-label="What each creature attacks">
+            <span class="muted small">Choose what each creature attacks:</span>
+            {selectedAttackers.map((id) => (
+              <label class="block-pair attack-pair" key={id}>
+                {permLabel(id)} →
+                <select value={attackTargets[id] ?? opp} onChange={(e) => { const at = (e.currentTarget as HTMLSelectElement).value; setAttackTargets((cur) => ({ ...cur, [id]: at })); }}>
+                  <option value={opp}>{meta.opponentName}</option>
+                  {theirWalkers.map((w) => <option key={w.id} value={w.id}>{permLabel(w.id)} (loyalty {w.loyalty})</option>)}
+                </select>
+              </label>
+            ))}
+          </div>
+        )}
 
         {(canDeclareBlockers && (selectedBlockPairs.length > 0 || selBlocker)) && (
           <div class="block-planner">
@@ -580,9 +609,10 @@ function PermanentPanel({ perm, defs, legal, v, busy, onClose, onInspect, onWay 
       <div class="perm-panel">
         <div class="pp-stats">
           {def?.cardTypes.includes('creature') && <span><b>{perm.power}</b> / <b>{perm.toughness}</b> power / toughness</span>}
+          {perm.loyalty !== undefined && <span>Loyalty: <b>{perm.loyalty}</b></span>}
           {perm.damage > 0 && <span class="bad">Damage marked: <b>{perm.damage}</b></span>}
           {perm.plus1Counters !== 0 && <span>{perm.plus1Counters > 0 ? '+1/+1' : '-1/-1'} counters: <b>{Math.abs(perm.plus1Counters)}</b></span>}
-          {Object.entries(perm.counters ?? {}).filter(([, n]) => n > 0).map(([name, n]) => <span key={name}>{name} counters: <b>{n}</b></span>)}
+          {Object.entries(perm.counters ?? {}).filter(([name, n]) => n > 0 && !(name === 'loyalty' && perm.loyalty !== undefined)).map(([name, n]) => <span key={name}>{name} counters: <b>{n}</b></span>)}
           <span>Status: <b>{perm.tapped ? 'Tapped' : 'Untapped'}</b>{perm.summoningSick && def?.cardTypes.includes('creature') ? ' · summoning sick' : ''}</span>
           <span class="muted small">{def?.typeLine}</span>
           {perm.attachedTo && <span class="muted small">Attached to: {getDef(v.players.p1.battlefield.concat(v.players.p2.battlefield).find((x) => x.id === perm.attachedTo)?.cardId ?? '', defs)?.name ?? 'a permanent'}</span>}
@@ -592,7 +622,7 @@ function PermanentPanel({ perm, defs, legal, v, busy, onClose, onInspect, onWay 
         {def?.activated && def.activated.length > 0 && (
           <section>
             <h3>Abilities</h3>
-            {ways.length === 0 && <p class="muted small">{perm.tapped ? 'This permanent is tapped.' : 'No ability can be activated right now.'}</p>}
+            {ways.length === 0 && <p class="muted small">{perm.loyalty !== undefined ? 'Use one loyalty ability each turn, in your own main phase.' : perm.tapped ? 'This permanent is tapped.' : 'No ability can be activated right now.'}</p>}
             {ways.map((w) => (
               <button type="button" key={w.key} class="primary ability-btn" disabled={busy} onClick={() => onWay(w.key)}>
                 {wayLabel(w.actions[0]!, def)}{nextTargets(w.actions, []).length > 0 ? ' → choose target' : ''}

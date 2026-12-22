@@ -58,6 +58,7 @@ const PURPOSE_TITLE: Record<string, string> = {
   triggerMode: 'Choose one',
   payCost: 'Pay the cost',
   sacrifice: 'Sacrifice',
+  legendRule: 'Legend rule',
   dig: 'Look at the top of your library',
   handPick: "Your opponent's hand",
 };

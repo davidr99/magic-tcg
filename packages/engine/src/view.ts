@@ -6,6 +6,7 @@ import {
   canAttackNow, canBlockNow, defOf, effectivePower, effectiveToughness, keywordsOf, opponentOf,
 } from './core.js';
 import { blockerBlockReason } from './legal.js';
+import { loyaltyOf } from './walkers.js';
 
 export interface PermanentView {
   id: string;
@@ -18,6 +19,8 @@ export interface PermanentView {
   damage: number;
   plus1Counters: number;
   counters?: Record<string, number>;
+  /** Planeswalkers only. */
+  loyalty?: number;
   power: number;
   toughness: number;
   keywords: Keyword[];
@@ -37,6 +40,7 @@ export interface PlayerSideView {
   graveyard: CardRef[];
   exile: CardRef[];
   battlefield: PermanentView[];
+  emblems?: { id: string; cardId: string; text: string }[];
   landsPlayedThisTurn: number;
   /** Unspent mana. */
   mana?: string[];
@@ -62,6 +66,8 @@ export interface StackItemView {
 
 export interface CombatView {
   attackers: string[];
+  /** Attackers attacking a planeswalker, and which one. */
+  targets?: Record<string, string>;
   blocks: Record<string, string>;
   blocksDeclared: boolean;
   damageDone: boolean;
@@ -126,6 +132,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
           id: perm.id, cardId: def.id, owner: perm.owner, controller: perm.controller,
           tapped: perm.tapped, summoningSick: perm.summoningSick, enteredTurn: perm.enteredTurn,
           damage: perm.damage, plus1Counters: perm.plus1Counters, ...(perm.counters ? { counters: { ...perm.counters } } : {}),
+          ...(def.cardTypes.includes('planeswalker') ? { loyalty: loyaltyOf(state, perm) } : {}),
           power: effectivePower(state, perm), toughness: effectiveToughness(state, perm),
           keywords: [...keywordsOf(state, perm)],
           ...(perm.attachedTo ? { attachedTo: perm.attachedTo } : {}),
@@ -133,6 +140,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
           canAttack: canAttackNow(state, perm), canBlock: canBlockNow(state, perm),
         };
       }),
+      ...(ps.emblems?.length ? { emblems: ps.emblems.map((x) => ({ id: x.id, cardId: state.cardOf[x.id] ?? '', text: defOf(state, x.id).oracleText })) } : {}),
       landsPlayedThisTurn: ps.landsPlayedThisTurn,
       ...(ps.mana?.length ? { mana: [...ps.mana] } : {}), ...(ps.poison ? { poison: ps.poison } : {}), ...(ps.energy ? { energy: ps.energy } : {}),
       ...(state.monarch === p ? { monarch: true } : {}), ...(ps.playable?.length ? { playable: ps.playable.map((x) => x.id).filter((id) => ps.exile.includes(id)) } : {}),
@@ -162,7 +170,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
 
   const players = { p1: sideFor('p1'), p2: sideFor('p2') };
   const combat: CombatView | null = state.combat ? {
-    attackers: [...state.combat.attackers], blocks: { ...state.combat.blocks },
+    attackers: [...state.combat.attackers], ...(state.combat.targets ? { targets: { ...state.combat.targets } } : {}), blocks: { ...state.combat.blocks },
     blocksDeclared: !!state.combat.blocksDeclared, damageDone: !!state.combat.damageDone,
     ...(state.step === 'declareBlockers' && !state.combat.blocksDeclared ? { canBlock: legalBlocks(state) } : {}),
   } : null;
@@ -171,7 +179,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
   const visibleCardIds = new Set<string>();
   for (const p of ['p1', 'p2'] as const) {
     const side = players[p];
-    for (const c of [...side.battlefield.map((b) => b.cardId), ...side.graveyard.map((c) => c.cardId), ...side.exile.map((c) => c.cardId)]) visibleCardIds.add(c);
+    for (const c of [...side.battlefield.map((b) => b.cardId), ...side.graveyard.map((c) => c.cardId), ...side.exile.map((c) => c.cardId), ...(side.emblems ?? []).map((c) => c.cardId)]) visibleCardIds.add(c);
   }
   for (const c of players[viewer ?? 'p1'].hand ?? []) visibleCardIds.add(c.cardId);
   for (const s of stack) visibleCardIds.add(s.cardId);

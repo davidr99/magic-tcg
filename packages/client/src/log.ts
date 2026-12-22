@@ -97,6 +97,8 @@ export function describeEvent(e: GameEvent, ctx: LogCtx): { text: string; kind: 
       return { text: `${e.name}${e.targets.length ? ` (${e.targets.map((t) => permName(ctx, t)).join(' and ')})` : ''}.`, kind: 'play' };
     case 'controlChanged':
       return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'gain')} control of ${permName(ctx, e.permanentId)}.`, kind: 'play' };
+    case 'emblemCreated':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'get')} an emblem: ${e.text}`, kind: 'play' };
     case 'regenerated':
       return { text: `${permName(ctx, e.permanentId)} regenerates.`, kind: 'play' };
     case 'spellCountered':
@@ -110,7 +112,7 @@ export function describeEvent(e: GameEvent, ctx: LogCtx): { text: string; kind: 
       const name = permName(ctx, e.permanentId);
       if (e.to === 'graveyard') {
         if (e.token) return { text: `${name} ceases to exist.`, kind: 'destroy' };
-        const verbText = e.reason === 'sacrifice' ? 'is sacrificed' : e.reason === 'destroy' ? 'is destroyed' : e.reason === 'damage' || e.reason === 'toughness' ? 'dies' : 'is put into the graveyard';
+        const verbText = e.reason === 'sacrifice' ? 'is sacrificed' : e.reason === 'destroy' ? 'is destroyed' : e.reason === 'loyalty' ? 'has no loyalty left' : e.reason === 'legendRule' ? 'goes to the graveyard (legend rule)' : e.reason === 'damage' || e.reason === 'toughness' ? 'dies' : 'is put into the graveyard';
         return { text: `${name} ${verbText}.`, kind: 'destroy' };
       }
       if (e.to === 'exile') return { text: `${name} is exiled.`, kind: 'destroy' };
@@ -130,7 +132,7 @@ export function describeEvent(e: GameEvent, ctx: LogCtx): { text: string; kind: 
     case 'creatureDestroyed':
       return null;
     case 'attacked':
-      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'attack')} with ${e.attackers.map((id) => permName(ctx, id)).join(', ') || 'no creatures'}.`, kind: 'attack' };
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'attack')} with ${e.attackers.map((id) => (e.targets?.[id] ? `${permName(ctx, id)} (at ${permName(ctx, e.targets[id])})` : permName(ctx, id))).join(', ') || 'no creatures'}.`, kind: 'attack' };
     case 'blocked': {
       const entries = Object.entries(e.blocks);
       if (entries.length === 0) return null;
@@ -148,6 +150,7 @@ export function describeEvent(e: GameEvent, ctx: LogCtx): { text: string; kind: 
 export function endReasonText(reason: string, youWon = true): string {
   switch (reason) {
     case 'life': return youWon ? 'Your opponent was reduced to 0 life.' : 'You were reduced to 0 life.';
+    case 'effect': return youWon ? 'A card made your opponent lose the game.' : 'A card made you lose the game.';
     case 'deckOut': return youWon ? 'Your opponent could not draw from an empty library.' : 'You could not draw from an empty library.';
     case 'concede': return youWon ? 'Your opponent conceded.' : 'You conceded the game.';
     case 'turnLimit': return 'The turn limit was reached — the healthier planeswalker wins.';

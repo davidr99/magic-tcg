@@ -20,7 +20,7 @@
       "name": "Fanatical Firebrand", "keywords": ["haste"],
       "activated": [{ "name": "Throw at target", "cost": { "tap": true, "sacrifice": true }, "targets": ["anyTarget"], "effects": [{ "kind": "damage", "target": "chosen0", "amount": 1 }] }]
     },
-    { "name": "Viashino Pyromancer", "targets": [{ "for": "etb", "kind": "player" }], "etb": [{ "kind": "damage", "target": "chosen0", "amount": 2 }] },
+    { "name": "Viashino Pyromancer", "targets": [{ "for": "etb", "kind": "q:{\"t\":[\"planeswalker\"],\"pl\":\"any\"}" }], "etb": [{ "kind": "damage", "target": "chosen0", "amount": 2 }] },
     { "name": "Borderland Marauder", "attackTrigger": [{ "kind": "pump", "target": "self", "power": 2, "toughness": 0 }] },
     {
       "name": "Cunning Sparkmage", "keywords": ["haste"],
@@ -30,7 +30,7 @@
     { "name": "Shock", "targets": [{ "for": "spell", "kind": "anyTarget" }], "spellEffects": [{ "kind": "damage", "target": "chosen0", "amount": 2 }] },
     { "name": "Incinerate", "targets": [{ "for": "spell", "kind": "anyTarget" }], "spellEffects": [{ "kind": "damage", "target": "chosen0", "amount": 3 }] },
     { "name": "Lightning Strike", "targets": [{ "for": "spell", "kind": "anyTarget" }], "spellEffects": [{ "kind": "damage", "target": "chosen0", "amount": 3 }] },
-    { "name": "Lava Spike", "targets": [{ "for": "spell", "kind": "opponent" }], "spellEffects": [{ "kind": "damage", "target": "chosen0", "amount": 3 }] },
+    { "name": "Lava Spike", "targets": [{ "for": "spell", "kind": "q:{\"t\":[\"planeswalker\"],\"pl\":\"any\"}" }], "spellEffects": [{ "kind": "damage", "target": "chosen0", "amount": 3 }] },
 
     { "name": "Wind Drake", "keywords": ["flying"] },
     { "name": "Cloudkin Seer", "keywords": ["flying"], "etb": [{ "kind": "draw", "player": "you", "count": 1 }] },

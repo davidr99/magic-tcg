@@ -6,7 +6,10 @@ const issues = [];
 /** One spell, mode, trigger or ability: its targets and the effects that use them. */
 function check(label, targets, effects, aura = false) {
   const n = (targets ?? []).length;
-  const text = JSON.stringify(effects ?? []);
+  // Emblems and tokens with abilities: those have targets of their own.
+  const nested = [];
+  const text = JSON.stringify(effects ?? [], (k, v) => { if (k !== 'triggers' && k !== 'abilities') return v; nested.push(...(Array.isArray(v) ? v : [...(v.triggers ?? []), ...(v.activated ?? [])])); return undefined; });
+  nested.forEach((x, i) => { for (const part of x.modes ?? [x]) check(`${label} nested ${i + 1}`, part.targets, part.effects); });
   const used = new Set([...text.matchAll(/"(?:chosen|controllerOf|ownerOf)(\d)"/g)].map((m) => Number(m[1])));
   // These effects always act on their targets by position.
   if (/"kind":"fight"/.test(text) && !/"a":"self"/.test(text)) { used.add(0); used.add(1); }

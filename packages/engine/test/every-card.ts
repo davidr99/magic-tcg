@@ -44,7 +44,7 @@ function matching(q: Query): CardDef {
   const toughness = q.tmin ?? Math.min(q.tmax ?? 3, 3);
   return {
     id: `t${made++}`, name: 'Test Object', manaCost: mv ? `{${mv}}` : '{0}', manaValue: mv, colors: [...colors], typeLine: 'Test', cardTypes: [...cardTypes], supertypes: q.sup ?? [],
-    subtypes: q.st ? [q.st[0]!] : [], keywords: q.k ? [q.k] : [], oracleText: '', power, toughness,
+    subtypes: q.st ? [q.st[0]!] : [], keywords: q.k ? [q.k] : [], oracleText: '', power, toughness, ...(cardTypes.includes('planeswalker') ? { loyalty: 5 } : {}),
     ...(spellish && !cardTypes.includes('creature') ? { spellEffects: [{ kind: 'gainLife', player: 'you', amount: 1 }] } : {}),
   } as CardDef;
 }
@@ -183,7 +183,7 @@ export function exercise(def: CardDef): string[] {
     let id: string;
     const counter = ab.cost.counter ?? { name: 'charge', count: 0 };
     if (zone) { id = put(s, def); s.players.p1[zone].push(id); } else {
-      id = board(s, 'p1', def, { plus1Counters: Math.max(3, counter.count), counters: { [counter.name]: Math.max(5, counter.count) } });
+      id = board(s, 'p1', def, { plus1Counters: Math.max(3, counter.count), counters: { [counter.name]: Math.max(5, counter.count), ...(typeof ab.cost.loyalty === 'number' ? { loyalty: Math.max(def.loyalty ?? 0, -ab.cost.loyalty) } : {}) } });
       if (def.subtypes.includes('Aura')) attachTo(s, id);
     }
     s = setTurn(s, def, wantsStack(ab));

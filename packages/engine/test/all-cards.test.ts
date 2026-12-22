@@ -254,6 +254,8 @@ function testAbilities(def: CardDef): void {
     }
     s = doAction(s, 'p1', acts[0]!);
     s = resolveAll(s);
+    // "Target player loses the game" is meant to end it.
+    if (s.phase === 'ended' && s.endReason === 'effect' && ability.effects.some((e) => e.kind === 'loseGame')) continue;
     if (s.phase === 'ended') throw new Error(`game ended while activating ability ${idx} (${s.endReason})`);
   }
 }

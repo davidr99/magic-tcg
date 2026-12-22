@@ -7,6 +7,7 @@ import {
   cardInZoneMatches, checkCond, defOf, findPermanent, isQuery, opponentOf, parseQuery, permMatches, targetCandidates,
 } from './core.js';
 import { drawCards, requestChoice } from './effects.js';
+import { abilityHolders } from './walkers.js';
 
 /** How far each event list has been read. */
 const cursors = new WeakMap<GameEvent[], number>();
@@ -20,6 +21,8 @@ interface Occurrence {
   amount?: number;
   /** Which draw or spell of the player's turn it is. */
   nth?: number;
+  /** Damage dealt to a planeswalker (`player` is its controller). */
+  walker?: boolean;
 }
 
 function occurrences(state: GameState, e: GameEvent): Occurrence[] {
@@ -29,7 +32,7 @@ function occurrences(state: GameState, e: GameEvent): Occurrence[] {
       const out: Occurrence[] = [{ on: 'leaves', subject: e.permanentId, player: e.controller }];
       if (e.to === 'graveyard') {
         out.push({ on: 'toGraveyard', subject: e.permanentId, player: e.controller });
-        if (state.left?.[e.permanentId]?.creature ?? defOf(state, e.permanentId).cardTypes.includes('creature')) out.push({ on: 'dies', subject: e.permanentId, player: e.controller });
+        if ((state.left?.[e.permanentId]?.creature ?? defOf(state, e.permanentId).cardTypes.includes('creature')) || defOf(state, e.permanentId).cardTypes.includes('planeswalker')) out.push({ on: 'dies', subject: e.permanentId, player: e.controller });
         if (e.reason === 'sacrifice') out.push({ on: 'sacrificed', subject: e.permanentId, player: e.controller });
       }
       return out;
@@ -47,7 +50,15 @@ function occurrences(state: GameState, e: GameEvent): Occurrence[] {
       return out;
     }
     case 'damageDealt': {
-      if (e.target !== 'p1' && e.target !== 'p2') return [{ on: 'dealtDamage', subject: e.target, player: findPermanent(state, e.target)?.perm.controller ?? 'p1', amount: e.amount }];
+      if (e.target !== 'p1' && e.target !== 'p2') {
+        const player = (findPermanent(state, e.target)?.perm ?? state.left?.[e.target]?.perm)?.controller ?? 'p1';
+        const out: Occurrence[] = [{ on: 'dealtDamage', subject: e.target, player, amount: e.amount }];
+        if (e.source && defOf(state, e.target).cardTypes.includes('planeswalker')) {
+          out.push({ on: 'damagePlayer', subject: e.source, player, amount: e.amount, walker: true });
+          if (e.kind === 'combat') out.push({ on: 'combatDamagePlayer', subject: e.source, player, amount: e.amount, walker: true });
+        }
+        return out;
+      }
       if (!e.source) return [];
       const out: Occurrence[] = [{ on: 'damagePlayer', subject: e.source, player: e.target, amount: e.amount }];
       if (e.kind === 'combat') out.push({ on: 'combatDamagePlayer', subject: e.source, player: e.target, amount: e.amount });
@@ -70,6 +81,7 @@ function occurrences(state: GameState, e: GameEvent): Occurrence[] {
       state.turnFacts.drawn![e.player] = before + e.count;
       return Array.from({ length: e.count }, (_, i) => ({ on: 'draw' as const, player: e.player, nth: before + i + 1 }));
     }
+    case 'abilityActivated': return e.loyalty ? [{ on: 'loyaltyAbility', subject: e.permanent, player: e.player }] : [];
     case 'cardDiscarded': return [{ on: 'discard', player: e.player }];
     default: return [];
   }
@@ -79,6 +91,8 @@ const PLAYER_EVENTS: TriggerEvent[] = ['upkeep', 'endStep', 'beginCombat', 'cast
 
 function matches(state: GameState, t: TriggerDef, source: Permanent, o: Occurrence): boolean {
   if (t.on !== o.on || (t.nth !== undefined && t.nth !== o.nth)) return false;
+  if (o.walker && !t.walkers) return false;
+  if (t.atPlayer && o.subject && state.combat?.targets?.[o.subject]) return false;
   if (PLAYER_EVENTS.includes(t.on)) {
     const want = t.player ?? 'you';
     if (want !== 'any' && (o.player === source.controller) !== (want === 'you')) return false;
@@ -105,7 +119,7 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
   const leftAt = new Map<string, number>();
   for (let i = from; i < events.length; i++) {
     const e = events[i]!;
-    if (e.type === 'permanentEntered') enteredAt.set(e.permanentId, i);
+    if (e.type === 'permanentEntered' || e.type === 'emblemCreated') enteredAt.set(e.permanentId, i);
     else if (e.type === 'permanentLeft') leftAt.set(e.permanentId, i);
   }
   const end = events.length;
@@ -125,7 +139,7 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
     }
     // Permanents on the battlefield when it happened, including ones that left in or after this event.
     const present: Permanent[] = [];
-    for (const p of ['p1', 'p2'] as const) for (const x of state.players[p].battlefield) if ((enteredAt.get(x.id) ?? -1) <= i) present.push(x);
+    for (const p of ['p1', 'p2'] as const) for (const x of abilityHolders(state, p)) if ((enteredAt.get(x.id) ?? -1) <= i) present.push(x);
     for (const [id, at] of leftAt) {
       const left = state.left?.[id]?.perm;
       // Creatures dealt lethal damage together leave together, so they see each other die.
@@ -163,7 +177,7 @@ function queue(state: GameState, t: QueuedTrigger): void {
 /** Does anything care about the upkeep of `player`? */
 export function hasUpkeepTriggers(state: GameState, player: PlayerId): boolean {
   if (state.delayed?.some((d) => d.at === 'upkeep')) return true;
-  return (['p1', 'p2'] as const).some((p) => state.players[p].battlefield.some((x) => defOf(state, x.id).triggers?.some((t) => {
+  return (['p1', 'p2'] as const).some((p) => abilityHolders(state, p).some((x) => defOf(state, x.id).triggers?.some((t) => {
     if (t.on !== 'upkeep') return false;
     const want = t.player ?? 'you';
     return want === 'any' || (player === x.controller) === (want === 'you');

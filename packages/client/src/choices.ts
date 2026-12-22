@@ -41,8 +41,21 @@ export function nextTargets(actions: CardAction[], picked: string[]): string[] {
   return left.every((x) => targetsOf(x).slice(picked.length).every((t) => t === '')) ? [] : next;
 }
 
+/** "+1", "−3", "0" or "−X", as printed on planeswalkers. */
+export function loyaltyText(n: number | 'X'): string {
+  return n === 'X' ? '−X' : n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0';
+}
+
+/** The printed line of one loyalty ability, so each button says what it does. */
+function loyaltyLine(def: CardDef, ability: number): string {
+  const printed = def.oracleText.split('\n').filter((line) => /^\[?[+−–-]?(?:\d+|X)\]?: /.test(line));
+  const own = (def.activated ?? []).map((a, i) => ({ a, i })).filter((x) => x.a.cost.loyalty !== undefined);
+  return printed.length === own.length ? printed[own.findIndex((x) => x.i === ability)] ?? '' : '';
+}
+
 export function abilityCostText(cost: NonNullable<CardDef['activated']>[number]['cost']): string {
   const parts: string[] = [];
+  if (cost.loyalty !== undefined) parts.push(`${loyaltyText(cost.loyalty)} loyalty`);
   if (cost.mana) parts.push(cost.mana);
   if (cost.tap) parts.push('tap');
   if (cost.crew !== undefined) parts.push(`tap creatures with total power ${cost.crew}`);
@@ -63,6 +76,10 @@ export function wayLabel(a: CardAction, def: CardDef | undefined): string {
   const x = a.x !== undefined ? ` (X = ${a.x})` : '';
   if (a.type === 'activateAbility') {
     const ability = def?.activated?.[a.ability];
+    if (def && ability?.cost.loyalty !== undefined) {
+      const line = loyaltyLine(def, a.ability) || `${loyaltyText(ability.cost.loyalty)}: ${ability.name}`;
+      return a.x !== undefined ? `X = ${a.x} — ${line}` : line;
+    }
     const cost = ability ? abilityCostText(ability.cost) : '';
     return `${ability?.name || 'Activate ability'}${x}${cost ? ` — ${cost}` : ''}`;
   }

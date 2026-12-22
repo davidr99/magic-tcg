@@ -4,6 +4,7 @@ import {
   applyAction, defOf, effectivePower, effectiveToughness, keywordsOf, opponentOf,
   type Action, type CardDef, type GameState, type PendingChoice, type Permanent, type PlayerId,
 } from '@magic-tcg/engine';
+import { emblemsValue, walkerValue } from './bot-walkers.js';
 
 const known = new WeakMap<CardDef, boolean>();
 
@@ -11,7 +12,7 @@ const known = new WeakMap<CardDef, boolean>();
 export function needsSim(def: CardDef): boolean {
   let v = known.get(def);
   if (v === undefined) {
-    v = !!(def.triggers || def.cast || def.entersCounters) || /"q:|"kind":"(?:bonus|costLess|control|named|cond|may|per|animate)"|"per":/.test(JSON.stringify([def.targets, def.spellEffects, def.static, def.activated]));
+    v = !!(def.triggers || def.cast || def.entersCounters || def.loyalty !== undefined) || /"q:|"kind":"(?:bonus|costLess|control|named|cond|may|per|animate|emblem|setLife|loseGame)"|"per":/.test(JSON.stringify([def.targets, def.spellEffects, def.static, def.activated]));
     known.set(def, v);
   }
   return v;
@@ -19,6 +20,7 @@ export function needsSim(def: CardDef): boolean {
 
 function permValue(state: GameState, perm: Permanent, lasting: boolean): number {
   const def = defOf(state, perm.id);
+  if (def.cardTypes.includes('planeswalker')) return walkerValue(state, perm);
   if (def.cardTypes.includes('creature') && !(lasting && perm.animatedFrom)) {
     let power = effectivePower(state, perm);
     let tough = effectiveToughness(state, perm);
@@ -42,6 +44,7 @@ function sideValue(state: GameState, p: PlayerId, lasting: boolean): number {
   for (const perm of ps.battlefield) v += permValue(state, perm, lasting);
   v += (ps.energy ?? 0) * 0.25 + (ps.playable?.length ?? 0) * 1.4 - (ps.poison ?? 0) * 1.2;
   if (state.monarch === p) v += 2;
+  if (ps.emblems) v += emblemsValue(state, p, lasting);
   if (ps.library.length < 5) v -= (5 - ps.library.length) * 2;
   return v;
 }
