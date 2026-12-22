@@ -96,7 +96,8 @@ export function makeR2More(t) {
       return all.every(Boolean) ? { k: 'and', all: all.map((x) => ({ k: 'count', q: query({ st: [x], ctl: 'you' }), min: 1 })) } : null;
     }
     if (/^you played a land this turn$/.test(s)) return { k: 'playedLand' };
-    if ((m = s.match(/^this is the (first|second|third|fourth) time this ability has resolved this turn$/))) return { k: 'resolvedNth', n: { first: 1, second: 2, third: 3, fourth: 4 }[m[1]] };
+    if (env.counted && (m = s.match(/^this ability has been activated (four) or more times this turn$/))) return { k: 'resolvedNth', n: 4, orMore: true };
+    if (env.counted && (m = s.match(/^this is the (first|second|third|fourth) time this ability has resolved this turn$/))) return { k: 'resolvedNth', n: { first: 1, second: 2, third: 3, fourth: 4 }[m[1]] };
     if ((m = s.match(/^(it|that creature|that permanent)'s (power|toughness|mana value) is (less than or equal to|greater than or equal to|less than|greater than) (.+)$/)) || (m = s.match(/^(its) (power|toughness|mana value) is (less than or equal to|greater than or equal to|less than|greater than) (.+)$/))) {
       const of = /^(?:chosen\d|subject|self)$/.test(env.it ?? '') ? env.it : null;
       if (!of || env.itKind === 'player') return null;
@@ -192,7 +193,7 @@ export function makeR2More(t) {
       return [...first, { kind: 'emblem', text: t.pretty(m[2], { cardName: env.cardName ?? 'This' }), until: 'endOfTurn', triggers: [{ ...tr[0], onlyNext: true }] }];
     }
     // "If this is the second time this ability has resolved this turn, ..."
-    if (/time this ability has resolved this turn/.test(s) && !env.counted) {
+    if (/time this ability has resolved this turn|if this ability has been activated four or more times this turn/.test(s) && !env.counted) {
       const inner = { ...env, counted: true };
       const plain = s.replace(/\bif it's the (first|second|third|fourth) time\b/g, 'if this is the $1 time this ability has resolved this turn')
         .replace(/([^.]+?) if this is the first time this ability has resolved this turn(?=\.|$)/, 'if this is the first time this ability has resolved this turn, $1');
@@ -206,14 +207,20 @@ export function makeR2More(t) {
   }
 
   /** "For each color among permanents you control, add one mana of that color." */
-  function production(body) {
+  function production(body, env, sets) {
     let m;
     if ((m = body.match(/^for each color among (.+? you control), add one mana of that color$/))) {
       const q = noun(m[1]);
       return q && [{ colors: [], from: { who: 'you', q: query(q), ofColors: true, colorsOnly: true, every: true } }];
     }
-    if (/^choose a color\. add an amount of mana of that color equal to your devotion to that color$/.test(body)) return FIVE.map((c) => ({ colors: [c], per: { n: 'devotion', c: [c] } }));
-    return null;
+    // "Choose a color of a permanent you control": only those can be added.
+    if (/^choose a color of a permanent you control\. add one mana of that color$/.test(body)) return sets('one mana of any color among permanents you control', env);
+    if (/^choose a color of a card in your graveyard\. add one mana of that color$/.test(body)) return sets('one mana of any color among cards in your graveyard', env);
+    if (!(m = body.match(/^choose a color\. add (one mana|an amount of mana) of that color (for each|equal to) (.+)$/)) || (m[1] === 'one mana') !== (m[2] === 'for each')) return null;
+    if (/^your devotion to that color$/.test(m[3])) return FIVE.map((c) => ({ colors: [c], per: { n: 'devotion', c: [c] } }));
+    if (/\bthat color\b|\. /.test(m[3])) return null;
+    const per = m[2] === 'for each' ? t.each(m[3], env) : amount(m[3], env);
+    return per && FIVE.map((c) => ({ colors: [c], per }));
   }
   void condition;
   return { reword, line, cost, condition: whether, amount: howMuch, clause, effects: wholes, production };

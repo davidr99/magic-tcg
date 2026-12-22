@@ -26,7 +26,7 @@ import { addNamedCounters, attackedBy, createEmblem, endAnimation, endEmblems, f
 import { bump, markMoment, noteFacts } from './turn-facts.js';
 import { scaledEmblem } from './r2-costs.js';
 import { applyMechanic, attachWherePossible, makeBearer, ringTempts, startEngines } from './r2-mechanics.js';
-import { addTied, compleated, emptyPools, manaChoice, manaTags, notePaid, setTied, watchesMana } from './r2-mana.js';
+import { addTied, compleated, emptyPools, extraFromTap, manaChoice, manaTags, notePaid, setTied, watchesMana } from './r2-mana.js';
 import { addDone, noteDone, putCounters, spendCounter } from './amounts.js';
 import { rebaseTargets } from './legal.js';
 import { applyAmountEffect, cumulativeUpkeep, finishAmountChoice } from './amount-effects.js';
@@ -852,10 +852,25 @@ function applyImmediateEffect(
       const kinds = src && e.player === undefined ? manaTags(src) : undefined;
       for (const p of e.player ? resolvePlayerTargets(state, ctx, e.player) : [ctx.controller]) {
         const made = Array.from({ length: n }, () => e.mana).flat();
+        if (ctx.made && p === ctx.controller) ctx.made = [...ctx.made, ...made];
         // Mana with a restriction or a longer life is kept apart.
         if (e.only || e.rider || e.keep || kinds) addTied(state, p, made.map((c) => ({ c, ...(e.only ? { only: e.only } : {}), ...(e.rider ? { rider: e.rider } : {}), ...(e.keep ? { keep: true } : {}), ...(kinds ? { kinds } : {}), ...(ctx.sourceId ? { src: ctx.sourceId } : {}) })));
         else setPool(state, p, [...(state.players[p].mana ?? []), ...made]);
       }
+      break;
+    }
+    case 'tapExtra': {
+      const perm = findPermanent(state, ctx.sourceId ?? '')?.perm ?? state.left?.[ctx.sourceId ?? '']?.perm;
+      if (!perm || !ctx.made?.length) break;
+      const extra = extraFromTap(state, ctx.controller, perm, ctx.made);
+      if (extra.length) setPool(state, ctx.controller, [...(state.players[ctx.controller].mana ?? []), ...extra]);
+      if (watchesMana(state)) events.push({ type: 'tappedForMana', player: ctx.controller, permanentId: perm.id });
+      break;
+    }
+    case 'doubleMana': {
+      const ps = state.players[ctx.controller];
+      const all = [...(ps.mana ?? []), ...(ps.tiedMana ?? []).flatMap((x) => x.c)];
+      if (all.length) ps.mana = [...(ps.mana ?? []), ...all];
       break;
     }
     case 'emptyMana': for (const p of resolvePlayerTargets(state, ctx, e.player)) { delete state.players[p].mana; delete state.players[p].tiedMana; } break;

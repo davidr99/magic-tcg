@@ -411,6 +411,8 @@ export function checkCond(state: GameState, c: Cond | undefined, ctx: Partial<Ef
     case 'yourTurn': return state.activePlayer === ctx.controller;
     case 'died': return !!state.turnFacts?.died;
     case 'wentSecond': return wentSecond(state, ctx.controller);
+    case 'hasInitiative': return state.initiative === ctx.controller;
+    case 'doneDungeon': return (me.dungeonsDone ?? 0) > 0;
     case 'attacked': return state.turnFacts?.attacked === ctx.controller;
     case 'attackedAs': return state.turnFacts?.attacked === ctx.controller && !!state.turnFacts.attackedAs?.some((x) => x === '*' || c.st.includes(x));
     case 'count': {

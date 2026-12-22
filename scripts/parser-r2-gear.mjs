@@ -202,6 +202,13 @@ export function makeR2Gear(t) {
       return [{ ...e[0], abilities: { ...e[0].abilities, text: `Toxic ${m[3]}${e[0].abilities ? `\n${e[0].abilities.text}` : ''}`, toxic: Number(m[3]) } }];
     }
     // Mana for a player.
+    if ((m = s.match(/^(target player|a player of your choice) adds ([a-z]+) mana of any (?:one )?color(?: (?:they choose|of their choice))?$/)) && num(m[2] === 'one' ? 'a' : m[2])) {
+      const n = num(m[2] === 'one' ? 'a' : m[2]);
+      if (m[1] !== 'target player' && env.permanent && !env.trigger && !env.manual) return null;
+      const e = (player) => ({ kind: 'manaChoice', m: { colors: ['any'], ...(n > 1 ? { count: n } : {}) }, ...(player ? { player } : {}) });
+      if (m[1] === 'target player') { const who = t.player('target player', env); return who ? [e(who)] : null; }
+      return [{ kind: 'choose', prompt: 'Which player adds the mana?', options: [{ text: 'You', effects: [e()] }, { text: 'Your opponent', effects: [e('opponent')] }] }];
+    }
     if ((m = s.match(/^(that player|target player|each player|a player of your choice|the active player) adds (.+)$/))) {
       if (/any color/.test(m[2])) return null;
       const who = m[1] === 'the active player' ? 'triggerPlayer' : m[1] === 'a player of your choice' ? 'you' : t.player(m[1], env);
@@ -266,6 +273,7 @@ export function makeR2Gear(t) {
   /** Wordings that mean what a more usual one says. */
   function reword(text) {
     return text.replace(/ {2,}/g, ' ')
+      .replace(/\b([Cc])hoose a player\. That player adds\b/g, (_x, c) => (c === 'C' ? 'A player of your choice adds' : 'a player of your choice adds'))
       .replace(/^[^\n]+?'s equip ability costs (\{\d+\} less to activate if [^\n]+)\n(Equip \{[^\n.]+)$/m, '$2. This ability costs $1')
       // "has "..., draw a card," and is a Rogue": the comma belongs to the sentence around the quotation.
       .replace(/,"(?= )/g, '",')

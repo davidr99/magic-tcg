@@ -212,6 +212,8 @@ export type Amt =
   | { n: 'attachments'; on: 'self' | 'host'; st: string[] }
   /** Remembered cards matching `q` (with `all`, everything revealed until them): how many, or the total of a characteristic. */
   | { n: 'mem'; q?: QueryKind; sum?: 'mv' | 'power' | 'toughness'; all?: boolean; /** All cards looked at, not only the ones taken since. */ seen?: boolean }
+  /** Cards still in exile that were exiled with the source. */
+  | { n: 'linkedCards' }
   /** Coins won or lost by the last flip, the last die roll, votes for an option. */
   | { n: 'wins' } | { n: 'losses' } | { n: 'rolled' } | { n: 'votes'; i: number }
   /** Matching cards in that player's zone; matching permanents that player controls. */
@@ -274,6 +276,8 @@ export type Cond =
   | { k: 'playedLand' } | { k: 'resolvedNth'; n: number; orMore?: boolean }
   /** Your speed can still go up. */
   | { k: 'mayAccelerate' }
+  /** You have the initiative; you have completed a dungeon. */
+  | { k: 'hasInitiative' } | { k: 'doneDungeon' }
   /** You were not the starting player. */
   | { k: 'wentSecond' }
   /** Never true here (a commander is needed). */
@@ -417,6 +421,10 @@ export type Effect =
   | { kind: 'delay'; effects: Effect[]; at?: DelayedAt; /** X in those effects is this amount, read now. */ fix?: Amt }
   /** They lose all unspent mana. */
   | { kind: 'emptyMana'; player: EffectTarget }
+  /** As much again of every kind of unspent mana you have. */
+  | { kind: 'doubleMana' }
+  /** What tapping the source for the mana just made adds. Appended by the engine. */
+  | { kind: 'tapExtra' }
   /** The other player gains control of it. */
   | { kind: 'giveAway'; target: PermanentEffectTarget }
   /** The permanent the spell of this event becomes enters with more +1/+1 counters or gains keywords. */
@@ -723,7 +731,7 @@ export type StaticEffect =
   /** You control what this is attached to. */
   | { kind: 'control' }
   /** Tapping one of these permanents for mana gives more: `times` as much, one more of the same type, or this mana. */
-  | { kind: 'tapMana'; to: 'attached' | QueryKind; who: 'you' | 'opp' | 'any'; times?: number; sameType?: boolean; colors?: ManaColor[]; units?: Color2[]; count?: number; each?: boolean; per?: Amt; if?: Cond }
+  | { kind: 'tapMana'; /** Only when mana of this colour was made. */ whenMade?: ManaColor; to: 'attached' | QueryKind; who: 'you' | 'opp' | 'any'; times?: number; sameType?: boolean; colors?: ManaColor[]; units?: Color2[]; count?: number; each?: boolean; per?: Amt; if?: Cond }
   /** Unspent mana (of these colours) is kept as steps end, or becomes another kind. */
   | { kind: 'keepMana'; who: 'you' | 'opp' | 'any'; from?: Color2[]; become?: Color2; if?: Cond }
   /** Mana (of these colours) may be spent as though it were any colour, on these purposes; `mine`: only on this permanent's own abilities. */
@@ -1030,6 +1038,8 @@ export interface ActivatedAbility {
   zone?: 'hand' | 'graveyard';
   /** The ability word other cards may speak of. */
   word?: AbilityWord;
+  /** It is a mana ability although adding mana is not the first thing it does: it resolves at once. */
+  makesMana?: boolean;
 }
 export type AbilityWord = 'boast' | 'exhaust' | 'power-up' | 'unlock';
 
@@ -1420,6 +1430,8 @@ export interface EffectCtx {
   controller: PlayerId;
   /** How many times this ability has resolved this turn, once counted. */
   resolved?: number;
+  /** Mana this ability has added so far, when something wants to know. */
+  made?: Color2[];
   sourceId?: string;
   stackItemId?: string;
   targets: string[];

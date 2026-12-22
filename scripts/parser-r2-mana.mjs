@@ -7,6 +7,7 @@ import { makeR2Rules } from './parser-r2-rules.mjs';
 import { makeR2Spent } from './parser-r2-spent.mjs';
 import { makeR2More } from './parser-r2-more.mjs';
 import { makeR2Gear } from './parser-r2-gear.mjs';
+import { makeR2OddMana } from './parser-r2-oddmana.mjs';
 import { makeR2Steal } from './parser-r2-steal.mjs';
 
 const COLORS = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
@@ -116,7 +117,7 @@ export function makeR2Mana(t) {
         out.push(...c);
       } else if (/^(?:turn (?:a permanent|permanents|creatures|a manifested creature) face up|pay a mana cost to turn a manifested creature face up|pay a morph cost)$/.test(p)) out.push({ special: ['faceUp'] });
       else if (/^foretell a card from your hand$/.test(p)) out.push({ special: ['foretell'] });
-      else if (/^unlock a door$/.test(p)) out.push({ special: ['unlock'] });
+      else if (/^unlock (?:a door|doors)$/.test(p)) out.push({ special: ['unlock'] });
       else if (/^gain a class level$/.test(p)) out.push({ special: ['level'] });
       else if (/^pay cumulative upkeep costs$/.test(p)) out.push({ special: ['cumulative'] });
       else if (/^pay a disturb cost$/.test(p)) out.push({ spell: 'q:{}', way: 'graveyard', named: 'disturb' });
@@ -232,7 +233,7 @@ export function makeR2Mana(t) {
   const not = (c) => ({ k: 'not', c });
   /** Text of a mana ability that is about nothing but the mana: its productions and leftover sentences. */
   function production(body, env, base) {
-    const odd = extra.production(body);
+    const odd = extra.production(body, env, sets);
     if (odd) return { made: odd, rest: [] };
     const list = body.split(/\. /);
     const first = list.shift();
@@ -240,6 +241,8 @@ export function makeR2Mana(t) {
     if (!(m = first.match(/^add (.+)$/))) return null;
     let made = sets(m[1], env);
     if (!made) return null;
+    // Without a commander nothing is added, so what that mana would do never happens.
+    if (!made.length) return { made, rest: list.filter((s) => !/^when that mana is spent to cast .* your commander, /.test(s) && !/^if you spend this mana to cast your commander, /.test(s) && !/^if .*, add .* in your commander's color identity instead$/.test(s)) };
     const rest = [];
     for (const s of list) {
       let k;
@@ -265,7 +268,25 @@ export function makeR2Mana(t) {
   const join = (list) => { const [a, ...more] = list; return more.length ? { ...a, more } : a; };
   /** An activated ability that adds mana. `c`: its cost and zone; `flags`: limits already read. */
   function mana(body, c, flags, base, commander = true) {
-    const env = { targets: [], permanent: true, manual: true, trigger: false, cardName: base.cardName, it: 'self', itKind: 'perm', selfGone: !!(c.cost.sacrifice || c.cost.exileHere), hasX: /X/.test(c.cost.mana ?? '') || !!c.cost.counterX || (c.cost.take ?? []).some((x) => x.x), paidOne: c.cost.sac?.count === 1 ? 'sac' : undefined, selfColors: base.colors, quotes: base.quotes };
+    const list = /^(?:add |choose a color\. add |for each color among )/.test(body) ? made(body, c, flags, base, commander) : null;
+    return list ?? byHand(body, c, flags, base);
+  }
+  /** Abilities that do more than add mana. Those with a target use the stack; the others are still mana abilities. */
+  function byHand(body, c, flags, base) {
+    if (c.zone || (c.cost.tap && c.zone)) return null;
+    const env = { ...envOf(c, base) };
+    const target = /\btarget\b/.test(body);
+    if (!target && (flags.sorcery || flags.any)) return null;
+    const e = effects(body.replace(/\. activate only as an instant$/, ''), env);
+    if (!e || env.upTo || !!env.targets.length !== target) return null;
+    const all = JSON.stringify(e);
+    if (!/"kind":"(?:addMana|manaChoice|doubleMana)"/.test(all) || (!target && /"kind":"reflex"/.test(all))) return null;
+    if (env.hasX && !all.includes('{"n":"x"}')) return null;
+    return { abilities: [{ name: t.pretty(body, base), cost: c.cost, ...(target ? { targets: env.targets } : { makesMana: true }), effects: e, ...flags }] };
+  }
+  const envOf = (c, base) => ({ targets: [], permanent: true, manual: true, trigger: false, cardName: base.cardName, it: 'self', itKind: 'perm', selfGone: !!(c.cost.sacrifice || c.cost.exileHere), hasX: /X/.test(c.cost.mana ?? '') || !!c.cost.counterX || (c.cost.take ?? []).some((x) => x.x), paidOne: c.cost.sac?.count === 1 ? 'sac' : undefined, paidExile: c.cost.bounce?.exile && c.cost.bounce.count === 1 ? true : undefined, selfColors: base.colors, quotes: base.quotes });
+  function made(body, c, flags, base, commander) {
+    const env = envOf(c, base);
     const p = production(body, env, base);
     if (!p || env.targets.length) return null;
     const { made, rest } = p;
@@ -303,6 +324,7 @@ export function makeR2Mana(t) {
   /** "Add ..." as something a spell or trigger does. */
   function addClause(text, env) {
     const m = text.trim().match(/^add (.+)$/);
+    if (/^add that much /.test(text.trim())) return null;
     if (!m || (env.permanent && !env.trigger && !env.manual)) return null;
     const list = sets(m[1], env);
     if (!list) return null;
@@ -402,7 +424,7 @@ export function makeR2Mana(t) {
       const masked = odd.replace(KEYCOST, (x, k, cost) => k + mask(cost, HYBRID));
       if (masked !== odd) tries.push(masked);
       for (const t1 of [...tries]) { const w = rules.reword(t1, card, meta); if (w !== t1) tries.push(w); }
-      for (const t1 of [...tries]) { const w = extra.reword(gear.reword(t1)); if (w !== t1) tries.push(w); }
+      for (const t1 of [...tries]) { const w = extra.reword(gear.reword(oddMana.reword(t1))); if (w !== t1) tries.push(w); }
       let first;
       for (const t1 of tries) {
         const def = t1 === text ? convert(card, meta, text) : again(card, meta, t1);
@@ -420,6 +442,7 @@ export function makeR2Mana(t) {
   const extra = makeR2More({ ...t, rules });
   const gear = makeR2Gear({ ...t, rules });
   const steal = makeR2Steal(t);
+  const oddMana = makeR2OddMana({ ...t, rules }, { limit, sets });
   /** Lines the older rules could not read. */
   function line(text, bullets, def, base) {
     if (bullets.length || base.spell) return false;
@@ -427,11 +450,11 @@ export function makeR2Mana(t) {
     if (st) { if (st.length) (def.static ??= []).push(...st); return true; }
     return false;
   }
-  return { union: gear.union, verbs: gear.verbs, obj: gear.obj, mana, words: { each: (x, env) => spent.each(x, env) ?? words.each(x, env), condition: (x, env) => spent.condition(x, env) ?? words.condition(x, env) ?? rules.condition(x, env) ?? extra.condition(x, env) ?? gear.condition(x, env), amount: (x, env) => spent.amount(x, env) ?? words.amount(x, env) ?? rules.amount(x, env) ?? extra.amount(x, env) ?? gear.amount(x, env) }, line, castLine: (l, def, base) => spent.line(l, def, base) || costs.own(l, def, base) || rules.line(l, def, base) || extra.line(l, def, base), cost: extra.cost, keyword: rules.keyword, noun: rules.noun, event: (x) => rules.event(x) ?? gear.event(x), effects: (x, env) => spent.effects(x, env) ?? rules.effects(x, env) ?? extra.effects(x, env) ?? steal.effects(x, env), abilityPrice: costs.abilityPrice, clause: (text, env) => {
+  return { union: gear.union, verbs: gear.verbs, obj: gear.obj, mana, words: { each: (x, env) => spent.each(x, env) ?? words.each(x, env) ?? oddMana.each(x, env), condition: (x, env) => spent.condition(x, env) ?? words.condition(x, env) ?? rules.condition(x, env) ?? extra.condition(x, env) ?? gear.condition(x, env) ?? oddMana.condition(x, env), amount: (x, env) => spent.amount(x, env) ?? words.amount(x, env) ?? rules.amount(x, env) ?? extra.amount(x, env) ?? gear.amount(x, env) ?? oddMana.amount(x, env) }, line, castLine: (l, def, base) => spent.line(l, def, base) || costs.own(l, def, base) || rules.line(l, def, base) || extra.line(l, def, base), cost: (p, c) => extra.cost(p, c) || oddMana.cost(p, c), keyword: rules.keyword, noun: rules.noun, event: (x) => rules.event(x) ?? gear.event(x), effects: (x, env) => spent.effects(x, env) ?? rules.effects(x, env) ?? extra.effects(x, env) ?? steal.effects(x, env) ?? oddMana.effects(x, env), abilityPrice: costs.abilityPrice, clause: (text, env) => {
     // A family that gives up half way leaves nothing behind for the next one.
     const { targets, ...was } = env;
     const kept = [...targets];
-    for (const read of [addClause, costs.clause, rules.clause, extra.clause, gear.clause]) {
+    for (const read of [addClause, costs.clause, rules.clause, extra.clause, gear.clause, oddMana.clause]) {
       const e = read(text, env);
       if (e) return e;
       for (const k of Object.keys(env)) delete env[k];

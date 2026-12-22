@@ -535,5 +535,5 @@ export function makeWays(tools) {
     return true;
   }
 
-  return { prepare, keyword, line, finish, spellText, condition: wayCondition, each: wayEach, amount: wayAmount, event: wayEvent, clause: wayClause, effects: wayEffects };
+  return { payOne, prepare, keyword, line, finish, spellText, condition: wayCondition, each: wayEach, amount: wayAmount, event: wayEvent, clause: wayClause, effects: wayEffects };
 }

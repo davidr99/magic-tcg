@@ -227,7 +227,7 @@ export function costChoices(state: GameState, player: PlayerId, cost: AbilityCos
 
 /** Abilities that just make mana resolve at once and never give a reason to stop and wait. */
 export function isManaAbility(a: ActivatedAbility): boolean {
-  return (a.effects[0]?.kind === 'addMana' || a.effects[0]?.kind === 'manaChoice') && !a.targets?.length && a.cost.loyalty === undefined;
+  return (a.makesMana || a.effects[0]?.kind === 'addMana' || a.effects[0]?.kind === 'manaChoice') && !a.targets?.length && a.cost.loyalty === undefined;
 }
 
 /** The permanents whose tapping costs the least mana. */
@@ -453,6 +453,16 @@ function costsAt(state: GameState, player: PlayerId, permId: string, ability: Ac
   if (ability.cost.counterX) {
     if (!canPayMana(state, player, mana, exclude)) return [];
     return Array.from({ length: Math.min(30, countersOn(findPermanent(state, permId)?.perm, ability.cost.counterX)) }, (_, i) => ({ x: i + 1, mana }));
+  }
+  if (ability.cost.lifeX || ability.cost.take?.some((t) => t.x)) {
+    // X is how much life is paid, or how many are used up; the same X may be in the mana cost.
+    const out: { x?: number; mana: string }[] = [];
+    for (let x = 0; x <= 30; x++) {
+      const price = hasX(mana) ? costWithX(mana, x) : mana;
+      if (abilityCostPayable(state, player, ability.cost, permId, price, x) && canPayMana(state, player, price, exclude)) out.push({ x, mana: price });
+      else if (x > 0) break;
+    }
+    return out;
   }
   if (hasX(mana)) return xValues(state, player, mana, exclude).map((x) => ({ x, mana: costWithX(mana, x) }));
   return canPayMana(state, player, mana, exclude) ? [{ mana }] : [];

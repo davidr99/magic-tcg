@@ -199,6 +199,9 @@ export function makeR2Costs(t, mana) {
 
   /** "Whenever you tap a land for mana, add one mana of any type that land produced." */
   function tapped(text) {
+    let k;
+    if (/^whenever you tap a permanent for \{c\}, add an additional \{c\}$/.test(text)) return [{ kind: 'tapMana', to: query({}), who: 'you', whenMade: 'C', colors: ['C'] }];
+    if ((k = text.match(/^whenever an? (.+?) is tapped for mana of the chosen color, its controller adds an additional one mana of that color$/))) { const q = noun(k[1]) ?? noun(`${k[1]}s`); return q && !q.ctl ? [{ kind: 'tapMana', to: query(q), who: 'any', whenMade: '$color', colors: ['$color'] }] : null; }
     const m = text.match(/^whenever (?:(you|a player|an opponent) taps? (.+?) for mana(?: while (.+?))?, (?:that player )?|(.+?) is tapped for mana, its controller )adds? (.+)$/);
     if (!m) return null;
     const who = { you: 'you', 'a player': 'any', 'an opponent': 'opp' }[m[1]] ?? 'any';

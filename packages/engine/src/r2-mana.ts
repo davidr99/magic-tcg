@@ -185,7 +185,21 @@ export function sourceWays(state: GameState, player: PlayerId, perm: Permanent, 
   if (single.colors.length) ways.push([single]);
   ways.sort((a, b) => b.length - a.length);
   if (!bonuses.length) return ways;
-  return ways.map((units) => withBonuses(state, player, perm, units, bonuses));
+  const wanted = [...new Set(bonuses.flatMap((b) => (b.st.whenMade && b.st.whenMade !== 'any' ? [b.st.whenMade] : [])))];
+  return (wanted.length ? ways.flatMap((units) => decided(units, wanted)) : ways).map((units) => withBonuses(state, player, perm, units, bonuses));
+}
+
+/** Ways in which it is settled whether mana of the colours that matter is made. */
+function decided(units: ManaUnit[], wanted: Color2[]): ManaUnit[][] {
+  const open = units.findIndex((u) => u.colors.length > 1 || u.colors[0] === 'any');
+  if (open < 0) return [units];
+  const u = units[open]!;
+  const all = (u.colors.includes('any') ? [...ALL, ...(u.colors.includes('C') ? ['C' as const] : [])] : u.colors) as Color2[];
+  const fix = (colors: Color2[]): ManaUnit[] => units.map((x) => (x === u || (u.same && x.same === u.same) ? { ...x, colors } : x));
+  const rest = all.filter((c) => !wanted.includes(c));
+  const out = all.filter((c) => wanted.includes(c)).flatMap((c) => (units.length > 1 && !u.same ? [fix([c])] : decided(fix([c]), wanted)));
+  // More than one mana of free colours: only the first is settled, the others stay free.
+  return [...out, ...(rest.length ? [fix(rest)] : [])];
 }
 
 function withBonuses(state: GameState, player: PlayerId, perm: Permanent, units: ManaUnit[], bonuses: readonly { st: TapMana; source: Permanent }[]): ManaUnit[] {
@@ -193,6 +207,7 @@ function withBonuses(state: GameState, player: PlayerId, perm: Permanent, units:
   const made = units;
   for (const { st, source } of bonuses) {
     if (st.to === 'attached' ? source.attachedTo !== perm.id : !permMatches(state, perm, parseQuery(st.to), source.controller, source.id)) continue;
+    if (st.whenMade && !made.some((u) => u.colors.length === 1 && u.colors[0] === st.whenMade)) continue;
     const ctx = { controller: source.controller, sourceId: source.id };
     if (st.times) {
       const group = (u: ManaUnit, i: number): ManaUnit => (u.colors.length > 1 || u.colors[0] === 'any' ? { ...u, same: `${u.same ?? `d${i}`}` } : u);
@@ -369,7 +384,7 @@ export function manaChoice(state: GameState, ctx: EffectCtx, e: Extract<Effect, 
   const add = (c: Color2, count: number): Effect[] => (count > 0 ? [{ kind: 'addMana', mana: Array<Color2>(count).fill(c), ...(m.only ? { only: m.only } : {}), ...(m.rider ? { rider: m.rider } : {}), ...(e.keep ? { keep: true } : {}), ...(e.player ? { player: e.player } : {}) }] : []);
   const [first, ...others] = colors;
   if (!others.length) return add(first!, n);
-  if (!m.each || n === 1) return [{ kind: 'choose', prompt: `Add ${n === 1 ? 'one mana' : `${n} mana`} of which colour?`, options: colors.map((c) => ({ text: `{${c}}`.repeat(Math.min(n, 5)) + (n > 5 ? ` (${n})` : ''), effects: add(c, n) })) }];
+  if (!m.each || n === 1) return [{ kind: 'choose', ...(e.player ? { who: e.player } : {}), prompt: `Add ${n === 1 ? 'one mana' : `${n} mana`} of which colour?`, options: colors.map((c) => ({ text: `{${c}}`.repeat(Math.min(n, 5)) + (n > 5 ? ` (${n})` : ''), effects: add(c, n) })) }];
   const { from: _from, per: _per, ...plain } = m;
   return [{
     kind: 'choose', prompt: `Add ${n} mana in any combination of ${colors.map((c) => `{${c}}`).join(' ')}: how much {${first}}?`,

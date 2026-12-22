@@ -32,7 +32,7 @@ const KEYWORDS = {
 const GRANTABLE = new Set(Object.keys(KEYWORDS).filter((k) => !['flash', 'prowess', 'changeling'].includes(k)));
 const ABILITY_WORDS = 'landfall|raid|morbid|ferocious|constellation|battalion|magecraft|alliance|spell mastery|threshold|metalcraft|hellbent|fateful hour|eerie|enrage|channel|heroic|pack tactics|formidable|lieutenant|undergrowth|coven|flurry|valiant|survival|celebration|revolt|delirium|corrupted|adamant|converge';
 
-const COUNTERS = 'charge|oil|time|age|spore|fade|verse|quest|storage|loyalty|page|study|ice|depletion|arrow|lore|brick|blood|growth|hatchling|ki|mining|velocity|level|omen|night|dream|fuse|gold|shield|tide|wind|wish|doom|infection|strife|treasure|feather|pressure|coin|bait|plot|incarnation|soul|petrification|vitality|divinity|eon|egg|rust|corpse|music|scream|matrix|awakening|credit|foreshadow|landmark|slumber|task|rally|judgment|flood|burden|chorus|film|ingredient|book|point';
+const COUNTERS = 'charge|oil|time|age|spore|fade|verse|quest|storage|loyalty|page|study|ice|depletion|arrow|lore|brick|blood|growth|hatchling|ki|mining|velocity|level|omen|night|dream|fuse|gold|shield|tide|wind|wish|doom|infection|strife|treasure|feather|pressure|coin|bait|plot|incarnation|soul|petrification|vitality|divinity|eon|egg|rust|corpse|music|scream|matrix|awakening|credit|foreshadow|landmark|slumber|task|rally|judgment|flood|burden|chorus|film|ingredient|book|point|stash|nest|component|unlock';
 const query = (o) => `q:${JSON.stringify(o)}`;
 
 /** Build a parser that knows every creature, artifact, land... subtype in the card pool. */
@@ -1014,7 +1014,8 @@ export function makeParser(subtypes) {
         cost.sac = { q: query({ ...q, ctl: 'you' }), count: m[1] === 'another' ? 1 : num(m[2]) };
       } else if (!A.cost(p, cost) && !zones.costPart(p, cost) && !R2.cost(p, cost)) return null;
     }
-    if (['sac', 'discard', 'tapOther', 'bounce', 'exileGy', 'counterFrom', 'crew'].filter((k) => cost[k]).length > 1) return null;
+    if (cost.fromHand) { delete cost.fromHand; zone = 'hand'; }
+    if (['sac', 'discard', 'tapOther', 'bounce', 'exileGy', 'counterFrom', 'crew', 'take'].filter((k) => cost[k]).length > 1) return null;
     return { cost, zone };
   }
 
@@ -1067,7 +1068,7 @@ export function makeParser(subtypes) {
     if (c.zone && (flags.once || flags.times || flags.onceEver || ['counter', 'counterX', 'addCounter', 'bounceSelf', 'exileHere', 'sacrifice'].some((k) => c.cost[k]))) return null;
     if (!c.zone && /^return ~ from your graveyard to /.test(body) && !c.cost.tap && !c.cost.sacrifice) c.zone = 'graveyard';
     if (price) Object.assign(flags, price.flags);
-    if (late && !price) return /^(?:add |choose a color\. add |for each color among )/.test(body) ? R2.mana(body, c, flags, base) : null;
+    if (late && !price) return /\badds? |unspent mana/.test(body) ? R2.mana(body, c, flags, base) : null;
     const mana = manaOf(body);
     if (/^add /.test(body) && !mana && !c.zone && !flags.sorcery && !flags.any) {
       const [first, ...tail] = body.split('. ');
@@ -1576,7 +1577,7 @@ export function makeParser(subtypes) {
     return e?.length === 1 && !e[0].per && ['damage', 'pump', 'addCounters', 'draw', 'gainLife', 'loseLife', 'mill', 'createTokens', 'namedToken', 'copyToken'].includes(e[0].kind) && !(e[0].kind === 'pump' && e[0].keywords) ? [{ ...e[0], per }] : null;
   };
   const zones = makeZones({ num, query, N, COUNTERS, COLORS, singular, noun, obj, player, addTarget, amount, each, clause, parseSentence, effects, condition, sentence, keywordList, scaled, selfName: () => parser.cardName });
-  const R2 = makeR2Mana({ noun, num, N, amount, each, condition, effects: (t, e) => effects(t, e), trigger, singular, A, keywordList, pretty, query, player, statics: (l, b) => statics(l, b), castLine: (l, d, b) => ways.line(l, d, b, {}, () => undefined), obj, costOf, eventOf, nested, activated, clause, staticLine: (l, b) => { const d = {}; return fixed.line(l, [], b, d) ? d.static : null; } });
+  const R2 = makeR2Mana({ noun, num, N, amount, each, condition, effects: (t, e) => effects(t, e), trigger, singular, A, keywordList, pretty, query, player, statics: (l, b) => statics(l, b), castLine: (l, d, b) => ways.line(l, d, b, {}, () => undefined), obj, costOf, payOne: (p) => ways.payOne(p), eventOf, nested, activated, clause, staticLine: (l, b) => { const d = {}; return fixed.line(l, [], b, d) ? d.static : null; } });
   const parser = { convert, noun, effects, statics, rejected: null, part: null, cardName: '' };
   parser.convert = R2.wrap(convert, parser);
   return parser;

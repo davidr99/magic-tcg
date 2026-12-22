@@ -126,7 +126,7 @@ function abilityApplies(state: GameState, st: AbilityLess, source: Permanent, co
   if (st.equip && ability.name !== 'Equip') return false;
   if (st.word && (st.word === 'unlock' ? ability.effects[0]?.kind !== 'unlock' : ability.word !== st.word)) return false;
   if (st.named && !(ability.name ?? '').toLowerCase().startsWith(st.named)) return false;
-  if (st.noMana && (ability.effects[0]?.kind === 'addMana' || ability.effects[0]?.kind === 'manaChoice')) return false;
+  if (st.noMana && (ability.makesMana || ability.effects[0]?.kind === 'addMana' || ability.effects[0]?.kind === 'manaChoice')) return false;
   if (st.whoseTurn && (st.whoseTurn === 'own') !== (state.activePlayer === player)) return false;
   if ((st.zone ?? 'battlefield') !== (ability.zone ?? 'battlefield')) return st.zone === 'any';
   if (st.zone && st.zone !== 'any') return cardInZoneMatches(defOf(state, id), parseQuery(st.q));

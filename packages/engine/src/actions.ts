@@ -96,7 +96,7 @@ const VALID_EFFECTS = new Set([
   'edict', 'attach', 'gainControl', 'regenerate', 'addMana', 'manaChoice', 'may', 'cond', 'delay', 'shuffle', 'fog', 'prevent', 'named', 'energy', 'monarch', 'impulse', 'animate', 'copyToken', 'handPick', 'extraTurn', 'emblem', 'loseGame', 'setLife',
   'transform', 'flickerBack', 'setDay', 'mark', 'unlock',
   'unless', 'forPlayers', 'choose', 'reflex', 'removeFromCombat', 'skipUntap', 'provoke', 'cantBlockMe',
-  'emptyMana', 'giveAway', 'spellEnters', 'noteResolved',
+  'emptyMana', 'doubleMana', 'tapExtra', 'giveAway', 'spellEnters', 'noteResolved',
   'speed', 'ringTempts', 'ringTempted', 'saddle', 'crewed', 'attachThese', 'unattach',
   'doubleCounters', 'moveCounters', 'removeCounters', 'playerCounters', 'proliferate', 'populate', 'amass', 'bolster', 'explore', 'connive', 'incubate', 'divide',
   'cumulative', 'become', 'switchPT', 'basePT', 'roleToken', 'payX', 'nameChoice',
@@ -762,8 +762,10 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       if (isManaAbility(ability) || isSpecialAction(ability)) {
         // Mana abilities do not use the stack.
         if (sacrificed?.to === 'graveyard' && def.cardTypes.includes('creature')) runDiesTrigger(state, sacrificed.controller, action.permanent, def, events);
-        runEffects(state, { controller: player, sourceId: action.permanent, targets: [], ...(paid.x !== undefined ? { x: paid.x } : {}), ...(pay.length ? { paid: pay } : {}) }, ability.effects, 'none', events, 'ability');
-        if (perm && cost.tap && isManaAbility(ability)) tappedByHand(state, player, perm, ability, events);
+        // Mana whose colour or amount is still to be settled is counted as it is made.
+        const later = !!perm && !!cost.tap && isManaAbility(ability) && ability.effects[0]?.kind !== 'addMana';
+        runEffects(state, { controller: player, sourceId: action.permanent, targets: [], ...(paid.x !== undefined ? { x: paid.x } : {}), ...(pay.length ? { paid: pay } : {}), ...(later ? { made: [] } : {}) }, later ? [...ability.effects, { kind: 'tapExtra' }] : ability.effects, 'none', events, 'ability');
+        if (perm && cost.tap && !later && isManaAbility(ability)) tappedByHand(state, player, perm, ability, events);
         settle(state, events);
         return;
       }
