@@ -4,7 +4,7 @@ import './styles.css';
 import { CURATED_IDS } from '@magic-tcg/cards';
 import { catalogueSetName, getCatalogueEntry, getDef, rarityLabel } from './cards';
 import { connect, getState, update, useAppState, type AppState } from './store';
-import { FullCard, ManaCost } from './components/CardView';
+import { FullCard, ManaCost, OtherParts } from './components/CardView';
 import { Game } from './components/Game';
 import { Home } from './components/Home';
 import { Lobby } from './components/Lobby';
@@ -32,7 +32,7 @@ function Inspector({ s }: { s: AppState }) {
   const def = getDef(ins.cardId, defs);
   const cat = def ? undefined : getCatalogueEntry(ins.cardId);
   if (!def && !cat) return null;
-  const owned = s.profile.collection[ins.cardId] ?? 0;
+  const owned = s.profile.collection[def?.faceOf ?? ins.cardId] ?? 0;
   const body = (
     <div class="inspector-inner">
       <FullCard cardId={ins.cardId} extraDefs={defs} />
@@ -43,6 +43,7 @@ function Inspector({ s }: { s: AppState }) {
             <div>{def.typeLine}</div>
             {def.oracleText && <div class="inspector-rules">{def.oracleText}</div>}
             {def.power !== undefined && <div><b>{def.power}</b> / {def.toughness}</div>}
+            <OtherParts def={def} extraDefs={defs} textClass="inspector-rules" />
             {!def.isToken && <div>Owned: <b>{owned}</b></div>}
             {def.isToken ? <div class="muted">Token creature</div> : <div class="good">Playable in decks</div>}
           </>

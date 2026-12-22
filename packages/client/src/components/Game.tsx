@@ -5,7 +5,7 @@ import type { ServerMessage } from '@magic-tcg/protocol';
 import { KEYWORD_LABELS, STEP_LABELS, cardName, cardImageUrl, getDef } from '../cards';
 import { actionsFor, matching, nextTargets, waysOf, wayLabel, type CardAction } from '../choices';
 import { act, markChatRead, send, update, type AppState } from '../store';
-import { CardBack, ManaCost, MiniCard } from './CardView';
+import { CardBack, ManaCost, MiniCard, OtherParts } from './CardView';
 import { Chat } from './Chat';
 import { Modal } from './Modal';
 import { ChoicePrompt, EndSummary, SetupPanel } from './Prompts';
@@ -47,6 +47,12 @@ function PlayerBar({ side, playerId, name, mine, active, away, targetable, onCli
   );
 }
 
+/** Class level, solved, prepared. */
+function markLabels(perm: PermanentView): string[] {
+  const m = perm.marks ?? {};
+  return [...(m.classLevel ? [`Level ${m.classLevel}`] : []), ...(m.solved ? ['Solved'] : []), ...(m.prepared ? ['Prepared'] : [])];
+}
+
 function BattlefieldCard({ perm, defs, fx, selected, targetable, attackPickable, blockerPickable, attacking, blocking, selectedAsBlocker, onClick, small }: {
   perm: PermanentView; defs: Record<string, import('@magic-tcg/engine').CardDef>; fx: AppState['fx'];
   selected?: boolean; targetable?: boolean; attackPickable?: boolean; blockerPickable?: boolean;
@@ -79,6 +85,7 @@ function BattlefieldCard({ perm, defs, fx, selected, targetable, attackPickable,
       {perm.plus1Counters > 0 && <span class="counter-badge" title={`${perm.plus1Counters} +1/+1 counter${perm.plus1Counters === 1 ? '' : 's'}`}>+{perm.plus1Counters}</span>}
       {perm.plus1Counters < 0 && <span class="counter-badge" title={`${-perm.plus1Counters} -1/-1 counters`}>{perm.plus1Counters}</span>}
       {!perm.plus1Counters && perm.counters && Object.entries(perm.counters).filter(([name, n]) => n > 0 && !(name === 'loyalty' && perm.loyalty !== undefined)).slice(0, 1).map(([name, n]) => <span key={name} class="counter-badge" title={`${n} ${name} counter${n === 1 ? '' : 's'}`}>{n} {name}</span>)}
+      {!perm.plus1Counters && !Object.values(perm.counters ?? {}).some((n) => n > 0) && markLabels(perm).slice(0, 1).map((x) => <span key={x} class="counter-badge" title={x}>{x}</span>)}
       {perm.summoningSick && isCreature && !isLand && !perm.keywords.includes('haste') && <span class="sick-badge" title="Summoning sickness: cannot attack or use tap abilities yet">zZ</span>}
       {shortKws.length > 0 && <span class="kw-badges">{shortKws.map((k) => <span key={k} class="kw-chip" title={k}>{k}</span>)}</span>}
       {attacking && <span class="combat-badge attack">ATTACKING</span>}
@@ -380,7 +387,7 @@ export function Game({ s }: { s: AppState }) {
 
         <div class="center-bar">
           <div class="turn-info">
-            <div class="turn-num">{v.phase === 'setup' ? 'Setup' : `Turn ${v.turn}`}</div>
+            <div class="turn-num">{v.phase === 'setup' ? 'Setup' : `Turn ${v.turn}${v.day ? ` · ${v.day === 'day' ? 'Day' : 'Night'}` : ''}`}</div>
             <div class={`whose ${isActive && v.phase === 'play' ? 'you' : ''}`}>{v.phase === 'play' ? (isActive ? 'Your turn' : `${meta.opponentName}'s turn`) : ''}</div>
             <div class="step-name">{v.phase === 'play' ? (STEP_LABELS[v.step] ?? v.step) : ''}</div>
           </div>
@@ -528,6 +535,7 @@ export function Game({ s }: { s: AppState }) {
             <div class="pop-title">{selectedCardDef?.name ?? cardName(selectedCardId, v.defs)} <ManaCost cost={selectedCardDef?.manaCost} size={14} /></div>
             {selectedCardDef?.cardTypes.includes('creature') && <div class="muted small">{selectedCardDef.power}/{selectedCardDef.toughness} · {selectedCardDef.typeLine}</div>}
             {selectedCardDef?.oracleText && <div class="pop-rules">{selectedCardDef.oracleText}</div>}
+            <OtherParts def={selectedCardDef} extraDefs={v.defs} textClass="pop-rules" />
             {!way && ways.map((w) => (
               <button type="button" key={w.key} class="primary" disabled={s.busy} onClick={() => pickWay(sel.id, w.key)}>{wayLabel(w.actions[0]!, selectedCardDef)}</button>
             ))}
@@ -613,13 +621,15 @@ function PermanentPanel({ perm, defs, legal, v, busy, onClose, onInspect, onWay 
           {perm.damage > 0 && <span class="bad">Damage marked: <b>{perm.damage}</b></span>}
           {perm.plus1Counters !== 0 && <span>{perm.plus1Counters > 0 ? '+1/+1' : '-1/-1'} counters: <b>{Math.abs(perm.plus1Counters)}</b></span>}
           {Object.entries(perm.counters ?? {}).filter(([name, n]) => n > 0 && !(name === 'loyalty' && perm.loyalty !== undefined)).map(([name, n]) => <span key={name}>{name} counters: <b>{n}</b></span>)}
+          {markLabels(perm).map((x) => <span key={x}><b>{x}</b></span>)}
           <span>Status: <b>{perm.tapped ? 'Tapped' : 'Untapped'}</b>{perm.summoningSick && def?.cardTypes.includes('creature') ? ' · summoning sick' : ''}</span>
           <span class="muted small">{def?.typeLine}</span>
           {perm.attachedTo && <span class="muted small">Attached to: {getDef(v.players.p1.battlefield.concat(v.players.p2.battlefield).find((x) => x.id === perm.attachedTo)?.cardId ?? '', defs)?.name ?? 'a permanent'}</span>}
         </div>
         {def?.oracleText && <p class="pp-rules">{def.oracleText}</p>}
+        <OtherParts def={def} extraDefs={defs} textClass="pp-rules" />
         {keywords.length > 0 && <div class="pp-keywords">{keywords.map((k) => <span class="kw-chip" key={k}>{KEYWORD_LABELS[k] ?? k}</span>)}</div>}
-        {def?.activated && def.activated.length > 0 && (
+        {((def?.activated && def.activated.length > 0) || ways.length > 0) && (
           <section>
             <h3>Abilities</h3>
             {ways.length === 0 && <p class="muted small">{perm.loyalty !== undefined ? 'Use one loyalty ability each turn, in your own main phase.' : perm.tapped ? 'This permanent is tapped.' : 'No ability can be activated right now.'}</p>}

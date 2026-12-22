@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'preact/hooks';
 import type { CardDef } from '@magic-tcg/engine';
 import {
   CARD_BACK_URL, KEYWORD_LABELS, assetUrl, cardFallbackImageUrl, cardImageUrl, cardProxyAvailable, cardProxyImageUrl, colorClass,
-  getCatalogueEntry, getDef, manaSymbols, pictureId, splitTypeLine, typeLineLabel,
+  getCatalogueEntry, getDef, manaSymbols, otherParts, pictureId, splitTypeLine, typeLineLabel,
 } from '../cards';
 import { getState, update } from '../store';
 
@@ -169,6 +169,21 @@ function stripReminder(text: string): string {
   let out = text || '';
   for (let i = 0; i < 3; i++) out = out.replace(/\([^()]*\)/g, '');
   return out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/** Name, cost and text of the other parts of a card: its back, its Adventure, its prepared spell. */
+export function OtherParts({ def, extraDefs, textClass }: { def: CardDef | undefined; extraDefs?: Record<string, CardDef>; textClass: string }) {
+  return (
+    <>
+      {otherParts(def, extraDefs).map((f) => (
+        <div key={f.id}>
+          <div><b>{f.name}</b> <ManaCost cost={f.castCost ?? f.manaCost} size={14} /></div>
+          <div class="muted small">{f.typeLine}{f.power !== undefined ? ` · ${f.power}/${f.toughness}` : ''}</div>
+          {f.oracleText && <div class={textClass}>{f.oracleText}</div>}
+        </div>
+      ))}
+    </>
+  );
 }
 
 export function FullCard({ cardId, extraDefs }: { cardId: string; extraDefs?: Record<string, CardDef> }) {

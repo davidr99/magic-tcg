@@ -21,6 +21,8 @@ export interface PermanentView {
   counters?: Record<string, number>;
   /** Planeswalkers only. */
   loyalty?: number;
+  /** Class level, solved, prepared. */
+  marks?: Record<string, number>;
   power: number;
   toughness: number;
   keywords: Keyword[];
@@ -90,6 +92,7 @@ export interface PlayerView {
   combat: CombatView | null;
   players: Record<PlayerId, PlayerSideView>;
   pending: ChoiceView | null;
+  day?: 'day' | 'night';
   winner: PlayerId | null;
   endReason: GameState['endReason'];
   /** Definitions for cards referenced by this view (including tokens). */
@@ -131,7 +134,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
         return {
           id: perm.id, cardId: def.id, owner: perm.owner, controller: perm.controller,
           tapped: perm.tapped, summoningSick: perm.summoningSick, enteredTurn: perm.enteredTurn,
-          damage: perm.damage, plus1Counters: perm.plus1Counters, ...(perm.counters ? { counters: { ...perm.counters } } : {}),
+          damage: perm.damage, plus1Counters: perm.plus1Counters, ...(perm.counters ? { counters: { ...perm.counters } } : {}), ...(perm.marks ? { marks: { ...perm.marks } } : {}),
           ...(def.cardTypes.includes('planeswalker') ? { loyalty: loyaltyOf(state, perm) } : {}),
           power: effectivePower(state, perm), toughness: effectiveToughness(state, perm),
           keywords: [...keywordsOf(state, perm)],
@@ -199,6 +202,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
   return {
     viewer, phase: state.phase, turn: state.turn, turnLimit: state.turnLimit,
     activePlayer: state.activePlayer, firstPlayer: state.firstPlayer, priority: state.priority, step: state.step,
+    ...(state.day ? { day: state.day } : {}),
     stack, combat, players, pending, winner: state.winner, endReason: state.endReason, defs,
     lifeTotals: { p1: state.players.p1.life, p2: state.players.p2.life },
   };

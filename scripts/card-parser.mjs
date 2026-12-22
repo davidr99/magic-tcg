@@ -3,6 +3,8 @@
 
 import { makeWalkerRules, maskQuotes, walkerNames } from './parser-walkers.mjs';
 
+import { multipartClause, multipartCondition, multipartEvent, multipartLine } from './parser-multipart-text.mjs';
+
 const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fifteen: 15, twenty: 20 };
 const N = '(a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fifteen|twenty|\\d+)';
 const num = (w) => (/^\d+$/.test(w) ? Number(w) : NUM[w] ?? null);
@@ -277,6 +279,8 @@ export function makeParser(subtypes) {
   function clauseOne(text, env) {
     const s = text.trim().replace(/^then /, '');
     let m;
+    const part = multipartClause(s, env, parser.part, { obj, condition, effects });
+    if (part) return part;
     // --- wrappers -------------------------------------------------------
     if ((m = s.match(/^until end of turn, (.+)$/)) && !/until end of turn/.test(m[1])) return clause(`${m[1]} until end of turn`, env);
     if ((m = s.match(/^(.+?), where x is (.+)$/))) {
@@ -593,6 +597,7 @@ export function makeParser(subtypes) {
     const s = text.trim();
     let m;
     if (/^(?:~|it) was kicked$/.test(s)) return { k: 'kicked' };
+    { const part = multipartCondition(s, { noun, query, num }); if (part) return part; }
     if (/^~ is attacking$/.test(s)) return { k: 'attacking' };
     if ((m = s.match(/^an opponent has (\d+) or less life$/))) return { k: 'oppLife', max: Number(m[1]) };
     if (/^you attacked this turn$/.test(s)) return { k: 'attacked' };
@@ -739,6 +744,8 @@ export function makeParser(subtypes) {
     { const w = walkers.event(text.trim()); if (w) return w; }
     if (/^a creature attacks you$/.test(text.trim())) return [{ on: 'attacks', who: query({ t: ['creature'], ctl: 'opp' }), it: 'subject', atPlayer: true }];
     if (/^a creature attacks you or a planeswalker you control$/.test(text.trim())) return [{ on: 'attacks', who: query({ t: ['creature'], ctl: 'opp' }), it: 'subject' }];
+    const part = multipartEvent(text.trim(), parser.part, { noun, query, eventOf, num });
+    if (part) return part;
     const s = text.trim().replace(/^~ and at least two other creatures attack$/, '~ attacks with two others');
     let m;
     const self = (on, extra = {}) => ({ on, who: 'self', it: 'self', ...extra });
@@ -820,7 +827,7 @@ export function makeParser(subtypes) {
         if (ev.cond) cond = ev.cond;
         const c = text.match(/^if (.+?), (.+)$/);
         if (c) { const c1 = condition(c[1], env); if (!c1) return null; cond = cond ? { k: 'and', all: [cond, c1] } : c1; t = c[2]; }
-        const def = { on: ev.on, ...(ev.who ? { who: ev.who } : {}), ...(ev.player ? { player: ev.player } : {}), ...(ev.nth ? { nth: ev.nth } : {}), ...(ev.walkers ? { walkers: true } : {}), ...(ev.atPlayer ? { atPlayer: true } : {}), ...(cond ? { if: cond } : {}), ...(once ? { once: true } : {}), text: pretty(t, base) };
+        const def = { on: ev.on, ...(ev.who ? { who: ev.who } : {}), ...(ev.player ? { player: ev.player } : {}), ...(ev.nth ? { nth: ev.nth } : {}), ...(ev.walkers ? { walkers: true } : {}), ...(ev.atPlayer ? { atPlayer: true } : {}), ...(ev.chapters ? { chapters: ev.chapters } : {}), ...(ev.attackers ? { attackers: ev.attackers } : {}), ...(cond ? { if: cond } : {}), ...(once ? { once: true } : {}), text: pretty(t, base) };
         if (/^choose one —$/.test(t)) {
           const modes = bullets.map((b) => modeOf(b, () => envFor(ev, base), base));
           if (!modes.length || modes.some((x) => !x)) return null;
@@ -984,6 +991,7 @@ export function makeParser(subtypes) {
     let m;
     const trig = (t) => { (def.triggers ??= []).push(t); return true; };
     if (KEYWORDS[p]) { def.keywords.push(KEYWORDS[p]); return true; }
+    if (multipartLine(p, def, parser.part, { noun, query })) return true;
     if (/^(?:devoid|partner|this spell can't be countered|~ can't be countered)$/.test(p)) { if (/counter/.test(p)) def.keywords.push('uncounterable'); return true; }
     if ((m = p.match(/^protection from ((?:white|blue|black|red|green)(?:(?:,? and from |, from )(?:white|blue|black|red|green))*)$/))) { for (const c of m[1].split(/,? and from |, from /)) def.keywords.push(`pro${COLORS[c]}`); return true; }
     if (p === 'protection from all colors') { def.keywords.push('proW', 'proU', 'proB', 'proR', 'proG'); return true; }
@@ -1087,7 +1095,7 @@ export function makeParser(subtypes) {
     let text = rawText.replace(/\r/g, '').replace(/−/g, '-').replace(/’/g, "'");
     const names = [card.name, ...(meta.supertypes.includes('legendary') ? [card.name.split(',')[0], card.name.split(' of ')[0], card.name.split(' the ')[0]] : [])];
     for (const n of [...new Set(names)].sort((a, b) => b.length - a.length)) text = text.replace(new RegExp(`(?<![A-Za-z])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z])`, 'g'), '~');
-    text = text.toLowerCase().replace(/\bthis (?:creature|artifact|land|enchantment|aura|equipment|permanent|card|vehicle|spacecraft|saga|token)\b/g, '~').replace(/[ \t]+/g, ' ').replace(/ +([.,])/g, '$1').replace(/\benters the battlefield\b/g, 'enters');
+    text = text.toLowerCase().replace(/\bthis (?:creature|artifact|land|enchantment|aura|equipment|permanent|card|vehicle|spacecraft|saga|class|case|room|token)\b/g, '~').replace(/[ \t]+/g, ' ').replace(/ +([.,])/g, '$1').replace(/\benters the battlefield\b/g, 'enters');
     if (quotes) base.quotes = quotes.map((raw) => ({ raw, low: raw.toLowerCase().replace(/−/g, '-').replace(/’/g, "'").replace(/\bthis (?:emblem|token|creature)\b/g, '~').replace(/\benters the battlefield\b/g, 'enters') }));
     if (spell) text = text.replace(/\bthis spell deals\b/g, '~ deals').replace(/\bthis spell was kicked\b/g, '~ was kicked');
     const lines = text.split('\n').map((l) => l.trim().replace(new RegExp(`^(?:${ABILITY_WORDS}) — `), '')).filter((l) => l && l !== '.');
@@ -1151,6 +1159,7 @@ export function makeParser(subtypes) {
       }
       // Permanents.
       if (/^~ enters tapped$/.test(bare)) { def.entersTapped = true; continue; }
+      if (multipartLine(bare, def, parser.part, { noun, query })) continue;
       if ((m = bare.match(/^~ enters tapped unless (.+)$/))) {
         const c = condition(m[1], {}) ?? (/^you control an? /.test(m[1]) && / or an? /.test(m[1]) ? condition(m[1].replace(/ or an? /, ' or '), {}) : null);
         if (!c) return null;
@@ -1232,6 +1241,6 @@ export function makeParser(subtypes) {
   }
 
   const walkers = makeWalkerRules({ noun, clause, parseSentence, effects, obj, player, statics, trigger, activated, condition, amount, token, addTarget, query, snapshot, restore, singular, pretty, sentence, keywordList, COUNTERS });
-  const parser = { convert, noun, effects, statics, rejected: null };
+  const parser = { convert, noun, effects, statics, rejected: null, part: null };
   return parser;
 }

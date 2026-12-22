@@ -12,13 +12,25 @@ const known = new WeakMap<CardDef, boolean>();
 export function needsSim(def: CardDef): boolean {
   let v = known.get(def);
   if (v === undefined) {
-    v = !!(def.triggers || def.cast || def.entersCounters || def.loyalty !== undefined) || /"q:|"kind":"(?:bonus|costLess|control|named|cond|may|per|animate|emblem|setLife|loseGame)"|"per":/.test(JSON.stringify([def.targets, def.spellEffects, def.static, def.activated]));
+    v = !!(def.triggers || def.cast || def.entersCounters || def.loyalty !== undefined || def.faces || def.faceOf) || /"q:|"kind":"(?:bonus|costLess|control|named|cond|may|per|animate|emblem|setLife|loseGame)"|"per":/.test(JSON.stringify([def.targets, def.spellEffects, def.static, def.activated]));
     known.set(def, v);
   }
   return v;
 }
 
 function permValue(state: GameState, perm: Permanent, lasting: boolean): number {
+  return baseValue(state, perm, lasting) + progress(state, perm);
+}
+
+/** What levels, a solved Case, a prepared spell and unread chapters are worth. */
+function progress(state: GameState, perm: Permanent): number {
+  const { marks, counters } = perm;
+  const last = defOf(state, perm.id).saga?.last;
+  return (marks?.classLevel ?? 0) * 1.2 + (marks?.solved ? 2.5 : 0) + (marks?.prepared ? 1.8 : 0) + Math.min(counters?.level ?? 0, 12) * 0.7
+    + (last ? (last - (counters?.lore ?? 0)) * 0.8 : 0);
+}
+
+function baseValue(state: GameState, perm: Permanent, lasting: boolean): number {
   const def = defOf(state, perm.id);
   if (def.cardTypes.includes('planeswalker')) return walkerValue(state, perm);
   if (def.cardTypes.includes('creature') && !(lasting && perm.animatedFrom)) {

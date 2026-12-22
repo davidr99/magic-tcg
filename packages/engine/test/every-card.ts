@@ -16,6 +16,7 @@ const VANILLA = [card('Grizzly Bears'), card('Divination'), card('Lightning Bolt
 
 function put(s: GameState, def: CardDef): string {
   s.cardDefs[def.id] ??= def;
+  if (def.faceOf) s.cardDefs[def.faceOf] ??= ALL_CARDS.find((c) => c.id === def.faceOf)!;
   const id = `c${s.nextInstance++}`;
   s.cardOf[id] = def.id;
   return id;
@@ -143,7 +144,8 @@ export function exercise(def: CardDef): string[] {
   attempt('definition', () => { const v = validateCardDef(def); const list = Array.isArray(v) ? v : (v as { errors?: string[] }).errors ?? []; if (list.length) throw new Error(list.join('; ')); });
 
   // Casting or playing it, every way the engine offers (one target set per way).
-  for (const yes of [true, false]) attempt('play', () => {
+  // Other faces are played through their card, so on their own only their abilities are tried.
+  for (const yes of def.faceOf ? [] : [true, false]) attempt('play', () => {
     let s = world(def);
     if (def.cast?.alt?.if) s.turnFacts = { damaged: ['p2'] };
     s = setTurn(s, def, wantsStack(def.targets) || (wantsStack(def.cast?.modes) && isSpell(def)));
@@ -151,8 +153,8 @@ export function exercise(def: CardDef): string[] {
     s.players.p1.hand.push(id);
     const ways = new Map<string, Action>();
     for (const a of getLegalActions(s, 'p1')) {
-      if (a.type === 'playLand' && a.card === id) ways.set('land', a);
-      if (a.type === 'castSpell' && a.card === id) ways.set(JSON.stringify([a.modes, a.kicked, Math.min(a.x ?? 0, 3), !!a.targets?.length]), a);
+      if (a.type === 'playLand' && a.card === id) ways.set(`land ${a.face ?? 0}`, a);
+      if (a.type === 'castSpell' && a.card === id) ways.set(JSON.stringify([a.modes, a.kicked, Math.min(a.x ?? 0, 3), !!a.targets?.length, ...(a.face ? [`face ${a.face}`] : [])]), a);
     }
     if (ways.size === 0) throw new Error(`cannot be played: ${castBlockReason(s, 'p1', id)}`);
     if (def.cast?.kicker && ![...ways.keys()].some((k) => k.includes('true'))) throw new Error('kicker never offered');
@@ -239,7 +241,7 @@ export function exerciseShard(shard: number, of: number): { tested: number; errs
   ALL_CARDS.forEach((def, i) => {
     if (i % of !== shard) return;
     tested++;
-    errs.push(...exercise(def));
+    errs.push(...exercise(def), ...(def.faces ?? []).flatMap(exercise));
   });
   return { tested, errs };
 }

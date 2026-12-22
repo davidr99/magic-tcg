@@ -8,6 +8,7 @@ import {
 } from './core.js';
 import { drawCards, requestChoice } from './effects.js';
 import { abilityHolders } from './walkers.js';
+import { asItWas, lastDef } from './multipart.js';
 
 /** How far each event list has been read. */
 const cursors = new WeakMap<GameEvent[], number>();
@@ -41,7 +42,7 @@ function occurrences(state: GameState, e: GameEvent): Occurrence[] {
       if (e.attackers.length === 0) return [];
       const out: Occurrence[] = e.attackers.map((id) => ({ on: 'attacks', subject: id, player: e.player }));
       if (e.attackers.length === 1) out.push({ on: 'attacksAlone', subject: e.attackers[0]!, player: e.player });
-      out.push({ on: 'youAttack', player: e.player });
+      out.push({ on: 'youAttack', player: e.player, nth: e.attackers.length });
       return out;
     }
     case 'blocked': {
@@ -68,6 +69,7 @@ function occurrences(state: GameState, e: GameEvent): Occurrence[] {
       if (e.step === 'upkeep') return [{ on: 'upkeep', player: e.player }];
       if (e.step === 'end') return [{ on: 'endStep', player: e.player }];
       if (e.step === 'beginCombat') return [{ on: 'beginCombat', player: e.player }];
+      if (e.step === 'main1') return [{ on: 'main1', player: e.player }];
       return [];
     case 'spellCast': {
       const item = state.stack.find((x) => x.id === e.stackId);
@@ -83,16 +85,26 @@ function occurrences(state: GameState, e: GameEvent): Occurrence[] {
     }
     case 'abilityActivated': return e.loyalty ? [{ on: 'loyaltyAbility', subject: e.permanent, player: e.player }] : [];
     case 'cardDiscarded': return [{ on: 'discard', player: e.player }];
+    case 'transformed': return [{ on: 'transforms', subject: e.permanentId, player: e.player }];
+    case 'dayChanged': return e.from ? [{ on: 'dayChanges', player: state.activePlayer }] : [];
+    case 'countReached':
+      return Array.from({ length: Math.max(0, e.to - e.from) }, (_, i) => ({ on: e.name === 'lore' ? 'chapter' as const : 'levels' as const, subject: e.permanentId, player: e.player, nth: e.from + i + 1 }));
+    case 'doorUnlocked': {
+      const door: Occurrence = { on: 'unlocked', subject: e.permanentId, player: e.player, nth: e.door };
+      return e.full ? [door, { ...door, nth: 3 }] : [door];
+    }
     default: return [];
   }
 }
 
-const PLAYER_EVENTS: TriggerEvent[] = ['upkeep', 'endStep', 'beginCombat', 'cast', 'gainLife', 'draw', 'discard', 'youAttack'];
+const PLAYER_EVENTS: TriggerEvent[] = ['upkeep', 'endStep', 'beginCombat', 'cast', 'gainLife', 'draw', 'discard', 'youAttack', 'main1', 'dayChanges'];
 
 function matches(state: GameState, t: TriggerDef, source: Permanent, o: Occurrence): boolean {
   if (t.on !== o.on || (t.nth !== undefined && t.nth !== o.nth)) return false;
   if (o.walker && !t.walkers) return false;
   if (t.atPlayer && o.subject && state.combat?.targets?.[o.subject]) return false;
+  if (t.attackers && ((o.nth ?? 0) < t.attackers.min || (o.nth ?? 0) > (t.attackers.max ?? Infinity))) return false;
+  if (t.chapters && !t.chapters.includes(o.nth ?? 0)) return false;
   if (PLAYER_EVENTS.includes(t.on)) {
     const want = t.player ?? 'you';
     if (want !== 'any' && (o.player === source.controller) !== (want === 'you')) return false;
@@ -106,7 +118,7 @@ function matches(state: GameState, t: TriggerDef, source: Permanent, o: Occurren
   if (who === 'self') return o.subject === source.id;
   if (who === 'attachedTo') return o.subject === source.attachedTo;
   const perm = findPermanent(state, o.subject)?.perm ?? state.left?.[o.subject]?.perm;
-  return !!perm && permMatches(state, perm, parseQuery(who), source.controller, source.id);
+  return !!perm && asItWas(state, perm.id, () => permMatches(state, perm, parseQuery(who), source.controller, source.id));
 }
 
 /** Read events not seen yet and queue every ability they trigger. */
@@ -147,7 +159,7 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
       if (left && (at >= i || together) && !findPermanent(state, id) && (enteredAt.get(id) ?? -1) <= i) present.push(left);
     }
     for (const src of present) {
-      const def = defOf(state, src.id);
+      const def = lastDef(state, src.id);
       if (!def.triggers) continue;
       def.triggers.forEach((t, idx) => {
         const hits = occs.filter((o) => matches(state, t, src, o));
@@ -162,7 +174,7 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
           queue(state, {
             controller: src.controller, source: src.id, text: t.text ?? `${def.name} trigger`, targets: t.targets ?? [], chosen: [], effects: t.effects,
             ...(t.if ? { if: t.if } : {}), ...(t.upTo ? { upTo: true } : {}), ...(t.modes ? { modes: t.modes } : {}),
-            ...(o.subject ? { subject: o.subject } : {}), subjectPlayer: o.player, ...(o.amount !== undefined ? { amount: o.amount } : {}),
+            ...(o.subject ? { subject: o.subject } : {}), subjectPlayer: o.player, ...(o.amount !== undefined ? { amount: o.amount } : {}), ...(t.on === 'chapter' ? { chapter: true } : {}),
           });
         }
       });
@@ -208,7 +220,7 @@ export function flushTriggers(state: GameState, events: GameEvent[]): boolean {
     if (i < 0) i = q.findIndex((t) => t.controller === state.activePlayer);
     if (i < 0) i = 0;
     const t = q[i]!;
-    const def = defOf(state, t.source);
+    const def = lastDef(state, t.source);
     const colors: readonly Color[] = def.colors;
     if (t.modes) {
       const usable = t.modes.map((m, idx) => ({ m, idx })).filter(({ m }) => (m.targets ?? []).every((k) => targetCandidates(state, t.controller, k, t.source, colors).length > 0));
@@ -248,7 +260,8 @@ export function flushTriggers(state: GameState, events: GameEvent[]): boolean {
       id: `s${state.nextStackId++}`, kind: 'ability', controller: t.controller, card: t.source, targets: t.chosen,
       abilityName: `${def.name}: ${t.text}`, effects: t.if ? [{ kind: 'cond', if: t.if, effects: t.effects }] : t.effects, targetKinds: t.targets,
       ...(t.subject ? { subject: t.subject } : {}), ...(t.subjectPlayer ? { subjectPlayer: t.subjectPlayer } : {}),
-      ...(t.amount !== undefined ? { amount: t.amount } : {}),
+      ...(t.amount !== undefined ? { amount: t.amount } : {}), ...(t.chapter ? { chapter: true } : {}),
+      ...(def.transforms ? { turned: findPermanent(state, t.source)?.perm.turned ?? 0 } : {}),
     };
     state.stack.push(item);
     events.push({ type: 'abilityTriggered', player: t.controller, permanent: t.source, card: def.id, name: item.abilityName!, targets: t.chosen.filter(Boolean) });

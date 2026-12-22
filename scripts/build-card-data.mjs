@@ -8,6 +8,7 @@ import zlib from 'node:zlib';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { makeParser } from './card-parser.mjs';
+import { isMultipart, makeMultipart } from './parser-multipart.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC_DIR = path.join(ROOT, 'packages', 'cards', 'src');
@@ -588,16 +589,25 @@ for (const spec of curatedData.cards) {
 // Auto-converted cards from canonical entries not curated by name.
 const autoCards = [];
 const allSubtypes = new Set();
-for (const c of canonical.values()) if (c.layout === 'normal') for (const st of parseTypeLine(c.type_line).subtypes) allSubtypes.add(st);
+for (const c of canonical.values()) if (c.layout === 'normal' || isMultipart(c)) for (const f of c.card_faces ?? [c]) for (const st of parseTypeLine(f.type_line).subtypes) allSubtypes.add(st);
 const parser = makeParser(allSubtypes);
+const multipart = makeMultipart(parser, { parseTypeLine, computeManaValue, stripReminder });
 /** First line of text that stopped each rejected card, for --rejected. */
 const rejectedLines = [];
 const autoStats = { parsed: 0, creature: 0, spell: 0, land: 0 };
 const autoRejected = { creature: 0, spell: 0, land: 0 };
 for (const [name, c] of canonical) {
   if (curatedNames.has(name)) continue;
-  if (c.layout !== 'normal') continue;
+  if (c.layout !== 'normal' && !isMultipart(c)) continue;
   if (!(c.legalities?.vintage === 'legal' || c.legalities?.legacy === 'legal' || c.legalities?.commander === 'legal')) continue;
+  if (isMultipart(c)) {
+    const def = multipart.convert(c);
+    if (!def) { rejectedLines.push([name, multipart.rejected]); continue; }
+    autoStats.multipart = (autoStats.multipart ?? 0) + 1;
+    autoCards.push(def);
+    byId.get(c.id).entry[5] = 1;
+    continue;
+  }
   const parsed = parseTypeLine(c.type_line);
   const meta = baseMeta(c, parsed);
   // Mana cost must use only supported symbols (no phyrexian, snow or {2/W} hybrid).

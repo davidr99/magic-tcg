@@ -21,4 +21,5 @@ export {
   validateDeclareBlockers as checkDeclareBlockers,
 } from './legal.js';
 export { attackableWalkers, attackedBy, isWalker, loyaltyOf } from './walkers.js';
+export { castWays, faceDef, hasCastFaces, landFaces } from './multipart.js';
 export { nextRandom, seedToRng } from './rng.js';

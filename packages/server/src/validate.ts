@@ -24,15 +24,16 @@ function need(cond: boolean, what: string): asserts cond {
 }
 
 /** X, modes, kicker, flashback and chosen payments. */
-function howFields(a: Obj): { x?: number; modes?: number[]; kicked?: boolean; flashback?: boolean; pay?: string[] } {
+function howFields(a: Obj): { x?: number; modes?: number[]; kicked?: boolean; flashback?: boolean; face?: number; pay?: string[] } {
   need(a.x === undefined || isInt(a.x, 0, 100), 'x');
   need(a.modes === undefined || (Array.isArray(a.modes) && a.modes.length <= 8 && a.modes.every((m) => isInt(m, 0, 20))), 'modes');
   need(a.kicked === undefined || typeof a.kicked === 'boolean', 'kicked');
   need(a.flashback === undefined || typeof a.flashback === 'boolean', 'flashback');
+  need(a.face === undefined || isInt(a.face, 1, 8), 'face');
   need(optStrList(a.pay, 20), 'pay');
   return {
     ...(a.x !== undefined ? { x: a.x as number } : {}), ...(a.modes ? { modes: a.modes as number[] } : {}),
-    ...(a.kicked ? { kicked: true } : {}), ...(a.flashback ? { flashback: true } : {}), ...(a.pay ? { pay: a.pay as string[] } : {}),
+    ...(a.kicked ? { kicked: true } : {}), ...(a.flashback ? { flashback: true } : {}), ...(a.face !== undefined ? { face: a.face as number } : {}), ...(a.pay ? { pay: a.pay as string[] } : {}),
   };
 }
 
@@ -76,7 +77,8 @@ export function validateAction(a: unknown): Action {
       return { type: 'concede' };
     case 'playLand':
       need(isStr(a.card), 'playLand.card');
-      return { type: 'playLand', card: a.card };
+      need(a.face === undefined || isInt(a.face, 1, 8), 'playLand.face');
+      return { type: 'playLand', card: a.card, ...(a.face !== undefined ? { face: a.face as number } : {}) };
     case 'castSpell':
       need(isStr(a.card), 'castSpell.card');
       need(optTargets(a.targets), 'castSpell.targets');

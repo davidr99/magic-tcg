@@ -82,6 +82,12 @@ export type Cond =
   /** The source entered the battlefield this turn. */
   | { k: 'entered' }
   | { k: 'and'; all: Cond[] } | { k: 'or'; any: Cond[] }
+  /** Spells cast last turn: by everyone together at most `max`, or by one player at least `min`. */
+  | { k: 'lastTurnSpells'; min?: number; max?: number }
+  /** Day or night; neither when `is` is left out. */
+  | { k: 'day'; is?: 'day' | 'night' }
+  /** The source has a designation such as "prepared". */
+  | { k: 'mark'; name: string }
   | { k: 'noPlus' } | { k: 'noMinus' } | { k: 'not'; c: Cond };
 
 export type TargetKind =
@@ -142,7 +148,7 @@ export type Effect =
   | { kind: 'counterSpell'; target: 'chosen0'; exile?: boolean }
   | { kind: 'counterUnlessPay'; target: 'chosen0'; amount: number; cost?: string; per?: Amt }
   | { kind: 'returnFromGraveyardToHand'; target: 'chosen0' }
-  | { kind: 'fromGraveyard'; exileIfLeaves?: boolean; target: 'chosen0' | 'chosen1' | 'chosen2' | 'self' | 'subject'; to: 'hand' | 'battlefield' | 'exile' | 'libraryTop' | 'libraryBottom'; tapped?: boolean; counters?: number; ownerControls?: boolean; haste?: boolean }
+  | { kind: 'fromGraveyard'; exileIfLeaves?: boolean; target: 'chosen0' | 'chosen1' | 'chosen2' | 'self' | 'subject'; to: 'hand' | 'battlefield' | 'exile' | 'libraryTop' | 'libraryBottom'; transformed?: boolean; tapped?: boolean; counters?: number; ownerControls?: boolean; haste?: boolean }
   | { kind: 'exileGraveyard'; player: EffectTarget }
   | { kind: 'sacrifice'; target: PermanentEffectTarget }
   | { kind: 'edict'; player: EffectTarget; q: QueryKind; count: number }
@@ -172,6 +178,15 @@ export type Effect =
   /** Exile cards from the top of your library; you may play them until end of turn (or your next turn's end). */
   | { kind: 'impulse'; count: number; next?: boolean }
   | { kind: 'shuffle'; player: EffectTarget }
+  /** Turn a double-faced permanent over (or flip a flip card). */
+  | { kind: 'transform'; target: PermanentEffectTarget }
+  /** Exile the source, then return it to the battlefield transformed. `fromExile`: it was already exiled as a cost. */
+  | { kind: 'flickerBack'; ownerControls?: boolean; fromExile?: boolean }
+  | { kind: 'setDay'; to: 'day' | 'night' }
+  /** Set a designation of the source: class level, solved, prepared. */
+  | { kind: 'mark'; name: string; to: number }
+  /** Unlock a door of the source Room. */
+  | { kind: 'unlock'; door: 1 | 2 }
   | { kind: 'noop' };
 
 export type TriggerEvent =
@@ -179,7 +194,8 @@ export type TriggerEvent =
   | 'combatDamagePlayer' | 'damagePlayer' | 'dealtDamage' | 'upkeep' | 'endStep' | 'beginCombat'
   | 'cast' | 'gainLife' | 'draw' | 'discard' | 'sacrificed'
   /** A loyalty ability of `who` was activated. */
-  | 'loyaltyAbility';
+  | 'loyaltyAbility'
+  | 'main1' | 'transforms' | 'dayChanges' | 'chapter' | 'levels' | 'unlocked';
 
 export interface AbilityMode { text: string; targets?: TargetKind[]; effects: Effect[] }
 
@@ -203,6 +219,10 @@ export interface TriggerDef {
   once?: boolean;
   /** Only the nth time it happens each turn (draws and spells). */
   nth?: number;
+  /** `youAttack`: how many creatures it takes, counted as attackers are declared. */
+  attackers?: { min: number; max?: number };
+  /** Saga chapters this is the ability of. */
+  chapters?: number[];
   text?: string;
 }
 
@@ -234,6 +254,8 @@ export interface AbilityCost {
   /** Remove counters from this permanent ('+1' for +1/+1 counters). */
   counter?: { name: string; count: number };
   energy?: number;
+  /** Craft: exile this and one other matching permanent you control or card from your graveyard. */
+  craft?: QueryKind;
   /** Tap other untapped creatures with this much total power. */
   crew?: number;
   /** A loyalty ability: change this planeswalker's loyalty by this much ('X' removes X). */
@@ -326,6 +348,36 @@ export interface CardDef {
   /** "Enchant X": what an Aura can be attached to is its first target; this marks it as an Aura. */
   ward?: string;
   entersCounters?: { name?: string; count: number; per?: Amt; if?: Cond };
+  /** Other parts of the card, numbered from 1 (this definition is face 0). See multipart.ts. */
+  faces?: CardDef[];
+  /** On a face: the card it belongs to. */
+  faceOf?: string;
+  /** On a face: where it may be cast (or played) from; other faces only appear by transforming and the like. */
+  castFrom?: 'hand' | 'handOnly' | 'graveyard' | 'prepared';
+  /** On a face: what it costs to cast, when that is not its mana cost. */
+  castCost?: string;
+  /** On a face: what this way to cast the card is called. */
+  way?: string;
+  /** On a face: where the card goes once the spell has resolved. */
+  after?: 'adventure' | 'shuffle' | 'exile';
+  /** Split card: only its halves can be cast. */
+  split?: boolean;
+  /** Room: faces are left door, right door, both unlocked, both locked. */
+  room?: boolean;
+  /** Faces that replace this one while it has at least `at[i]` of a counter (class level, level, solved). */
+  stages?: { counter: string; at: number[] };
+  /** Double-faced card that can transform; flip card. */
+  transforms?: boolean;
+  flips?: boolean;
+  saga?: { last: number };
+  daybound?: 'day' | 'night';
+  /** If it is neither day nor night, it becomes day as this enters. */
+  entersDay?: boolean;
+  entersPrepared?: boolean;
+  /** As this land enters you may pay this much life; if you don't, it enters tapped. */
+  entersPay?: number;
+  /** It is exiled instead of being put into a graveyard. */
+  exileInstead?: boolean;
 }
 
 export interface CardInstanceMap {
@@ -378,6 +430,12 @@ export interface Permanent {
   /** The changed card it stays beyond this turn, and until whose turn. */
   lasting?: { card: string; until: PlayerId | 'always' | 'endOfTurn' };
   exileIfLeaves?: boolean;
+  /** Class level, solved, prepared. */
+  marks?: Record<string, number>;
+  /** How often it has transformed. */
+  turned?: number;
+  /** The change to apply again if it turns over while temporarily changed. */
+  animation?: Extract<Effect, { kind: 'animate' }>;
   heldBy?: { aura: string; from: PlayerId };
   /** How it was cast. */
   kicked?: boolean;
@@ -403,7 +461,7 @@ export interface PlayerState {
   energy?: number;
   prevent?: number;
   /** Exiled cards this player may play. */
-  playable?: { id: string; until: number }[];
+  playable?: { id: string; until: number; only?: number }[];
 }
 
 export interface StackItem {
@@ -425,6 +483,12 @@ export interface StackItem {
   kicked?: boolean;
   modes?: number[];
   flashback?: boolean;
+  /** A copy of a spell: it stops existing when it leaves the stack. */
+  copy?: boolean;
+  /** A Saga's chapter ability. */
+  chapter?: boolean;
+  /** How often the source had transformed when this was put on the stack. */
+  turned?: number;
 }
 
 export interface QueuedTrigger {
@@ -440,6 +504,7 @@ export interface QueuedTrigger {
   subject?: string;
   subjectPlayer?: PlayerId;
   amount?: number;
+  chapter?: boolean;
 }
 
 export interface CombatState {
@@ -490,6 +555,9 @@ export interface EffectCtx {
   known?: Record<string, KnownInfo>;
   /** Whose permanents a group effect is limited to. */
   side?: PlayerId;
+  /** Definition of the resolving spell, for its colours. */
+  spellDef?: string;
+  turned?: number;
 }
 
 export interface KnownInfo { controller: PlayerId; power: number; toughness: number; mv: number; counters: number }
@@ -551,7 +619,10 @@ export interface GameState {
   /** Extra turns to take, next first. */
   extraTurns?: PlayerId[];
   /** Last known information about permanents that left this turn. */
-  left?: Record<string, { perm: Permanent; creature?: boolean } & KnownInfo>;
+  left?: Record<string, { perm: Permanent; creature?: boolean; card?: string } & KnownInfo>;
+  day?: 'day' | 'night';
+  /** Spells each player cast last turn. */
+  lastCast?: Partial<Record<PlayerId, number>>;
   /** Things that happened this turn. */
   turnFacts?: { died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[] };
 }
@@ -570,8 +641,8 @@ export type DeckInput = [string[], string[]] | { p1: string[]; p2: string[] };
 export type Action =
   | { type: 'keepHand' }
   | { type: 'mulligan' }
-  | { type: 'playLand'; card: string }
-  | { type: 'castSpell'; card: string; targets?: string[]; x?: number; modes?: number[]; kicked?: boolean; flashback?: boolean; pay?: string[] }
+  | { type: 'playLand'; card: string; face?: number }
+  | { type: 'castSpell'; card: string; targets?: string[]; x?: number; modes?: number[]; kicked?: boolean; flashback?: boolean; face?: number; pay?: string[] }
   | { type: 'activateAbility'; permanent: string; ability: number; targets?: string[]; x?: number; pay?: string[] }
   /** `targets` sends attackers at a planeswalker; the others attack the player. */
   | { type: 'declareAttackers'; attackers: string[]; targets?: Record<string, string> }
@@ -619,6 +690,10 @@ export type GameEvent =
   | { type: 'regenerated'; permanentId: string; card: string; player: PlayerId }
   | { type: 'abilityTriggered'; player: PlayerId; permanent: string; card: string; name: string; targets: string[] }
   | { type: 'emblemCreated'; player: PlayerId; card: string; permanentId: string; text: string }
+  | { type: 'transformed'; player: PlayerId; permanentId: string; card: string }
+  | { type: 'dayChanged'; to: 'day' | 'night'; from?: 'day' | 'night' }
+  | { type: 'countReached'; player: PlayerId; permanentId: string; card: string; name: string; from: number; to: number }
+  | { type: 'doorUnlocked'; player: PlayerId; permanentId: string; card: string; door: number; full?: boolean }
   | { type: 'turnLimitReached' }
   | { type: 'gameEnded'; winner: PlayerId; reason: EndReason };
 
