@@ -8,7 +8,7 @@ import { abilityHolders, namedCounters } from './walkers.js';
 import { multipartCond } from './multipart.js';
 import { factOf } from './turn-facts.js';
 import { checkMore, counterKeywords, evalMore, extraPermMatch, objectId } from './amounts.js';
-import { r2PermMatch } from './r2-amounts.js';
+import { abilityFits, r2PermMatch } from './r2-amounts.js';
 import { keepsKeyword, lastDef } from './layers.js';
 import { hasRule, targetAllowed } from './rules.js';
 
@@ -485,7 +485,7 @@ const counting = new WeakMap<object, boolean>();
 export function perContext<T extends { sourceId?: string }>(to: string, per: Amt | undefined, ctx: T, perm: Permanent): T {
   if (!per || !to.startsWith('q:')) return ctx;
   let other = counting.get(per);
-  if (other === undefined) counting.set(per, other = JSON.stringify(per).includes('\\"oth\\":true'));
+  if (other === undefined) counting.set(per, other = JSON.stringify(per).includes('\\"oth\\":true') || JSON.stringify(per).includes('"n":"own"'));
   return other ? { ...ctx, sourceId: perm.id } : ctx;
 }
 
@@ -830,7 +830,7 @@ export function canPayMana(state: GameState, player: PlayerId, cost: string | nu
 // Targeting
 // ---------------------------------------------------------------------------
 
-function permMatchesKind(state: GameState, perm: Permanent, kind: TargetKind, player: PlayerId, sourceId?: string): boolean {
+export function permMatchesKind(state: GameState, perm: Permanent, kind: TargetKind, player: PlayerId, sourceId?: string): boolean {
   const def = defOf(state, perm.id);
   const types = def.cardTypes;
   const isCreature = types.includes('creature');
@@ -886,7 +886,8 @@ export function targetCandidates(state: GameState, player: PlayerId, kind: Targe
     else if (q.pl === 'opp' && players.includes(opp)) out.push(opp);
     if (q.z === 'stack') {
       for (const item of state.stack) {
-        if (item.kind !== 'spell' || (q.ctl === 'you' && item.controller !== player) || (q.ctl === 'opp' && item.controller === player)) continue;
+        if (q.ab && item.kind === 'ability') { if (abilityFits(state, item, q, player)) out.push(item.id); continue; }
+        if (item.kind !== 'spell' || (q.ab && q.ab !== 'also') || (q.ctl === 'you' && item.controller !== player) || (q.ctl === 'opp' && item.controller === player)) continue;
         if (cardInZoneMatches(defOf(state, item.card), q)) out.push(item.id);
       }
     } else if (q.z === 'gy') {

@@ -108,7 +108,7 @@ export function makeWalkerRules(api) {
       const inner = { ...env, hasX: true, targets: [...env.targets] };
       const effs = parseSentence(m[1], inner);
       const per = effs && effs.length > 1 && !JSON.stringify(m[2]).includes('that') && amount(m[2], { ...env, targets: inner.targets });
-      if (!per || !effs.every((e) => JSON.stringify(e).includes('{"n":"x"}'))) return undefined;
+      if (!per || /"(?:xl|need)\\?"/.test(JSON.stringify(inner.targets)) || !effs.every((e) => JSON.stringify(e).includes('{"n":"x"}'))) return undefined;
       Object.assign(env, inner, { hasX: env.hasX });
       return JSON.parse(JSON.stringify(effs).replaceAll('{"n":"x"}', JSON.stringify(per)));
     }
@@ -328,7 +328,7 @@ export function makeWalkerRules(api) {
     const env = { targets: [], permanent: true, manual: true, cardName: base.cardName, hasX: m[1] === '-x', it: 'self', itKind: 'perm', quotes: base.quotes };
     const effs = effects(body, env);
     if (!effs || env.upTo) return null;
-    if (env.hasX && !JSON.stringify(effs).includes('{"n":"x"}')) return null;
+    if (env.hasX && !JSON.stringify(effs).includes('{"n":"x"}') && !/"(?:xl|need)\\?"/.test(JSON.stringify(env.targets))) return null;
     let name = pretty(body, base);
     for (let i = 0; i < (base.quotes?.length ?? 0); i++) name = name.replace(`⟨${i}⟩`, `"${base.quotes[i].raw}"`);
     return [{ name, cost: { loyalty: m[1] === '-x' ? 'X' : Number(m[1]) }, ...(env.targets.length ? { targets: env.targets } : {}), effects: effs, sorcery: true }];

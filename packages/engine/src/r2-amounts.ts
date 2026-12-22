@@ -2,23 +2,24 @@
 // ascend, suspect, earthbend, airbend, phasing, miracle, dredge, split second, abilities that watch one permanent, and
 // "triggers an additional time". Everything here is plain state; nothing is stored while no such card is in play.
 import type {
-  AfterEffect, CardDef, ChoiceEffect, Color2, Effect, EffectCtx, EntryChoice, GameEvent, GameState, Permanent, PlayerId, Query, R2Effect, R2Op, TargetKind, TriggerDef, TriggerEvent,
+  AfterEffect, CardDef, ChoiceEffect, Color2, Cond, StackItem, Effect, EffectCtx, EntryChoice, GameEvent, GameState, Permanent, PlayerId, Query, R2Effect, R2Op, TargetKind, TriggerDef, TriggerEvent,
 } from './types.js';
-import { checkCond, defOf, effectivePower, effectiveToughness, evalAmt, findPermanent, hasKeyword, isQuery, opponentOf, parseQuery, permMatches, permsMatching, sumStatic } from './core.js';
-import { putCounters } from './amounts.js';
+import { checkCond, defOf, effectivePower, effectiveToughness, evalAmt, findPermanent, hasKeyword, isQuery, keywordsOf, permMatchesKind, opponentOf, parseQuery, permMatches, permsMatching, sumStatic } from './core.js';
+import { objectId, putCounters } from './amounts.js';
+import { FACE_DOWN, turnFaceUp } from './castways.js';
 import {
-  drawCards, movePermToZone, putCardOntoBattlefield, refs, requestChoice, resolvePermanentTargets, resolvePlayerTargets, sacrificePermanent, setPool, tapPerm,
+  attachPermanent, drawCards, movePermToZone, putCardOntoBattlefield, refs, requestChoice, resolvePermanentTargets, resolvePlayerTargets, sacrificePermanent, setPool, tapPerm,
 } from './effects.js';
 import { CREATURE_TYPES } from './creature-types.js';
-import { refreshDerived } from './layers.js';
+import { lastDef, refreshDerived } from './layers.js';
 import { endAnimation } from './walkers.js';
 import { graveyardOf } from './replace.js';
 import { nextRandom } from './rng.js';
-import { hasRule } from './rules.js';
+import { hasRule, protectsFrom } from './rules.js';
 
 const PLAYERS = ['p1', 'p2'] as const;
 export const R2_EFFECTS = [
-  'playMem',
+  'playMem', 'repeat', 'lifeBecomes', 'growOwn', 'attachTo', 'countUse', 'turnOver', 'chooseNumber',
   'exploit', 'keywordDone', 'gainHonor', 'pairUp', 'enlistTap', 'suspect', 'earthbend', 'empowerJace', 'combatMana', 'watchFor', 'airbend', 'phaseOut', 'dredgeDraw', 'endTurn', 'sacrificeAnyNumber',
   'chooseFromSide', 'keepSome',
 ] as const;
@@ -43,6 +44,8 @@ export function partnerOf(state: GameState, perm: Permanent): Permanent | undefi
   return other && other.paired === perm.id && other.controller === perm.controller && isCreature(state, other) && isCreature(state, perm) ? other : undefined;
 }
 
+const readValue = (state: GameState, x: Permanent, of: 'power' | 'toughness' | 'mv'): number => (of === 'power' ? effectivePower(state, x) : of === 'toughness' ? effectiveToughness(state, x) : defOf(state, x.id).manaValue);
+
 /** Fields of a query this file adds. */
 export function r2PermMatch(state: GameState, perm: Permanent, q: Query, player: PlayerId, sourceId: string | undefined, printed: boolean): boolean {
   if (q.any && !q.any.some((x) => permMatches(state, perm, x, player, sourceId, printed))) return false;
@@ -55,6 +58,22 @@ export function r2PermMatch(state: GameState, perm: Permanent, q: Query, player:
     if (!from || !related(from, defOf(state, perm.id), q.kin)) return false;
   }
   if (q.id && !q.id.includes(perm.id)) return false;
+  if (q.nid?.includes(perm.id)) return false;
+  if (q.hostq) { const host = perm.attachedTo ? findPermanent(state, perm.attachedTo)?.perm : undefined; if (!host || !permMatches(state, host, q.hostq, player, sourceId, printed)) return false; }
+  if (q.lim) for (const l of q.lim) {
+    const n = evalAmt(state, l.a, { controller: player, ...(sourceId ? { sourceId } : {}) }, printed), v = readValue(state, perm, l.of);
+    if ((l.cmp !== 'min' && v > n) || (l.cmp !== 'max' && v < n)) return false;
+  }
+  if (q.allc !== undefined && (defOf(state, perm.id).colors.length === 5) !== q.allc) return false;
+  if (q.uneven && effectivePower(state, perm) === effectiveToughness(state, perm)) return false;
+  if (q.tough && effectiveToughness(state, perm) <= effectivePower(state, perm)) return false;
+  if (q.bpow !== undefined && (defOf(state, perm.id).power ?? 0) !== q.bpow) return false;
+  if (q.byme && !(sourceId && state.turnFacts?.hurtBy?.[perm.id]?.includes(sourceId))) return false;
+  if (q.peak) {
+    const { peak, ...rest } = q;
+    const all = PLAYERS.flatMap((p) => state.players[p].battlefield).filter((x) => permMatches(state, x, rest, player, sourceId, printed)).map((x) => readValue(state, x, peak.of));
+    if (readValue(state, perm, peak.of) !== (peak.how === 'max' ? Math.max(...all) : Math.min(...all))) return false;
+  }
   if (q.susp && !perm.marks?.suspected) return false;
   if (q.pair) {
     const me = sourceId ? findPermanent(state, sourceId)?.perm : undefined;
@@ -292,6 +311,43 @@ export function runR2Effect(state: GameState, ctx: EffectCtx, e: R2Effect, remai
       if (landBlock(state, me)) return [];
       return ask(me, { op: 'playLand', id }, { kind: 'yesNo', purpose: 'playLand', prompt: `Play ${nameOf(state, id)}?` });
     }
+    case 'repeat': {
+      const n = Math.min(50, Math.max(0, evalAmt(state, e.times, ctx)));
+      return Array.from({ length: n }, () => e.effects).flat();
+    }
+    case 'lifeBecomes': {
+      const all = resolvePlayerTargets(state, ctx, e.player).map((p) => ({ p, n: evalAmt(state, e.a, { ...ctx, subjectPlayer: p }) }));
+      return all.map(({ p, n }): Effect => ({ kind: 'setLife', player: p === me ? 'you' : 'opponent', amount: n }));
+    }
+    case 'growOwn':
+      for (const perm of targets(e.target)) {
+        const by = e.by ?? 1;
+        const power = e.power ? effectivePower(state, perm) * by : 0, toughness = e.toughness ? effectiveToughness(state, perm) * by : 0;
+        if (power || toughness) (perm.modifiers ??= []).push({ power, toughness, expires: 'endOfTurn' });
+      }
+      return [];
+    case 'attachTo': {
+      const to = targets(e.to)[0];
+      if (to) for (const perm of targets(e.what)) if (perm.attachedTo !== to.id && canAttach(state, perm, to)) attachPermanent(state, perm, to, events);
+      return [];
+    }
+    case 'countUse': {
+      const uses = ((state.turnFacts ??= {}).uses ??= {});
+      const key = `${ctx.sourceId ?? ''}|${e.key}`;
+      uses[key] = (uses[key] ?? 0) + 1;
+      return [];
+    }
+    case 'turnOver':
+      for (const perm of targets(e.target)) {
+        if (!e.up) { turnFaceDown(state, perm); continue; }
+        const real = perm.trueCard ? state.cardDefs[perm.trueCard] : undefined;
+        // A face-down instant or sorcery card is only revealed.
+        if (real && real.cardTypes.some((t) => t === 'instant' || t === 'sorcery')) { events.push({ type: 'cardsRevealed', player: perm.controller, cards: [real.id] }); continue; }
+        turnFaceUp(state, perm, events);
+      }
+      return [];
+    case 'chooseNumber':
+      return ask(me, { op: 'number', min: e.min, effects: e.effects }, { kind: 'option', purpose: 'number', prompt: e.prompt, options: Array.from({ length: e.max - e.min + 1 }, (_, i) => String(e.min + i)) });
     case 'sacrificeAnyNumber': {
       const p = resolvePlayerTargets(state, ctx, e.player ?? 'you')[0];
       if (!p) return [];
@@ -338,6 +394,9 @@ export function answerR2Choice(state: GameState, ctx: EffectCtx, effect: ChoiceE
       if (x && isR2Entry(op.what)) resolveR2Entry(state, x, op.what, answer, events);
       return [];
     }
+    case 'number':
+      ctx.amount = op.min + answer.option;
+      return op.effects;
     case 'playLand': {
       const owner = PLAYERS.find((p) => state.players[p].exile.includes(op.id));
       if (!answer.yes || !owner) return [];
@@ -595,12 +654,46 @@ export function bindX(kinds: readonly TargetKind[], x: number | undefined): Targ
 export function bindLimits(state: GameState, ctx: EffectCtx, e: Effect): Effect {
   let out: Record<string, unknown> | null = null;
   for (const [key, v] of Object.entries(e)) {
-    if (typeof v !== 'string' || !isQuery(v) || !v.includes('"lim"')) continue;
-    const { lim, ...q } = parseQuery(v);
+    if (typeof v !== 'string' || !isQuery(v) || !/"(?:lim|like|rest)"/.test(v)) continue;
+    const { lim, like, rest, ...q } = parseQuery(v);
+    if (rest) q.any = [...(q.any ?? []), { nid: ctx.mem ?? [] }];
+    if (like) q.any = [likeness(state, ctx, like)];
     for (const l of lim ?? []) bound(q, l.of, l.cmp, evalAmt(state, l.a, ctx));
     (out ??= { ...e })[key] = `q:${JSON.stringify(q)}`;
   }
   return (out ?? e) as Effect;
+}
+
+/** What shares its name, a colour, its mana value or a creature type with an object, or is that object. */
+function likeness(state: GameState, ctx: EffectCtx, like: NonNullable<Query['like']>): Query {
+  const id = like.as === 'paid' ? ctx.paid?.[0] : objectId(state, ctx, like.as);
+  if (!id || !state.cardOf[id]) return { id: [] };
+  const def = lastDef(state, id);
+  const down = !!(findPermanent(state, id)?.perm ?? state.left?.[id]?.perm)?.faceDown;
+  const same: Query = like.of === 'name' ? (down ? { id: [] } : { name: [def.name] }) : like.of === 'mv' ? { mvmin: def.manaValue, mvmax: def.manaValue } : like.of === 'color' ? { c: def.colors } : { st: def.keywords.includes('changeling') ? CREATURE_TYPES : def.subtypes.filter((t) => CREATURE_TYPES.includes(t)) };
+  if (like.of === 'color' && !def.colors.length) return { id: [id] };
+  return { any: [{ id: [id] }, same] };
+}
+
+/** Can an Aura or Equipment be attached to it? */
+function canAttach(state: GameState, perm: Permanent, to: Permanent): boolean {
+  const def = defOf(state, perm.id);
+  if (perm.id === to.id || protectsFrom(keywordsOf(state, to), def.colors, def)) return false;
+  if (def.subtypes.includes('Equipment')) return isCreature(state, to) && !isCreature(state, perm);
+  const kind = def.targets?.find((t) => t.for === 'spell')?.kind;
+  return !!kind && permMatchesKind(state, to, kind, perm.controller, perm.id);
+}
+
+/** Turn a permanent face down: a 2/2 creature without a name, colours or abilities. */
+function turnFaceDown(state: GameState, perm: Permanent): void {
+  const def = defOf(state, perm.id);
+  if (perm.faceDown || def.transforms || !state.cardOf[perm.id]) return;
+  endAnimation(state, perm);
+  state.cardDefs[FACE_DOWN.id] ??= FACE_DOWN;
+  perm.trueCard = state.cardOf[perm.id]!;
+  state.cardOf[perm.id] = FACE_DOWN.id;
+  perm.faceDown = 'morph';
+  refreshDerived(state);
 }
 
 /** Only those with the greatest power or mana value. */
@@ -620,6 +713,25 @@ export function legendOk(state: GameState, perm: Permanent): boolean {
 function landBlock(state: GameState, p: PlayerId): boolean {
   if (state.activePlayer !== p || hasRule(state, p, 'cantPlayLand')) return true;
   return state.players[p].landsPlayedThisTurn >= 1 + sumStatic(state, p, 'extraLand');
+}
+
+/** Is this ability on the stack one a query with `ab` may choose? */
+export function abilityFits(state: GameState, item: StackItem, q: Query, player: PlayerId): boolean {
+  if ((q.ctl === 'you' && item.controller !== player) || (q.ctl === 'opp' && item.controller === player)) return false;
+  const activated = item.abilityIndex !== undefined;
+  if ((q.ab === 'activated' && !activated) || (q.ab === 'triggered' && activated)) return false;
+  void state;
+  return true;
+}
+
+export function r2Uses(state: GameState, c: Extract<Cond, { k: 'uses' | 'objFits' }>, ctx: Partial<EffectCtx> & { controller: PlayerId }): boolean {
+  if (c.k === 'uses') {
+    const n = state.turnFacts?.uses?.[`${ctx.sourceId ?? ''}|${c.key}`] ?? 0;
+    return n >= (c.min ?? 0) && n <= (c.max ?? Infinity);
+  }
+  const id = objectId(state, ctx, c.of);
+  const perm = id ? findPermanent(state, id)?.perm : undefined;
+  return !!perm && permMatches(state, perm, parseQuery(c.q), ctx.controller, ctx.sourceId);
 }
 
 /** Conditions this file adds. */

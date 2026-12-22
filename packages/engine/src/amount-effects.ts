@@ -3,6 +3,7 @@ import type { AfterEffect, CardDef, Color, Cond, DamageKind, Effect, EffectCtx, 
 import { canPayMana, costWithX, defOf, effectiveToughness, evalAmt, findPermanent, hasSubtype, opponentOf } from './core.js';
 import { MARKERS, changeCounters, countersOn, putCounters } from './amounts.js';
 import { lastDef } from './layers.js';
+import { keywordEvent } from './r2-amounts.js';
 import { counterCount, graveyardOf } from './replace.js';
 import {
   copyToken, createToken, damagePermanent, damagePlayer, drawCards, moveSelectedFromHandToGraveyard, movePermToZone, payManaCost,
@@ -114,6 +115,7 @@ export function applyAmountEffect(state: GameState, ctx: EffectCtx, e: Effect, e
       for (const p of resolvePlayerTargets(state, ctx, e.player)) state.players[p][e.name] = (state.players[p][e.name] ?? 0) + times(state, ctx, e);
       break;
     case 'proliferate': {
+      keywordEvent(events, you, 'proliferate');
       // Players with counters are asked about after the permanents.
       const people = ([opponentOf(you), you] as PlayerId[]).flatMap((p): Effect[] => {
         const out: Effect[] = [];

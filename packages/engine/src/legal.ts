@@ -78,6 +78,17 @@ function combosFor(
       if (out.length >= cap) return;
     }
   };
+  if (ordered && kinds.every((k) => isQuery(k) && parseQuery(k).opt)) {
+    // Any number of targets: fewer targets first, so that small choices are never left out.
+    const pool = lists[0]!.filter((x) => x !== '');
+    const add = (from: number, left: number): void => {
+      if (out.length >= cap) return;
+      if (!left) { out.push([...chosen]); return; }
+      for (let i = from; i <= pool.length - left; i++) { chosen.push(pool[i]!); add(i + 1, left - 1); chosen.pop(); }
+    };
+    for (let n = 0; n <= Math.min(pool.length, lists.length); n++) add(0, n);
+    return out;
+  }
   rec(0);
   // Trailing empty optional slots are dropped, so a creature whose ETB trigger has no target is cast with no targets.
   return out.map((c) => {

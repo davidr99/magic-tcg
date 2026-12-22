@@ -120,8 +120,21 @@ export interface Query {
   xl?: { of: 'power' | 'toughness' | 'mv'; cmp: 'max' | 'min' | 'eq' };
   need?: number;
   same?: boolean;
-  /** Exactly these permanents. */
-  id?: string[];
+  /** Only in the effects of a spell or ability: shares its name, a colour or its mana value with that object; not one of the remembered (chosen) permanents. */
+  like?: { of: 'name' | 'color' | 'mv' | 'type'; as: AmtObject | 'paid' };
+  rest?: boolean;
+  /** Has the greatest or least power (toughness, mana value) of all that match the rest of the query. */
+  peak?: { of: 'power' | 'toughness' | 'mv'; how: 'max' | 'min' };
+  /** Is (or is not) all five colours; power and toughness differ; toughness is greater than power; base power. */
+  allc?: boolean; uneven?: boolean; tough?: boolean; bpow?: number;
+  /** Attached to something like this. */
+  hostq?: Query;
+  /** Dealt damage to by the source this turn. */
+  byme?: boolean;
+  /** On the stack: abilities instead of (or, with 'also', as well as) spells. */
+  ab?: 'any' | 'activated' | 'triggered' | 'also';
+  /** Exactly these permanents / none of these. */
+  id?: string[]; nid?: string[];
   /** Suspected; the source and the creature it is paired with; not paired. */
   susp?: boolean; pair?: boolean; unpaired?: boolean;
 }
@@ -153,6 +166,10 @@ export type Amt =
   | { n: 'distinct'; of: 'name' | 'power' | 'color' | 'mv'; q: QueryKind }
   /** Mana spent on the spell the event is about. */
   | { n: 'castMana' }
+  /** How many colours an object has; `a` read for each permanent a static ability affects ('self' is that permanent). */
+  | { n: 'colorsOf'; of: AmtObject } | { n: 'own'; a: Amt }
+  /** The difference between two amounts. */
+  | { n: 'gap'; a: Amt; b: Amt }
   | { n: 'devotion'; c: Color[] } | { n: 'domain' } | { n: 'party' }
   /** Card types among cards in your graveyard. */
   | { n: 'cardTypes' }
@@ -264,6 +281,10 @@ export type Cond =
   | { k: 'honor'; name: string } | { k: 'paired' }
   /** That object is the source itself. */
   | { k: 'isSource'; of: AmtObject }
+  /** How often this has been counted this turn (see `countUse`). */
+  | { k: 'uses'; key: string; min?: number; max?: number }
+  /** That permanent, still on the battlefield, matches when read with the source. */
+  | { k: 'objFits'; of: AmtObject; q: QueryKind }
   | { k: 'memIn'; zone: 'library' | 'exile' | 'hand' | 'graveyard' | 'aside' }
   /** A remembered card shares a creature type with the source. */
   | { k: 'sharesType' }
@@ -290,6 +311,8 @@ export type EffectTarget =
   | 'you' | 'chosen0' | 'chosen1' | 'chosen2' | 'chosen3' | 'chosen4' | 'chosen5' | 'self' | 'triggerCreature'
   | 'opponent' | 'eachOpponent' | 'eachPlayer' | 'triggerPlayer'
   | 'controllerOf0' | 'controllerOf1' | 'controllerOfSubject'
+  /** Owners, where that may be another player. */
+  | 'ownerOf0' | 'ownerOfSubject'
   /** The defending player in this combat. */
   | 'defender'
   /** The player an `eachDoes` effect is currently about. */
@@ -335,7 +358,7 @@ export type Effect =
   | { kind: 'exileGraveyard'; player: EffectTarget }
   | { kind: 'sacrifice'; target: PermanentEffectTarget }
   /** The player chooses permanents they control and sacrifices them (or does something else with them). */
-  | { kind: 'edict'; /** Only among those with the greatest power or mana value. */ top?: 'power' | 'mv'; player: EffectTarget; q: QueryKind; count: number; act?: PickAct; per?: Amt; upTo?: boolean; any?: boolean }
+  | { kind: 'edict'; /** Only among those with the greatest power or mana value. */ top?: 'power' | 'mv'; player: EffectTarget; q: QueryKind; count: number; act?: PickAct; per?: Amt; upTo?: boolean; any?: boolean; /** Remember what was sacrificed, whoever did it (amount 'paid'). */ note?: boolean }
   | { kind: 'attach'; target: 'chosen0' | 'subject' }
   | { kind: 'gainControl'; target: PermanentEffectTarget; untilEndOfTurn?: boolean } & Side
   | { kind: 'loseGame'; player: EffectTarget }
@@ -567,6 +590,20 @@ export type R2Effect =
   | { kind: 'endTurn' }
   /** You may play the remembered exiled card without paying its mana cost, right now. */
   | { kind: 'playMem' }
+  /** Do the effects as many times as the amount says. */
+  | { kind: 'repeat'; times: Amt; effects: Effect[] }
+  /** Each player's life total becomes the amount ("their" amounts are read for that player). */
+  | { kind: 'lifeBecomes'; player: EffectTarget; a: Amt }
+  /** Each of them gets +X/+X until end of turn, X being `by` times its own power (or toughness). */
+  | { kind: 'growOwn'; target: PermanentEffectTarget; power?: boolean; toughness?: boolean; by?: number }
+  /** Attach an Aura or Equipment to something it can be attached to. */
+  | { kind: 'attachTo'; what: PermanentEffectTarget; to: PermanentEffectTarget }
+  /** Count one more use this turn of something named `key` (see the condition 'uses'). */
+  | { kind: 'countUse'; key: string }
+  /** Turn a permanent face up or face down. */
+  | { kind: 'turnOver'; target: PermanentEffectTarget; up: boolean }
+  /** Choose a number; it is the amount of the effects ('event'). */
+  | { kind: 'chooseNumber'; min: number; max: number; prompt: string; effects: Effect[] }
   /** Sacrifice any number (with `power`, at least that much total power, or nothing happens). */
   | { kind: 'sacrificeAnyNumber'; q: QueryKind; player?: EffectTarget; max?: number; power?: number; prompt: string; then?: Effect[]; otherwise?: Effect[] }
   /** Choose permanents (this does not target); they are remembered. */
@@ -577,6 +614,7 @@ export type R2Effect =
 export type R2Op =
   | { op: 'entry'; what: EntryChoice; perm: string }
   | { op: 'playLand'; id: string }
+  | { op: 'number'; min: number; effects: Effect[] }
   | { op: 'exploit' } | { op: 'pairUp' } | { op: 'enlist' } | { op: 'pickMem' }
   | { op: 'empower'; n: number }
   | { op: 'dredge'; ids: string[]; step?: boolean }
@@ -706,6 +744,8 @@ export interface ChangeStatic {
   power?: number; toughness?: number; per?: Amt;
   /** Abilities it gains, and their text. */
   mana?: ManaProduction; activated?: ActivatedAbility[]; triggers?: TriggerDef[]; statics?: StaticEffect[];
+  /** Toxic: poison counters added to the ones it already gives. */
+  toxic?: number;
   text?: string;
 }
 
@@ -1359,6 +1399,8 @@ export interface EffectCtx {
   /** Definition of the resolving spell, for its colours. */
   spellDef?: string;
   turned?: number;
+  /** What anyone sacrifices now is remembered in `paid`. */
+  noteAll?: boolean;
 }
 
 export interface KnownInfo { controller: PlayerId; power: number; toughness: number; mv: number; counters: number }
@@ -1441,7 +1483,7 @@ export interface GameState {
   /** Cards exiled with a permanent, for its abilities that refer to them. */
   linked?: Record<string, string[]>;
   /** Things that happened this turn. */
-  turnFacts?: { drewFirst?: PlayerId[]; counts?: Record<string, number>; discarded?: string[]; hit?: Partial<Record<PlayerId, string[]>>; died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[]; tally?: Record<string, number>; hurtBy?: Record<string, string[]>; spells?: Partial<Record<PlayerId, string[]>>; playedFrom?: string[] };
+  turnFacts?: { drewFirst?: PlayerId[]; counts?: Record<string, number>; uses?: Record<string, number>; discarded?: string[]; hit?: Partial<Record<PlayerId, string[]>>; died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[]; tally?: Record<string, number>; hurtBy?: Record<string, string[]>; spells?: Partial<Record<PlayerId, string[]>>; playedFrom?: string[] };
 }
 
 export interface GameConfig {

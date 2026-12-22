@@ -165,7 +165,8 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
     case 'abilityActivated': {
       const a = state.cardDefs[e.card]?.activated?.[e.ability];
       const cycled: Occurrence[] = a?.zone === 'hand' && a.cost.discardSelf && /cycling$/i.test(a.name ?? '') ? [{ on: 'cycle', subject: e.permanent, player: e.player, card: state.cardDefs[e.card]! }] : [];
-      return [...cycled, ...(e.loyalty ? [{ on: 'loyaltyAbility' as const, subject: e.permanent, player: e.player }] : []), ...targeting(state, e.player, e.targets, 'ability')];
+      const used: Occurrence[] = [{ on: 'keywordAction', what: 'activate', subject: e.permanent, player: e.player }];
+      return [...cycled, ...used, ...(e.loyalty ? [{ on: 'loyaltyAbility' as const, subject: e.permanent, player: e.player }] : []), ...targeting(state, e.player, e.targets, 'ability')];
     }
     case 'abilityTriggered': return targeting(state, e.player, e.targets, 'ability');
     case 'spellCast': {
@@ -194,6 +195,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
       const door: Occurrence = { on: 'unlocked', subject: e.permanentId, player: e.player, nth: e.door };
       return e.full ? [door, { ...door, nth: 3 }] : [door];
     }
+    case 'permanentAttached': return [{ on: 'keywordAction', what: 'attach', subject: e.permanentId, other: e.target, player: findPermanent(state, e.permanentId)?.perm.controller ?? 'p1' }];
     case 'explored': return [{ on: 'explored', subject: e.permanentId, player: e.player }];
     case 'keywordAction': return [{ on: 'keywordAction', what: e.name, player: e.player, ...(e.permanentId ? { subject: e.permanentId } : {}), ...(e.other ? { other: e.other } : {}), ...(e.amount !== undefined ? { amount: e.amount } : {}) }];
     case 'coinFlipped': return e.won ? [{ on: 'coinWon', player: e.player }] : [];
@@ -216,6 +218,7 @@ function matches(state: GameState, t: TriggerDef, source: Permanent, o: Occurren
   if (t.on !== o.on || (t.nth !== undefined && t.nth !== o.nth)) return false;
   if (t.on === 'keywordAction') {
     if (t.action !== o.what) return false;
+    if (t.who && t.player && t.player !== 'any' && (o.player === source.controller) !== (t.player === 'you')) return false;
     if (!t.who) return !t.player || t.player === 'any' || (o.player === source.controller) === (t.player === 'you');
   }
   if (t.dest && !t.dest.includes(o.to!)) return false;

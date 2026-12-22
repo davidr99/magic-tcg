@@ -1,5 +1,5 @@
 // Effect interpreter, pending choices, state-based actions and shared mutations.
-import { bindLimits, topOnly, answerR2Choice, dredgeDraws, isR2Effect, noteFirstDraw, r2StateChecks, runR2Effect } from './r2-amounts.js';
+import { bindLimits, keywordEvent, topOnly, answerR2Choice, dredgeDraws, isR2Effect, noteFirstDraw, r2StateChecks, runR2Effect } from './r2-amounts.js';
 import { answerWayChoice, discardCard, entered, isWayEffect, noteHit, restoreCard, runWayEffect, unattachedReturns } from './castways.js';
 import type {
   Action, AfterEffect, Amt, CardDef, CardRef, Color, Color2, DamageKind, DelayedAt, Effect, EffectCtx, EffectTarget, GameEvent,
@@ -191,7 +191,7 @@ export function damagePlayer(
   const toxic = src && kind === 'combat' ? defOf(state, src.id).toxic : undefined;
   if (toxic) state.players[target].poison = (state.players[target].poison ?? 0) + toxic;
   if (src && kind === 'combat') noteHit(state, src);
-  if (src && kind === 'combat' && state.monarch === target) state.monarch = src.controller;
+  if (src && kind === 'combat' && state.monarch === target) { state.monarch = src.controller; keywordEvent(events, src.controller, 'monarch'); }
   if (src && kind === 'combat' && state.initiative === target && src.controller !== target) (state.triggerQueue ??= []).push({ controller: src.controller, source: src.id, text: 'Take the initiative', targets: [], chosen: [], effects: [{ kind: 'initiative' }] });
   if (src && hasKeyword(state, src, 'infect')) state.players[target].poison = (state.players[target].poison ?? 0) + amount;
   else if (!hasRule(state, target, 'lifeLocked')) state.players[target].life -= lifeLossAmount(state, target, amount);
@@ -489,6 +489,11 @@ export function resolvePlayerTargets(state: GameState, ctx: EffectCtx, target: E
       // The controller of a spell, even one that has left the stack.
       const spell = ref ? state.stack.find((x) => x.id === ref) ?? Object.values(state.goneSpells ?? {}).find((x) => x.id === ref) : undefined;
       return spell ? [spell.controller] : [];
+    }
+    case 'ownerOf0': case 'ownerOfSubject': {
+      const id = target === 'ownerOf0' ? ctx.targets[0] : ctx.subject;
+      const owner = id ? (findPermanent(state, id)?.perm ?? state.left?.[id]?.perm)?.owner : undefined;
+      return owner ? [owner] : [];
     }
     case 'chosen0':
     case 'chosen1':
@@ -915,6 +920,7 @@ function applyImmediateEffect(
       break;
     case 'monarch':
       state.monarch = ctx.controller;
+      keywordEvent(events, ctx.controller, 'monarch');
       break;
     case 'impulse': {
       const ps = state.players[ctx.controller];
@@ -1339,7 +1345,8 @@ export function runEffects(
         if (players.length > 1) remaining.unshift(...players.slice(1).map((p): Effect => ({ ...e, player: p === ctx.controller ? 'you' : 'opponent' })));
         const mine = topOnly(state, permsMatching(state, e.q, player, ctx.sourceId).filter((x) => e.any || x.controller === player), e.top);
         const n = Math.min(times(state, ctx, e.count, e.per), mine.length);
-        if (!e.act && player === ctx.controller) ctx.paid = [];
+        if (!e.act && (player === ctx.controller || e.note)) ctx.paid = [];
+        if (e.note) ctx.noteAll = true;
         if (n <= 0 || (mine.length <= n && !e.upTo)) {
           { const at = events.length; for (const perm of n > 0 ? mine : []) actOnPick(state, ctx, perm, e.act, events); noteDone(ctx, events, at); }
           if (players.length > 1) return runEffects(state, ctx, remaining, after, events, stackKind);
@@ -1391,7 +1398,7 @@ function actOnPick(state: GameState, ctx: EffectCtx, perm: Permanent, act: PickA
   switch (act) {
     case undefined:
       // "Sacrifice a creature. You gain life equal to that creature's toughness."
-      if (perm.controller === ctx.controller) ctx.paid = [perm.id];
+      if (perm.controller === ctx.controller || ctx.noteAll) ctx.paid = [perm.id];
       sacrificePermanent(state, perm, events);
       break;
     case 'hand': movePermToZone(state, perm.id, 'hand', events, { reason: 'returnToHand' }); break;

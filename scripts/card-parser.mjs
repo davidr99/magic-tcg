@@ -361,9 +361,11 @@ export function makeParser(subtypes) {
       const effs = clause(m[1], inner);
       if (!effs) return null;
       const per = amount(m[2], { ...inner, it: env.it ?? inner.it, ...(inner.targets.length > env.targets.length && ((/^that creature's/.test(m[2]) && !/^(?:subject|chosen)/.test(env.it ?? '')) || (/^its /.test(m[2]) && /^(?:up to one )?(?:other |another )?target /.test(m[1]))) ? { it: inner.it } : {}), hasX: false });
-      if (!per || !JSON.stringify(effs).includes('{"n":"x"}')) return null;
+      if (!per || !r2.readsX(effs, inner.targets.slice(env.targets.length))) return null;
+      const done = r2.whereX(effs, per, inner.targets, env.targets.length);
+      if (!done) return null;
       Object.assign(env, inner, { hasX: env.hasX });
-      return JSON.parse(JSON.stringify(effs).replaceAll('{"n":"x"}', JSON.stringify(per)));
+      return done;
     }
     if ((m = s.match(/^(.+) for each (.+)$/)) && !/^(?:search|look)/.test(s)) {
       const per = each(m[2], env);
@@ -1095,7 +1097,7 @@ export function makeParser(subtypes) {
     const env = { targets: [], permanent: !c.zone, cardName: base.cardName, equipment: base.equipment, vehicle: base.vehicle, hasX: /X/.test(c.cost.mana ?? '') || !!c.cost.counterX, paidOne: c.cost.sac?.count === 1 ? 'sac' : c.cost.tapOther?.count === 1 ? 'tap' : undefined, it: c.zone ? undefined : 'self', itKind: c.zone ? undefined : 'perm', selfGone: !!(c.cost.sacrifice || c.cost.exileHere || c.cost.bounceSelf), fromGraveyard: c.zone === 'graveyard' };
     const effs = effects(body, env);
     if (!effs || env.upTo) return null;
-    if (env.hasX && !JSON.stringify(effs).includes('{"n":"x"}')) return null;
+    if (env.hasX && !r2.readsX(effs, env.targets)) return null;
     // Damage from a card that is not on the battlefield still names its source; abilities returning it must not have moved it first.
     if ((c.cost.exileHere || c.cost.bounceSelf) && /"(?:target|what)":"self"/.test(JSON.stringify(effs))) return null;
     return { ability: { name: pretty(body, base), cost: c.cost, ...(env.targets.length ? { targets: env.targets } : {}), effects: effs, ...flags, ...(c.zone ? { zone: c.zone } : {}) } };
@@ -1299,7 +1301,7 @@ export function makeParser(subtypes) {
     failed.clear();
     A.setCard({ name: card.name, raw: rawText, type: meta.supertypes.join(' '), cost: meta.manaCost ?? '' });
     if (creature && (meta.power === undefined || meta.toughness === undefined)) {
-      const star = (v) => v === undefined || v === '*' || /^-?\d+$/.test(v);
+      const star = (v) => v === undefined || v === '*' || /^-?\d+$/.test(v) || /^\d+\+\*$/.test(v);
       if (!star(card.power) || !star(card.toughness)) return null;
     }
     const manaColors = new Set();
@@ -1451,11 +1453,11 @@ export function makeParser(subtypes) {
       if (env.targets.length) def.targets = env.targets.map((kind) => ({ for: 'spell', kind }));
       if (!spellEffects.length && !def.cast?.modes) return null;
     } else if (subs.includes('Aura') && !def.targets) return null;
-    if (types.includes('land') && !def.mana && !def.activated && !def.triggers) return null;
+    if (types.includes('land') && !def.mana && !def.activated && !def.triggers && !def.static) return null;
     if (!ways.finish(def, base, spellLines)) { parser.rejected = `(${lines.at(-1)})`; return null; }
     // An X or kicker that nothing reads means the text was misunderstood.
     const all = JSON.stringify(def);
-    if (base.hasX && !all.includes('{"n":"x"}')) return null;
+    if (base.hasX && !r2.readsX(all)) return null;
     if (def.cast?.kicker && !def.cast.buyback && !def.cast.modes?.kickedMax && !all.includes('{"k":"kicked"}')) return null;
     // A "*" size must be defined by the card's own text.
     if (creature && (meta.power === undefined || meta.toughness === undefined)) {

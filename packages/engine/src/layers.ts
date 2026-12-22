@@ -168,6 +168,7 @@ function applyStage(def: CardDef, { st, stamp }: Op, stage: Stage, perm: Permane
     }
     if (st.activated) def.activated = [...(def.activated ?? []), ...st.activated];
     if (st.triggers) def.triggers = [...(def.triggers ?? []), ...st.triggers];
+    if (st.toxic) def.toxic = (def.toxic ?? 0) + st.toxic;
     if (st.statics) def.static = [...(def.static ?? []), ...st.statics];
     if (st.text) def.oracleText = `${def.oracleText}${def.oracleText ? '\n' : ''}${st.text}`;
   } else {

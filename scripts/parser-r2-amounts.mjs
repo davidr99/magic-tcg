@@ -14,6 +14,8 @@ const SAME_WORDS = [
   [/ for the rest of the game\b/g, ''],
 ];
 
+import { makeMore } from './parser-r2-more.mjs';
+
 export function makeR2(h) {
   const { N, num, query, noun, obj, player, clause, effects, condition, amount, each, eventOf, keywordAbility, keywordList, singular, nested, snapshot, restore, sentence, addTarget, COLORS } = h;
   let card = null; // the card being converted: { card, meta, raw }
@@ -73,11 +75,13 @@ export function makeR2(h) {
     missed.clear();
     groups.length = 0;
     return text.split('\n').map((line) => {
-      let l = wording(line, meta);
+      let l = extra.wording(wording(line, meta));
       for (const [re, to] of SAME_WORDS) l = l.replace(re, to);
       return l;
-    }).join('\n');
+    }).reduce(spellJoin(meta), []).join('\n');
   }
+  /** A spell's second paragraph that goes on about the first is part of it. */
+  const spellJoin = (meta) => (out, l, i, all) => (i ? out : meta.cardTypes.some((t) => t === 'instant' || t === 'sorcery') ? extra.join(all) : [...all]);
 
   // -------------------------------------------------------------------------
   // Keywords
@@ -298,7 +302,9 @@ export function makeR2(h) {
   }
   function wider(s, zone) {
     let m;
-    const more = (rest, extra) => { const q = rest.trim() && noun(rest.replace(/ {2,}/g, ' ').trim(), { zone }); return q && !Object.keys(extra).some((k) => q[k] !== undefined) ? { ...q, ...extra } : null; };
+    const own1 = extra.noun(s, zone, (rest, x) => more(rest, x));
+    if (own1 !== undefined) return own1;
+    function more(rest, extra) { const q = rest.trim() && noun(rest.replace(/ {2,}/g, ' ').trim(), { zone }); return q && !Object.keys(extra).some((k) => q[k] !== undefined) ? { ...q, ...extra } : null; };
     if ((m = s.match(/ with power or toughness (\d+) or (less|greater)(?= |$)/))) return more(s.replace(m[0], ''), { any: m[2] === 'less' ? [{ pmax: +m[1] }, { tmax: +m[1] }] : [{ pmin: +m[1] }, { tmin: +m[1] }] });
     if ((m = s.match(/ with (?:total|combined) power and toughness (\d+) or (less|greater)(?= |$)/))) return more(s.replace(m[0], ''), m[2] === 'less' ? { sizemax: +m[1] } : { sizemin: +m[1] });
     if ((m = s.match(/ with power and toughness each (\d+) or (less|greater)(?= |$)/))) return more(s.replace(m[0], ''), m[2] === 'less' ? { pmax: +m[1], tmax: +m[1] } : { pmin: +m[1], tmin: +m[1] });
@@ -464,6 +470,7 @@ export function makeR2(h) {
     if ((m = s.match(/^the "legend rule" doesn't apply to (.+)$/))) { const q = noun(m[1]); return !!q && add(withIf([{ kind: 'rule', rule: 'noLegendRule', who: 'you', q: query(q) }])); }
     const own = staticOf(s, cond, base);
     if (own) return add(own);
+    if (!cond && extra.line(s, def, base)) return true;
     // Groups whose words the usual rules do not take as plural.
     if ((m = s.match(/^((?:other |all |each |each other )?[a-z][a-z, '-]*?) (gets?|has|have|can't|attacks?|are|is) (.+)$/)) && !/^(?:~|it|enchanted|equipped|you|target)\b/.test(m[1]) && !/grouped/.test(s)) {
       const q = noun(m[1].replace(/^(?:all|each) /, ''));
@@ -688,5 +695,8 @@ export function makeR2(h) {
     return true;
   }
 
-  return { obj: objOf, cost: costPart, effects: effectsOf, setCard, early, noun: nounOf, last: lastLine, keyword, line, condition: conditionOf, amount: amountOf, each: eachOf, event, clause: (t, env) => clauseOf(t, env) ?? several(t, env), statics: staticOf, finish, grant, attempt };
+  const extra = makeMore({ ...h, sentenceOf: h.parseSentence }, { group, grant, attempt, seq, pickKeyword, kindOf, noteGroup });
+  const either = (a, b) => (...x) => a(...x) ?? b(...x);
+  const kept = (a, b) => (t, env, ...x) => { const before = snapshot(env); const out = a(t, env, ...x); if (out) return out; restore(env, before); const two = b(t, env, ...x); if (!two) restore(env, before); return two; };
+  return { readsX: extra.readsX, whereX: extra.whereX, obj: either(objOf, extra.obj), cost: costPart, effects: kept(effectsOf, extra.effects), setCard, early, noun: nounOf, last: lastLine, keyword, line, condition: either(conditionOf, (s, env) => extra.condition(s, env ?? {})), amount: either(amountOf, (s, env) => extra.amount(s, env ?? {})), each: either(eachOf, (s, env) => extra.each(s, env ?? {})), event: either(event, extra.event), clause: kept(kept(clauseOf, several), extra.clause), statics: staticOf, finish, grant, attempt };
 }

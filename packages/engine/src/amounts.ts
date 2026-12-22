@@ -7,7 +7,8 @@ import {
   opponentOf, parseQuery, permMatches, permsMatching, valueOf,
 } from './core.js';
 import { counterCount } from './replace.js';
-import { manaOfSpell, r2Cond } from './r2-amounts.js';
+import { lastDef } from './layers.js';
+import { manaOfSpell, r2Cond, r2Uses } from './r2-amounts.js';
 
 type Ctx = Partial<EffectCtx> & { controller: PlayerId };
 
@@ -102,6 +103,9 @@ export function evalMore(state: GameState, a: Amt, ctx: Ctx, printed: boolean): 
   const val = (x: Amt): number => evalAmt(state, x, ctx, printed);
   switch (a.n) {
     case 'const': return a.v;
+    case 'own': return val(a.a);
+    case 'gap': return Math.abs(val(a.a) - val(a.b));
+    case 'colorsOf': { const id = objectId(state, ctx, a.of); return id && state.cardOf[id] ? lastDef(state, id).colors.length : 0; }
     case 'castMana': return manaOfSpell(state, ctx.subject);
     case 'sum': return a.all.reduce((n, x) => n + val(x), 0);
     case 'max': return Math.max(...a.all.map(val));
@@ -184,6 +188,7 @@ export function checkMore(state: GameState, c: Cond, ctx: Ctx, printed: boolean)
     case 'beforeAttacks': return state.step === 'upkeep' || state.step === 'main1' || state.step === 'beginCombat' || (state.step === 'declareAttackers' && !state.combat);
     case 'never': return false;
     case 'isSource': return !!ctx.sourceId && objectId(state, ctx, c.of) === ctx.sourceId;
+    case 'uses': case 'objFits': return r2Uses(state, c, ctx);
     case 'honor': case 'paired': return r2Cond(state, c, ctx.controller, ctx.sourceId);
     case 'is': {
       const id = objectId(state, ctx, c.of);
