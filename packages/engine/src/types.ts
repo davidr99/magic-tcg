@@ -551,6 +551,8 @@ export type R2TokenEffect =
   | { kind: 'tokensBlock'; of: ObjectsOf }
   /** Each player gains control of all matching permanents they own. */
   | { kind: 'ownersRegain'; q: QueryKind }
+  /** Follows the ability of a dungeon's last room: the dungeon is completed. */
+  | { kind: 'dungeonDone' }
   | { kind: 'copyCardEnd' };
 /**
  * Moving cards between zones, copying and chance (see zones.ts). `gather` collects cards into a
@@ -629,7 +631,9 @@ export type TriggerEvent =
   /** A card matching `who` was put into the player's graveyard (from `fromZone`, or anywhere). */
   | 'cardToGy'
   /** The player played the land `who` (`how`: from where). */
-  | 'landPlayed';
+  | 'landPlayed'
+  /** The player completed a dungeon. */
+  | 'dungeonDone';
 
 export interface AbilityMode { text: string; targets?: TargetKind[]; effects: Effect[] }
 
@@ -1514,6 +1518,7 @@ export type GameEvent =
   | { type: 'explored'; player: PlayerId; permanentId: string }
   | { type: 'spellCopied'; player: PlayerId; card: string; stackId: string }
   | { type: 'dungeonRoom'; player: PlayerId; dungeon: string; room: string }
+  | { type: 'dungeonDone'; player: PlayerId }
   | { type: 'scryed'; player: PlayerId; count: number; surveil?: boolean }
   | { type: 'tapped' | 'untapped'; player: PlayerId; permanentId: string }
   | { type: 'countersPut'; player: PlayerId; permanentId: string; count: number; name?: string; by?: PlayerId }

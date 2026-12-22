@@ -94,5 +94,5 @@ export function enterRoom(state: GameState, player: PlayerId, source: string, id
     delete ps.dungeon;
     ps.dungeonsDone = (ps.dungeonsDone ?? 0) + 1;
   }
-  (state.triggerQueue ??= []).push({ controller: player, source, text: `${r.name}: ${r.text}`, targets: [...(r.targets ?? [])], chosen: [], effects: r.effects });
+  (state.triggerQueue ??= []).push({ controller: player, source, text: `${r.name}: ${r.text}`, targets: [...(r.targets ?? [])], chosen: [], effects: r.next.length ? r.effects : [...r.effects, { kind: 'dungeonDone' }] });
 }

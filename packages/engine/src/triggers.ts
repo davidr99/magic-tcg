@@ -114,7 +114,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
       if (!isPlayer(e.target)) {
         const player = (findPermanent(state, e.target)?.perm ?? state.left?.[e.target]?.perm)?.controller ?? 'p1';
         const all = together(events, i, (x) => x.target === e.target);
-        if (all !== null) out.push({ on: 'dealtDamage', subject: e.target, player, amount: all });
+        if (all !== null) out.push({ on: 'dealtDamage', subject: e.target, player, amount: all, noncombat: !combat });
         const fight = combat ? together(events, i, (x) => x.target === e.target && x.kind === 'combat') : null;
         if (fight !== null) out.push({ on: 'dealtCombatDamage', subject: e.target, player, amount: fight });
         if (e.source) {
@@ -196,6 +196,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
       return e.full ? [door, { ...door, nth: 3 }] : [door];
     }
     case 'explored': return [{ on: 'explored', subject: e.permanentId, player: e.player }];
+    case 'dungeonDone': return [{ on: 'dungeonDone', player: e.player }];
     case 'coinFlipped': return e.won ? [{ on: 'coinWon', player: e.player }] : [];
     case 'spellCopied': return [{ on: 'cast', copied: true, subject: state.stack.find((x) => x.id === e.stackId)?.card, player: e.player, ...(state.cardDefs[e.card] ? { card: state.cardDefs[e.card]! } : {}) }];
     case 'tokenCreated': return [{ on: 'tokenMade', subject: e.permanentId, player: e.player, nth: countUp(state, `tokenMade:${e.player}`) }];
@@ -219,7 +220,7 @@ function cardsToGy(state: GameState, player: PlayerId, cards: readonly string[],
 const PLAYER_EVENTS: TriggerEvent[] = [
   'upkeep', 'endStep', 'beginCombat', 'cast', 'gainLife', 'draw', 'discard', 'youAttack', 'main1', 'dayChanges', 'playerDamaged', 'loseLife', 'scry', 'surveil', 'gyLeave',
   'crime', 'expend', 'youBlocked', 'drawStep', 'main2', 'endCombat', 'cycle', 'coinWon',
-  'cardToGy',
+  'cardToGy', 'dungeonDone',
 ];
 /** Events about a permanent where `player` says who did it (or who was hit). */
 const ACTOR_EVENTS: TriggerEvent[] = ['combatDamagePlayer', 'damagePlayer', 'targeted', 'tokenMade', 'activates', 'landPlayed'];
@@ -236,6 +237,7 @@ function matches(state: GameState, t: TriggerDef, source: Permanent, o: Occurren
   if (t.how && !o.how?.[t.how]) return false;
   if (t.fromZone && t.fromZone !== o.what) return false;
   if (t.named && !o.what?.startsWith(t.named)) return false;
+  if (t.on === 'dealtDamage' && t.noncombat && !o.noncombat) return false;
   if (t.on === 'playerDamaged' && ((t.noncombat && !o.noncombat) || (t.from && (o.by === source.controller) !== (t.from === 'you')))) return false;
   if (PLAYER_EVENTS.includes(t.on)) {
     const want = t.player ?? 'you';

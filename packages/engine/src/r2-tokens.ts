@@ -399,6 +399,9 @@ export function r2TokenEffect(state: GameState, ctx: EffectCtx, e: Effect, event
         delete perm.controlReturnsTo;
       }
       return [];
+    case 'dungeonDone':
+      events.push({ type: 'dungeonDone', player: ctx.controller });
+      return [];
     case 'copyCardCast':
       return (ctx.mem ?? []).map((id): Effect => ({ kind: 'castNow', id, cost: defOf(state, id).manaCost ?? '' }));
     case 'copyCardEnd':

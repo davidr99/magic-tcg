@@ -488,7 +488,19 @@ export function makeR2Rest(h, lib) {
     return attempt(env, () => { const e = h.effects([m[1], m[2], ...list.slice(1)].join('. '), env); if (!e) return null; out.push(...e); return list.length; }) ?? 0;
   }
 
-  const rules = [spellX, createThen, counterOnOne, fightsUpTo, otherThanTarget, chooseThen, theyMay, copyInstead, exileFresh, exileCards, blockingToken, yourChoice, countersEqual, ifAfter, turnTrigger, exiledWith, payOtherwise, removeThen, theySacrifice, whoControls, laterThen, exileCopy, chooseTarget, populated, chooseOpponent, ordinals, andThose, permanentCopy, copyNext, copyThenReturn];
+  /** "One or two target ...": two targets, of which the second may be left out. */
+  function oneOrTwo(list, out, env) {
+    if (!/\bone or two target /.test(list[0]) || env.targets.length) return 0;
+    return attempt(env, () => {
+      const e = h.effects(list[0].replace(/\bone or two target /, 'two target '), env);
+      if (!e || env.targets.length !== 2 || env.targets[0] !== env.targets[1] || !env.targets[0].startsWith('q:') || env.upTo) return null;
+      env.targets[1] = query({ ...JSON.parse(env.targets[1].slice(2)), opt: true });
+      out.push(...e);
+      return 1;
+    }) ?? 0;
+  }
+
+  const rules = [spellX, createThen, oneOrTwo, counterOnOne, fightsUpTo, otherThanTarget, chooseThen, theyMay, copyInstead, exileFresh, exileCards, blockingToken, yourChoice, countersEqual, ifAfter, turnTrigger, exiledWith, payOtherwise, removeThen, theySacrifice, whoControls, laterThen, exileCopy, chooseTarget, populated, chooseOpponent, ordinals, andThose, permanentCopy, copyNext, copyThenReturn];
 
   // --- tokens of printed cards --------------------------------------------------
   /** "Create a Black Lotus token": found by name among all cards; `printed` fills it in once this card is read. */
@@ -683,6 +695,8 @@ export function makeR2Rest(h, lib) {
     return l
       .replace(/^whenever ~ and\/or one or more other (.+?)s you control enter, (?=.*this ability triggers only once each turn\.?$)/, 'whenever ~ or another $1 you control enters, ')
       .replace(/\bheroes\b/g, 'heros')
+      .replace(/(^|\. )(create [^.]+?) instead if ([^.]+)/, '$1if $3, $2 instead')
+      .replace(/\bfor each (nontoken creature you controlled that died this turn), (create [^.]+)/, '$2 for each $1')
       .replace(/(\bif ~ has [a-z]+ or more [a-z]+ counters on it, transform) it\b/, '$1 ~')
       .replace(/\bif there are (\w+) or more ([a-z]+) counters on it, remove those counters and transform it\b/, 'if ~ has $1 or more $2 counters on it, remove all $2 counters from ~ and transform ~')
       .replace(/^(whenever you cast an? [^,]+?) that targets (?!only)([^,]+?), (?=copy (?:that spell|it)\b)/, '$1 that also targets $2, ')

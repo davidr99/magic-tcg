@@ -330,6 +330,8 @@ export function makeR2Words(h, lib) {
     if ((m = s.match(/^(you|an opponent|a player) (?:casts? or cop(?:y|ies)) an? (.+)$/))) { const e = eventCast(m[1], m[2]); return e && [{ ...e, def: { ...e.def, copies: true } }]; }
     if ((m = s.match(/^(you|an opponent|a player) casts? an(?:other)? (.+)$/) ?? s.match(/^(you|an opponent|a player) casts? a (.+)$/))) { const e = eventCast(m[1], m[2]); return e && [e]; }
     if (/^a player kicks a spell$/.test(s)) return [{ on: 'cast', player: 'any', spell: true, ...that, def: { how: 'kicked' } }];
+    if (/^~ is dealt noncombat damage$/.test(s)) return [{ on: 'dealtDamage', who: 'self', it: 'self', eventAmount: true, def: { noncombat: true } }];
+    if (/^you complete a dungeon$/.test(s)) return [{ on: 'dungeonDone', player: 'you' }];
     if ((m = s.match(/^~ enters (un)?tapped$/))) return [{ on: 'enters', who: 'self', it: 'self', def: { when: { k: 'self', q: query({ tap: !m[1] }) } } }];
     if (/^you sacrifice (?:it|~)$/.test(s)) return [{ on: 'sacrificed', who: 'self', selfGone: true }];
     if ((m = s.match(/^one or more (.+?) attack (?:a player|an opponent|one of your opponents)$/))) { const q = h.noun(m[1]); return q ? [{ on: 'attacks', who: query(q), eventAmount: true, atPlayer: true, def: { batch: true } }] : null; }

@@ -620,7 +620,9 @@ export function runZoneEffect(state: GameState, ctx: EffectCtx, e: ZoneEffect, r
     case 'recall': {
       const src = ctx.sourceId ?? '';
       const ids = (e.gone ? state.left?.[src]?.linked : state.linked?.[src] ?? state.left?.[src]?.linked) ?? [];
-      ctx.mem = matchingCards(state, ids.filter((id) => whereIs(state, id)?.zone === 'exile'), e.q);
+      // "Each other card exiled with it": not the ones this ability has just dealt with.
+      const now = e.q && parseQuery(e.q).oth ? ctx.mem ?? [] : [];
+      ctx.mem = matchingCards(state, ids.filter((id) => !now.includes(id) && whereIs(state, id)?.zone === 'exile'), e.q);
       return undefined;
     }
     case 'showMem': {
