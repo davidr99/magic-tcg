@@ -220,7 +220,7 @@ export function makeParser(subtypes) {
       return addTarget(env, query(q));
     }
     if (group && (m = s.match(/^(?:each|all) (.+)$/))) { const q = noun(m[1]); return q ? query(q) : null; }
-    if (group && /s( |$)/.test(s) && !/^(?:target|each|all|up to|a|an|one|two|three) /.test(s)) { const q = noun(s); return q ? query(q) : null; }
+    if (group && /s( |$)/.test(s) && !/^(?:target|each|all|up to|a|an|one|two|three|another) /.test(s)) { const q = noun(s); return q ? query(q) : null; }
     return null;
   }
 
@@ -1474,6 +1474,7 @@ export function makeParser(subtypes) {
     def.keywords = [...new Set(def.keywords)];
     // Combat keywords printed on an instant or sorcery change how its damage works.
     if (spell && def.keywords.some((k) => k === 'trample' || k === 'wither')) { parser.rejected = `${def.keywords.join(', ')} on a spell`; return null; }
+    rules.others(def);
     if (!tidy(def, spell)) { parser.rejected = '(what "other" means)'; return null; }
     noteTokens(def, spell);
     def.autoConverted = true;

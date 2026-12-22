@@ -118,7 +118,7 @@ export interface Query {
   /** Attacking a player rather than a planeswalker; attacked during its controller's last turn. */
   atPl?: boolean; lastAtk?: boolean;
   /** Enchanted by an Aura of the player asking; power equal to toughness; compared with a number; the one with the least or most among those that fit the rest. */
-  auraBy?: boolean; ptEq?: boolean; cmpA?: { of: 'mv' | 'power' | 'toughness'; is: '<' | '<=' | '='; a: Amt }; extreme?: 'leastPower' | 'mostPower' | 'leastMv' | 'mostMv';
+  auraBy?: boolean; ptEq?: boolean; /** Toughness greater than its power. */ tall?: boolean; cmpA?: { of: 'mv' | 'power' | 'toughness'; is: '<' | '<=' | '='; a: Amt }; extreme?: 'leastPower' | 'mostPower' | 'leastMv' | 'mostMv';
   /** Compared only with its controller's other permanents; suspected. */
   extremeOwn?: boolean; susp?: boolean;
   /** Shares a colour with the most common colour (or one tied for it) among all permanents; attached to the same thing as the source. */

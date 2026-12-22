@@ -633,6 +633,11 @@ export function makeZones(p) {
         const t = env.targets.length === 1 && /^(?:anyTarget|q:\{"t":\["creature"\])/.test(env.targets[0]) ? 'chosen0' : null;
         return t ? { effects: [{ kind: 'exileIfDies', target: t }], used: 1 } : null;
       }
+      // "That creature" after a second target that is something else, such as an Equipment.
+      if (/^if that creature would/.test(line) && /^chosen\d$/.test(env.it ?? '') && /^q:/.test(env.targets[Number(env.it.slice(6))] ?? '') && !/"creature"/.test(env.targets[Number(env.it.slice(6))])) {
+        const list = env.targets.map((t, i) => [t, i]).filter(([t]) => /"t":\["creature"\]/.test(t));
+        return list.length === 1 ? { effects: [{ kind: 'exileIfDies', target: `chosen${list[0][1]}` }], used: 1 } : null;
+      }
       return env.it && env.it !== 'self' ? { effects: [{ kind: 'exileIfDies', target: env.it }], used: 1 } : null;
     }
     // "When you do, ...": an ability of its own, with targets chosen then.

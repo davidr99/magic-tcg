@@ -128,7 +128,7 @@ export function makeTriggers(h) {
     if (/^scry or surveil$/.test(v)) return [...ev('scry'), ...ev('surveil')];
     if (/^commits? a crime$/.test(v)) return ev('crime');
     if ((m = v.match(/^expend (\d+|\w+)$/)) && num(m[1])) return ev('expend', { nth: num(m[1]) });
-    if ((m = v.match(/^attacks?(?: a player| you)?$/))) return ev('youAttack', { ...combat(player) });
+    if ((m = v.match(/^attacks?(?: a player| you)?$/))) return ev('youAttack', { ...combat(player), ...(/ (?:a player|you)$/.test(v) ? { atPlayer: true } : {}) });
     if (player === 'you' && (m = v.match(new RegExp(`^attack with ${N} or more (.+)$`)))) {
       const q = h.noun(m[2]);
       return q ? ev('youAttack', { ...combat('you'), def: { when: { k: 'count', q: query({ ...q, atk: true, ctl: 'you' }), min: num(m[1]) } } }) : null;

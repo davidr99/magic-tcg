@@ -171,7 +171,6 @@ export function rulesPermMatch(state: GameState, perm: Permanent, q: Query, play
     if (!c?.attackers.includes(perm.id) || (Object.values(c.blocks).includes(perm.id) || !!c.forced?.includes(perm.id)) !== q.blkd) return false;
   }
   if (q.solo !== undefined && (state.combat?.attackers.length === 1 && state.combat.attackers[0] === perm.id) !== q.solo) return false;
-  if (q.goad && !paramsOf(keywordsOf(state, perm), 'goaded').length) return false;
   if (q.foughtNow) {
     const attacked = perm.attackedTurn === state.turn, blocked = !!state.duels?.some(([b]) => b === perm.id);
     if (q.foughtNow === 'duel') { if (!state.duels?.some(([b, a]) => b === perm.id || a === perm.id)) return false; } else if (!(q.foughtNow === 'attacked' ? attacked : q.foughtNow === 'blocked' ? blocked : attacked || blocked)) return false;
@@ -182,7 +181,30 @@ export function rulesPermMatch(state: GameState, perm: Permanent, q: Query, play
   if (q.commonCol && !defOf(state, perm.id).colors.some((c) => commonColors(state).includes(c))) return false;
   if (q.sameHost && (!perm.attachedTo || perm.attachedTo !== permOrLeft(state, sourceId)?.attachedTo)) return false;
   if (q.auraBy && !perm.attachments.some((id) => { const x = findPermanent(state, id)?.perm; return !!x && x.controller === player && hasSubtype(defOf(state, id), 'Aura'); })) return false;
+  if (q.ctlHost !== undefined && (perm.controller === hostPlayer(state, sourceId)) !== q.ctlHost) return false;
+  if (q.rel) {
+    for (const r of q.rel) {
+      const id = r.to === '@self' ? sourceId : r.to === '@host' ? permOrLeft(state, sourceId)?.attachedTo : r.to;
+      if (!id || !related(state, perm, r.is, id)) return false;
+    }
+  }
+  if (!q.goad && !q.ptEq && !q.tall && !q.cmpA && !q.extreme) return true;
+  if (!printed) return measured(state, perm, q, player, sourceId, printed);
+  // Static abilities that look at keywords or sizes may depend on each other: two levels deep, only what is printed counts.
+  if (deep >= 2) {
+    const def = defOf(state, perm.id), p = def.power ?? 0, t = def.toughness ?? 0;
+    return !q.goad && !q.cmpA && !q.extreme && (!q.ptEq || p === t) && (!q.tall || t > p);
+  }
+  deep++;
+  try { return measured(state, perm, q, player, sourceId, printed); } finally { deep--; }
+}
+let deep = 0;
+
+/** The parts of a query that ask for keywords and sizes as they are now. */
+function measured(state: GameState, perm: Permanent, q: Query, player: PlayerId, sourceId: string | undefined, printed: boolean): boolean {
+  if (q.goad && !paramsOf(keywordsOf(state, perm), 'goaded').length) return false;
   if (q.ptEq && effectivePower(state, perm) !== effectiveToughness(state, perm)) return false;
+  if (q.tall && effectiveToughness(state, perm) <= effectivePower(state, perm)) return false;
   if (q.cmpA) {
     const v = q.cmpA.of === 'mv' ? defOf(state, perm.id).manaValue : q.cmpA.of === 'power' ? effectivePower(state, perm) : effectiveToughness(state, perm);
     const n = evalAmt(state, q.cmpA.a, { controller: player, ...(sourceId ? { sourceId } : {}) });
@@ -193,13 +215,6 @@ export function rulesPermMatch(state: GameState, perm: Permanent, q: Query, play
     const v = (x: Permanent): number => (extreme.endsWith('Mv') ? defOf(state, x.id).manaValue : effectivePower(state, x));
     const all = [...state.players.p1.battlefield, ...state.players.p2.battlefield].filter((x) => (!extremeOwn || x.controller === perm.controller) && permMatches(state, x, rest, player, sourceId, printed)).map(v);
     if (!all.length || v(perm) !== (extreme.startsWith('least') ? Math.min(...all) : Math.max(...all))) return false;
-  }
-  if (q.ctlHost !== undefined && (perm.controller === hostPlayer(state, sourceId)) !== q.ctlHost) return false;
-  if (q.rel) {
-    for (const r of q.rel) {
-      const id = r.to === '@self' ? sourceId : r.to === '@host' ? permOrLeft(state, sourceId)?.attachedTo : r.to;
-      if (!id || !related(state, perm, r.is, id)) return false;
-    }
   }
   return true;
 }

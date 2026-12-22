@@ -233,7 +233,7 @@ export function permMatches(state: GameState, perm: Permanent, q: Query, player:
   if (q.ent && perm.enteredTurn !== state.turn) return false;
   if (q.opposing && (!sourceId || !state.combat || !Object.entries(state.combat.blocks).some(([b, a]) => (a === sourceId && blockerOf(b) === perm.id) || (a === perm.id && blockerOf(b) === sourceId)))) return false;
   if (!extraPermMatch(state, perm, q)) return false;
-  if ((q.or || q.not || q.rel || q.auraBy || q.ptEq || q.cmpA || q.extreme || q.atPl || q.lastAtk !== undefined || q.susp || q.commonCol || q.sameHost || q.blkd !== undefined || q.solo !== undefined || q.goad || q.foughtNow || q.ctlHost !== undefined) && !rulesPermMatch(state, perm, q, player, sourceId, printed)) return false;
+  if ((q.or || q.not || q.rel || q.auraBy || q.ptEq || q.tall || q.cmpA || q.extreme || q.atPl || q.lastAtk !== undefined || q.susp || q.commonCol || q.sameHost || q.blkd !== undefined || q.solo !== undefined || q.goad || q.foughtNow || q.ctlHost !== undefined) && !rulesPermMatch(state, perm, q, player, sourceId, printed)) return false;
   if (q.att && perm.attachedTo !== sourceId) return false;
   if ((q.ench !== undefined || q.eqp !== undefined || q.anyctr !== undefined || q.mod !== undefined) && !stateMatches(state, perm, q)) return false;
   if (q.fd !== undefined && !!perm.faceDown !== q.fd) return false;
