@@ -11,6 +11,8 @@ export function makeMore(h, k) {
   const parse = (t) => JSON.parse(t.slice(2));
   // Token subtypes that no printed card has.
   for (const w of ['Servo', 'Camarid', 'Nautilid', 'Incubator', 'Pentavite', 'Tetravite', 'Triskelavite', 'Army', 'Scion']) for (const x of [w.toLowerCase(), `${w.toLowerCase()}s`]) if (!singular.has(x)) singular.set(x, w);
+  // An Un-card has the subtype You.
+  singular.delete('you');
   for (const [many, one] of Object.entries({ heroes: 'hero', armies: 'army', allies: 'ally', faeries: 'faerie', harpies: 'harpy', mercenaries: 'mercenary', fungi: 'fungus', octopuses: 'octopus', dwarves: 'dwarf', wolves: 'wolf', elves: 'elf', werewolves: 'werewolf', spies: 'spy', zombies: 'zombie', phoenixes: 'phoenix', sphinxes: 'sphinx', foxes: 'fox', oxen: 'ox', mice: 'mouse', homunculi: 'homunculus', cyclopes: 'cyclops' })) if (singular.has(one) && !singular.has(many)) singular.set(many, singular.get(one));
   const isGroup = (t) => typeof t === 'string' && t.startsWith('q:');
   const COLOR = Object.fromEntries(Object.entries(COLORS).filter(([, v]) => /^[WUBRG]$/.test(v)));
@@ -36,6 +38,8 @@ export function makeMore(h, k) {
       .replace(/^until end of turn, (creatures you control) (gain [a-z ]+?) and (get \+\d\/\+\d) for each (basic land type among lands you control)\b/g, '$1 $2 until end of turn. $1 $3 until end of turn for each $4')
       .replace(/^(turn target face-down creature you control face up)\. at the beginning of the next end step, sacrifice it\b/g, '$1. sacrifice that creature at the beginning of the next end step')
       .replace(/\bif that player controls (an? [a-z]+), they (gain|lose|draw|discard)\b/g, 'if that player controls $1, that player $2s')
+      .replace(/^you and ([^."]+? you control) have hexproof(?=\.|$)/, 'you have hexproof. $1 have hexproof')
+      .replace(/ and (\d+) damage to you and each creature you control\./, '. ~ deals $1 damage to you. ~ deals $1 damage to each creature you control.')
       .replace(/^(when(?:ever)? (?:another|an?|one or more) [^,]+ enters?, if) (?:it (was|wasn't) cast|you cast it)\b/, (_m, a, b) => `${a} the newcomer ${b ?? 'was'} cast`)
       .replace(/\bcreatures that each have toughness greater than their power\b/g, 'creatures with toughness greater than their power')
       .replace(/\bdestroy (target creature or planeswalker|target .+?)\. if that permanent was an? ([a-z]+) planeswalker, her controller/g, 'destroy $1. if that permanent was a $2 planeswalker, its controller')

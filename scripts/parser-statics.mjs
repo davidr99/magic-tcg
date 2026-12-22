@@ -502,6 +502,9 @@ export function makeStatics(c) {
     }[t];
     if (known) return known;
     if (new RegExp(`^${ROLE}$`).test(t)) return base.attaches ? ['attached'] : null;
+    // "You or a Hero you control".
+    const mine = /^you (?:or an?|and) (.+ you control)$/.exec(t);
+    if (mine) { const q = c.noun(mine[1]); return q && !q.z ? ['you', query(q)] : null; }
     const q = c.noun(t.replace(/^an? /, ''));
     return q && !q.z ? [query(q)] : null;
   }
