@@ -43,12 +43,14 @@ export function keywordLabel(k: string): string {
     case 'cantBlock': return `Can't block ${things(rest)}`;
     case 'notBy': return `Can't be blocked by ${things(rest)}`;
     case 'onlyBy': return `Blocked only by ${things(rest)}`;
+    case 'walk': return "Can't be blocked while the defending player has certain lands";
+    case 'helps': return `Counts for more when it crews, saddles or stations (${rest.split('=')[0]!.replaceAll('+', ', ')})`;
     default: return k;
   }
 }
 
 const SHORT: Record<string, string> = {
-  pro: 'Pro', hexfrom: 'Hex from', shroudfrom: 'Shroud from', cantBlock: "Can't block some", notBy: 'Evasive', onlyBy: 'Evasive', minBlockers: 'Evasive', maxBlockers: 'One blocker',
+  pro: 'Pro', hexfrom: 'Hex from', shroudfrom: 'Shroud from', cantBlock: "Can't block some", notBy: 'Evasive', onlyBy: 'Evasive', minBlockers: 'Evasive', maxBlockers: 'One blocker', walk: 'Landwalk', helps: 'Helper',
 };
 
 /** The same for the small badge on a card. */

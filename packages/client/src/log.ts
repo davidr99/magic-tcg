@@ -171,6 +171,16 @@ export function describeEvent(e: GameEvent, ctx: LogCtx): { text: string; kind: 
       return { text: e.name === 'lore' ? `${permName(ctx, e.permanentId)} reaches chapter ${e.to}.` : `${permName(ctx, e.permanentId)} becomes level ${e.to}.`, kind: 'play' };
     case 'doorUnlocked':
       return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'unlock')} a door of ${cardName(e.card)}.`, kind: 'play' };
+    case 'speedChanged':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, e.to > e.from ? 'speed' : 'slow')} ${e.to > e.from ? 'up' : 'down'}: speed ${e.to}.`, kind: 'neutral' };
+    case 'ringTempted':
+      return { text: `The Ring tempts ${who(ctx, e.player).toLowerCase() === 'you' ? 'you' : who(ctx, e.player)}${e.bearer ? `: ${permName(ctx, e.bearer)} is the Ring-bearer` : ''}.`, kind: 'neutral' };
+    case 'energyGained':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'get')} ${e.count} energy.`, kind: 'neutral' };
+    case 'becameReady':
+      return { text: `${permName(ctx, e.permanentId)} is ${e.how === 'crew' ? 'crewed' : 'saddled'}.`, kind: 'play' };
+    case 'permanentUnattached':
+      return { text: `${permName(ctx, e.permanentId)} comes off.`, kind: 'neutral' };
     case 'turnLimitReached':
       return { text: 'The turn limit was reached.', kind: 'system' };
     case 'gameEnded':

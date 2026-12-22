@@ -60,6 +60,10 @@ export function abilityCostText(cost: NonNullable<CardDef['activated']>[number][
   if (cost.mana) parts.push(cost.mana);
   if (cost.tap) parts.push('tap');
   if (cost.crew !== undefined) parts.push(`tap creatures with total power ${cost.crew}`);
+  if (cost.untapThis) parts.push('untap this');
+  if (cost.exertThis) parts.push('exert this');
+  if (cost.millCards) parts.push(`mill ${cost.millCards === 1 ? 'a card' : `${cost.millCards} cards`}`);
+  if (cost.granter) parts.push(`${cost.granter.act} the permanent that grants this`);
   if (cost.energy) parts.push(`${cost.energy} energy`);
   if (cost.life) parts.push(`${cost.life} life`);
   if (cost.counter) parts.push(`remove ${cost.counter.count} ${cost.counter.name === '+1' ? '+1/+1' : cost.counter.name} counter${cost.counter.count === 1 ? '' : 's'}`);
