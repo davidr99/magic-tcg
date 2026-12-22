@@ -197,9 +197,10 @@ export function makeWalkerRules(api) {
     if ((m = s.match(/^(~|target .+?|up to one target .+?|it) becomes an? (\d+)\/(\d+) (.*?)creature(?: with (.+?))?(?: that's still a (?:planeswalker|land)| in addition to its other types)*( until end of turn)?$/)) && (/ that's still| in addition/.test(s) || !m[6])) {
       if (/still|addition|until end of turn/.test(m[4] + (m[5] ?? ''))) return null;
       const lasting = !m[6];
+      // Losing its other types for good is for the other rules.
+      if (lasting && !/ in addition| still a land/.test(s)) return undefined;
       const effs = clause(`${m[1]} becomes a ${m[2]}/${m[3]} ${m[4]}creature${m[5] ? ` with ${m[5]}` : ''} until end of turn`, env);
       if (!effs || effs.length !== 1 || effs[0].kind !== 'animate') return null;
-      if (lasting && !/ in addition| still a land/.test(s)) return null;
       return lasting ? [{ ...effs[0], duration: 'permanent' }] : effs;
     }
     if ((m = s.match(/^double the number of loyalty counters on ~$/))) return [{ kind: 'named', name: 'loyalty', count: 1, per: { n: 'named', name: 'loyalty' } }];

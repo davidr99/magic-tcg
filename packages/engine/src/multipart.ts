@@ -7,6 +7,7 @@ import type {
   ActivatedAbility, CardDef, Cond, EffectCtx, GameEvent, GameState, Permanent, PlayerId, StackItem,
 } from './types.js';
 import { defOf, findPermanent, isInstantSpeed, permsMatching, cardInZoneMatches, parseQuery } from './core.js';
+import { bump } from './turn-facts.js';
 import { animate, movePermToZone, putCardOntoBattlefield, sacrificePermanent, shuffleLibrary } from './effects.js';
 
 /** The card an instance is, whichever face it is showing. */
@@ -150,7 +151,10 @@ export function leaveStack(state: GameState, item: StackItem, to: 'graveyard' | 
   } else if (resolved && def.after === 'shuffle') {
     ps.library.push(item.card);
     shuffleLibrary(state, item.controller, events);
-  } else ps[to].push(item.card);
+  } else {
+    ps[to].push(item.card);
+    if (to === 'graveyard' && !defOf(state, item.card).cardTypes.some((t) => t === 'instant' || t === 'sorcery')) bump(state, 'descended', item.controller);
+  }
 }
 
 // ---------------------------------------------------------------------------

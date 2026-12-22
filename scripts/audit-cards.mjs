@@ -6,14 +6,19 @@ const issues = [];
 /** One spell, mode, trigger or ability: its targets and the effects that use them. */
 function check(label, targets, effects, aura = false) {
   const n = (targets ?? []).length;
-  // Emblems and tokens with abilities: those have targets of their own.
+  // Emblems and tokens with abilities, and a "when you do" part: those have targets of their own.
   const nested = [];
-  const text = JSON.stringify(effects ?? [], (k, v) => { if (k !== 'triggers' && k !== 'abilities') return v; nested.push(...(Array.isArray(v) ? v : [...(v.triggers ?? []), ...(v.activated ?? [])])); return undefined; });
+  const text = JSON.stringify(effects ?? [], (k, v) => {
+    if (v?.kind === 'reflex') { check(`${label} (when you do)`, v.targets, v.effects); return undefined; }
+    if (k !== 'triggers' && k !== 'abilities') return v;
+    nested.push(...(Array.isArray(v) ? v : [...(v.triggers ?? []), ...(v.activated ?? [])]));
+    return undefined;
+  });
   nested.forEach((x, i) => { for (const part of x.modes ?? [x]) check(`${label} nested ${i + 1}`, part.targets, part.effects); });
   const used = new Set([...text.matchAll(/"(?:chosen|controllerOf|ownerOf)(\d)"/g)].map((m) => Number(m[1])));
   // These effects always act on their targets by position.
   if (/"kind":"fight"/.test(text) && !/"a":"self"/.test(text)) { used.add(0); used.add(1); }
-  if (/"kind":"counter(Spell|UnlessPay)"/.test(text)) used.add(0);
+  if (/"kind":"counter(Spell|UnlessPay)"(?!,"target":"subject")/.test(text)) used.add(0);
   for (const i of used) if (i >= n) issues.push(`${label}: uses target ${i + 1} but declares ${n}`);
   if (!aura) for (let i = 0; i < n; i++) if (!used.has(i)) issues.push(`${label}: target ${i + 1} is never used (${text.slice(0, 160)})`);
 }

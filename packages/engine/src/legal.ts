@@ -2,6 +2,7 @@
 import type {
   Action, ActivatedAbility, AbilityCost, CardDef, Color, Effect, GameState, Permanent, PlayerId, TargetKind,
 } from './types.js';
+import { requiredBlocks } from './block-rules.js';
 import {
   addCosts, adjustCost, canAttackNow, canBlockNow, canPayMana, checkCond, costWithX, defOf, effectivePower, findPermanent, hasKeyword, hasSubtype, hasX, isCreatureCard,
   isInstantSpeed, isQuery, keywordsOf, manaSources, opponentOf, parseQuery, permMatches, permsMatching, sumStatic, targetCandidates,
@@ -370,6 +371,13 @@ export function evasionReason(state: GameState, attacker: Permanent, blocker: Pe
   if (a.has('fear') && !artifact && !bDef.colors.includes('B')) return 'Only artifact or black creatures can block an attacker with fear';
   if (a.has('intimidate') && !artifact && !bDef.colors.some((c) => aDef.colors.includes(c))) return 'Only artifact creatures or ones sharing a colour can block an attacker with intimidate';
   if (a.has('skulk') && effectivePower(state, blocker) > effectivePower(state, attacker)) return 'A creature with greater power cannot block an attacker with skulk';
+  const only = aDef.blockLimit?.only;
+  if (blocker.cantBlockIds?.includes(attacker.id)) return 'That creature cannot block this attacker this turn';
+  if (aDef.blockLimit?.stronger && effectivePower(state, blocker) > effectivePower(state, attacker)) return 'Creatures with greater power cannot block this attacker';
+  if (only && !only.some((x) => permMatches(state, blocker, parseQuery(x), attacker.controller, attacker.id))) return 'That creature cannot block this attacker';
+  if (aDef.blockLimit?.weaker && effectivePower(state, blocker) < effectivePower(state, attacker)) return 'Creatures with less power cannot block this attacker';
+  const cannot = bDef.cantBlockQ;
+  if (cannot && permMatches(state, attacker, parseQuery(cannot), blocker.controller, blocker.id)) return 'That creature cannot block this attacker';
   const limit = aDef.blockLimit?.q;
   if (limit && permMatches(state, blocker, parseQuery(limit), attacker.controller, attacker.id)) return 'That creature cannot block this attacker';
   if (bDef.colors.some((c) => a.has(`pro${c}`))) return 'That attacker has protection from the blocker\'s colour';
@@ -383,7 +391,11 @@ export function evasionReason(state: GameState, attacker: Permanent, blocker: Pe
 
 /** Creatures that attack each combat if able and could attack now. */
 export function requiredAttackers(state: GameState, player: PlayerId): string[] {
-  return possibleAttackers(state, player).filter((id) => hasKeyword(state, findPermanent(state, id)!.perm, 'mustAttack'));
+  const able = possibleAttackers(state, player);
+  return able.filter((id) => {
+    const kws = keywordsOf(state, findPermanent(state, id)!.perm);
+    return kws.has('mustAttack') && !(kws.has('cantAttackAlone') && able.length === 1);
+  });
 }
 
 /** True if the defending player has any legal block available. */
@@ -396,7 +408,7 @@ export function hasPossibleBlockers(state: GameState, defender: PlayerId): boole
     const attacker = findPermanent(state, attackerId)?.perm;
     if (!attacker) continue;
     const eligible = blockers.filter((b) => blockerBlockReason(state, b.id, attackerId) === null);
-    const need = hasKeyword(state, attacker, 'menace') ? 2 : 1;
+    const need = Math.max(hasKeyword(state, attacker, 'menace') ? 2 : 1, defOf(state, attackerId).blockLimit?.min ?? 1);
     if (eligible.length >= need) return true;
   }
   return false;
@@ -423,6 +435,7 @@ export function validateDeclareAttackers(state: GameState, player: PlayerId, att
     }
   }
   if (requiredAttackers(state, player).some((id) => !seen.has(id))) return 'A creature that attacks each combat if able must attack';
+  if (attackers.length === 1 && hasKeyword(state, findPermanent(state, attackers[0]!)!.perm, 'cantAttackAlone')) return "That creature can't attack alone";
   return attackTargetsError(state, player, attackers, targets);
 }
 
@@ -452,7 +465,12 @@ export function validateDeclareBlockers(state: GameState, player: PlayerId, bloc
       const n = counts[attackerId] ?? 0;
       if (n === 1) return 'A creature with menace can only be blocked by two or more creatures';
     }
+    const least = defOf(state, attackerId).blockLimit?.min;
+    if (least !== undefined && (counts[attackerId] ?? 0) > 0 && counts[attackerId]! < least) return `That attacker can't be blocked except by ${least} or more creatures`;
   }
+  const ids = Object.keys(blocks);
+  if (ids.length === 1 && hasKeyword(state, findPermanent(state, ids[0]!)!.perm, 'cantBlockAlone')) return "That creature can't block alone";
+  if (requiredBlocks(state, player, blocks)) return 'A creature must block if able';
   return null;
 }
 

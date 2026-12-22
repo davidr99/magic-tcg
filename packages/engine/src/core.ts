@@ -4,6 +4,7 @@ import type {
 } from './types.js';
 import { abilityHolders, namedCounters } from './walkers.js';
 import { multipartCond } from './multipart.js';
+import { factOf } from './turn-facts.js';
 
 export const ENGINE_VERSION = '1.0.0';
 export const DECK_SIZE = 60;
@@ -166,8 +167,8 @@ const NON_CREATURE_SUBTYPES = new Set([
 /** The parts of a query that only depend on the printed card. */
 export function cardMatches(def: CardDef, q: Query): boolean {
   const types = def.cardTypes as string[];
-  if (q.t && !q.t.some((t) => types.includes(t))) return false;
-  if (q.all && !q.all.every((t) => types.includes(t))) return false;
+  if (q.t && !q.t.some((t) => types.includes(t)) && !(q.veh && hasSubtype(def, 'Vehicle'))) return false;
+  if (q.all && !q.all.every((t) => types.includes(t)) && !(q.veh && hasSubtype(def, 'Vehicle'))) return false;
   if (q.nt && q.nt.some((t) => types.includes(t))) return false;
   if (q.st && !q.st.some((t) => hasSubtype(def, t))) return false;
   if (q.nst && q.nst.some((t) => hasSubtype(def, t))) return false;
@@ -177,6 +178,7 @@ export function cardMatches(def: CardDef, q: Query): boolean {
   if (q.nc && q.nc.some((c) => def.colors.includes(c))) return false;
   if (q.cl && def.colors.length > 0) return false;
   if (q.mc && def.colors.length < 2) return false;
+  if (q.hist && !types.includes('artifact') && !def.supertypes.includes('legendary') && !hasSubtype(def, 'Saga')) return false;
   if (q.mvmin !== undefined && def.manaValue < q.mvmin) return false;
   if (q.mvmax !== undefined && def.manaValue > q.mvmax) return false;
   return true;
@@ -208,9 +210,21 @@ export function permMatches(state: GameState, perm: Permanent, q: Query, player:
   if (q.oth && perm.id === sourceId) return false;
   if (q.ctl === 'you' && perm.controller !== player) return false;
   if (q.ctl === 'opp' && perm.controller === player) return false;
+  if (q.def && (!state.combat || perm.controller === state.activePlayer)) return false;
+  if (q.own && (perm.owner === player) !== (q.own === 'you')) return false;
   if (q.tap !== undefined && perm.tapped !== q.tap) return false;
   if (q.tok !== undefined && !!perm.isToken !== q.tok) return false;
   if (q.ctr && perm.plus1Counters <= 0) return false;
+  if (q.cnt && perm.plus1Counters === 0 && !perm.stunned && !Object.values(perm.counters ?? {}).some((n) => n > 0)) return false;
+  if (q.hurt && !state.turnFacts?.hurtBy?.[perm.id]) return false;
+  if (q.ent && perm.enteredTurn !== state.turn) return false;
+  if (q.opposing && (!sourceId || !state.combat || (state.combat.blocks[perm.id] !== sourceId && state.combat.blocks[sourceId] !== perm.id))) return false;
+  if ((q.lessPow || q.morePow) && !printed) {
+    const src = sourceId ? findPermanent(state, sourceId)?.perm ?? state.left?.[sourceId]?.perm : undefined;
+    if (!src) return false;
+    const diff = effectivePower(state, perm) - effectivePower(state, src);
+    if (q.lessPow ? diff >= 0 : diff <= 0) return false;
+  }
   const atk = !!state.combat?.attackers.includes(perm.id);
   const blk = !!state.combat && Object.prototype.hasOwnProperty.call(state.combat.blocks, perm.id);
   if (q.atk && q.blk) { if (!atk && !blk) return false; } else if (q.atk && !atk) return false; else if (q.blk && !blk) return false;
@@ -263,14 +277,23 @@ function sourcePerm(state: GameState, ctx: Partial<EffectCtx>): Permanent | unde
 export function evalAmt(state: GameState, a: Amt | undefined, ctx: Partial<EffectCtx> & { controller: PlayerId }, printed = false): number {
   if (!a) return 1;
   switch (a.n) {
-    case 'count': return countMatching(state, a.q, ctx.controller, ctx.sourceId, printed, ctx.card);
+    case 'count': return countMatching(state, a.q, a.whose ? ctx.subjectPlayer ?? ctx.controller : ctx.controller, ctx.sourceId, printed, ctx.card);
     case 'named': { const src = sourcePerm(state, ctx); return src ? namedCounters(state, src, a.name) : 0; }
     case 'x': return ctx.x ?? sourcePerm(state, ctx)?.x ?? 0;
     case 'event': return ctx.amount ?? 0;
     case 'hand': return state.players[a.who === 'you' ? ctx.controller : opponentOf(ctx.controller)].hand.length;
+    case 'life': return state.players[a.who === 'you' ? ctx.controller : opponentOf(ctx.controller)].life;
+    case 'turn': return factOf(state, a.f, a.who, ctx.controller);
+    case 'blockers': return Math.max(0, Object.values(state.combat?.blocks ?? {}).filter((x) => x === ctx.sourceId).length - (a.over ?? 0));
+    case 'theirHand': return state.players[ctx.subjectPlayer ?? ctx.controller].hand.length;
+    case 'theirLife': return Math.max(0, state.players[ctx.subjectPlayer ?? ctx.controller].life);
+    case 'minus': { const v = (x: Amt | number): number => (typeof x === 'number' ? x : evalAmt(state, x, ctx, printed)); return Math.max(0, v(a.a) - v(a.b)); }
+    case 'theirHalfLife': return Math.ceil(Math.max(0, state.players[ctx.subjectPlayer ?? ctx.controller].life) / 2);
     default: {
       const id = a.of === 'self' ? ctx.sourceId : a.of === 'subject' ? ctx.subject : ctx.targets?.[a.of === 'chosen0' ? 0 : 1];
       const info = infoAbout(state, ctx, id);
+      // A spell the event is about has a mana value too.
+      if (!info && a.n === 'mv' && id && state.cardOf[id]) return defOf(state, id).manaValue + (state.stack.find((x) => x.card === id && x.kind === 'spell')?.x ?? 0);
       return info ? Math.max(0, info[a.n]) : 0;
     }
   }
@@ -312,6 +335,26 @@ export function checkCond(state: GameState, c: Cond | undefined, ctx: Partial<Ef
     case 'mark': return !!sourcePerm(state, ctx)?.marks?.[c.name];
     case 'lastTurnSpells':
     case 'day': return multipartCond(state, c);
+    case 'turn': { const n = factOf(state, c.f, c.who, ctx.controller); return n >= (c.min ?? 0) && n <= (c.max ?? Infinity); }
+    case 'wasCast': { const how = sourcePerm(state, ctx)?.wasCast; return c.hand ? how === 'hand' : !!how; }
+    case 'is': {
+      const own = sourcePerm(state, ctx);
+      const id = c.of === 'self' ? ctx.sourceId : c.of === 'subject' ? ctx.subject : own?.attachedTo;
+      const perm = id ? findPermanent(state, id)?.perm ?? state.left?.[id]?.perm : undefined;
+      return !!perm && permMatches(state, perm, parseQuery(c.q), ctx.controller, ctx.sourceId, printed);
+    }
+    case 'totalPower': {
+      const q = { t: ['creature'], ctl: 'you' as const, ...(c.atk ? { atk: true } : {}) };
+      return me.battlefield.filter((x) => permMatches(state, x, q, ctx.controller, undefined, printed)).reduce((n, x) => n + (printed ? defOf(state, x.id).power ?? 0 : effectivePower(state, x)), 0) >= c.min;
+    }
+    case 'powers': return new Set(me.battlefield.filter((x) => isCreaturePerm(state, x)).map((x) => (printed ? defOf(state, x.id).power ?? 0 : effectivePower(state, x)))).size >= c.min;
+    case 'delirium': return new Set(me.graveyard.filter((id) => id !== ctx.card).flatMap((id) => defOf(state, id).cardTypes)).size >= c.min;
+    case 'more': { const a = evalAmt(state, c.a, ctx, printed), b = evalAmt(state, c.b, ctx, printed); return c.eq ? a >= b : a > b; }
+    case 'beforeAttack': return state.activePlayer === ctx.controller && (['upkeep', 'draw', 'main1', 'beginCombat'].includes(state.step) || (state.step === 'declareAttackers' && !state.combat));
+    case 'iAttacked': { const how = sourcePerm(state, ctx)?.fought; return c.orBlocked ? !!how : how === 'attacked'; }
+    case 'theirHand': { const n = state.players[ctx.subjectPlayer ?? ctx.controller].hand.length; return n >= (c.min ?? 0) && n <= (c.max ?? Infinity); }
+    case 'here': return !!ctx.sourceId && me.battlefield.some((x) => x.id === ctx.sourceId);
+    case 'hurtByMe': return !!ctx.subject && !!ctx.sourceId && !!state.turnFacts?.hurtBy?.[ctx.subject]?.includes(ctx.sourceId);
     case 'and': return c.all.every((x) => checkCond(state, x, ctx, printed));
     case 'or': return c.any.some((x) => checkCond(state, x, ctx, printed));
     case 'not': return !checkCond(state, c.c, ctx, printed);

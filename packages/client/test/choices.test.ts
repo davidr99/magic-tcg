@@ -26,8 +26,10 @@ describe('card menu', () => {
   it('reaches every way and target of every card, with a label', () => {
     const lands = ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'].flatMap((n) => [n, n]);
     const missing: string[] = [];
+    // Loading the whole pool again for every card would take minutes.
+    const cards = ALL_CARDS.filter((c) => c.name === 'Mountain');
     for (const def of ALL_CARDS) {
-      const s = freshGame({ p1Hand: [def.id, 'Mountain'], p1Board: [...lands, 'Grizzly Bears'], p2Board: ['Grizzly Bears', 'Bonesplitter'], p1Graveyard: ['Grizzly Bears', def.id] });
+      const s = freshGame({ cards, p1Hand: [def.id, 'Mountain'], p1Board: [...lands, 'Grizzly Bears'], p2Board: ['Grizzly Bears', 'Bonesplitter'], p1Graveyard: ['Grizzly Bears', def.id] });
       const legal = getLegalActions(s, 'p1');
       for (const id of [s.players.p1.hand[0]!, s.players.p1.graveyard[1]!]) {
         const actions = actionsFor(legal, id);

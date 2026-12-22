@@ -59,6 +59,9 @@ const PURPOSE_TITLE: Record<string, string> = {
   payCost: 'Pay the cost',
   sacrifice: 'Sacrifice',
   legendRule: 'Legend rule',
+  pick: 'Choose your permanents',
+  unless: 'Will you pay?',
+  choose: 'Choose one',
   dig: 'Look at the top of your library',
   handPick: "Your opponent's hand",
 };

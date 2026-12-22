@@ -11,7 +11,7 @@ import {
 } from './flow.js';
 import {
   checkStateBasedActions, completePendingEffect, endGame, loseLife, movePermToZone, payManaCost,
-  putCardOntoBattlefield, requestChoice, requestMulliganBottom, runDiesTrigger, runEffects, sacrificePermanent,
+  putCardOntoBattlefield, requestChoice, requestMulliganBottom, runDiesTrigger, runEffects, sacrificePermanent, tapPerm,
 } from './effects.js';
 import { collectTriggers, triggerWard } from './triggers.js';
 import {
@@ -20,6 +20,7 @@ import {
   validateDeclareAttackers, validateDeclareBlockers,
 } from './legal.js';
 import { baseDefOf, faceDef, isSpecialAction, landFaces, makePreparedCopy, setFace } from './multipart.js';
+import { requiredBlocks } from './block-rules.js';
 import { nextRandom, seedToRng, shuffle } from './rng.js';
 import { payLoyalty } from './walkers.js';
 
@@ -40,6 +41,7 @@ const VALID_KEYWORDS = new Set([
   'cantAttack', 'mustAttack', 'doesntUntap', 'blocksOnlyFlying', 'uncounterable', 'fear', 'intimidate', 'shadow', 'horsemanship',
   'skulk', 'changeling', 'infect', 'wither', 'plainswalk', 'islandwalk', 'swampwalk', 'mountainwalk', 'forestwalk',
   'proW', 'proU', 'proB', 'proR', 'proG',
+  'noCombatDamage', 'mustBlock', 'mustBeBlocked', 'lure', 'cantAttackAlone', 'cantBlockAlone', 'flanking',
 ]);
 const VALID_TARGET_KINDS = new Set<string>([
   'anyTarget', 'creature', 'creatureYouControl', 'opponentCreature', 'otherCreature', 'nonblackCreature',
@@ -54,12 +56,16 @@ const VALID_EFFECTS = new Set([
   'returnFromGraveyardToHand', 'noop', 'toLibrary', 'namedToken', 'search', 'dig', 'fromGraveyard', 'exileGraveyard', 'sacrifice',
   'edict', 'attach', 'gainControl', 'regenerate', 'addMana', 'may', 'cond', 'delay', 'shuffle', 'fog', 'prevent', 'named', 'energy', 'monarch', 'impulse', 'animate', 'copyToken', 'handPick', 'extraTurn', 'emblem', 'loseGame', 'setLife',
   'transform', 'flickerBack', 'setDay', 'mark', 'unlock',
+  'unless', 'forPlayers', 'choose', 'reflex', 'removeFromCombat', 'skipUntap', 'provoke', 'cantBlockMe',
 ]);
 const VALID_TRIGGERS = new Set([
   'enters', 'dies', 'leaves', 'toGraveyard', 'attacks', 'attacksAlone', 'youAttack', 'blocks', 'becomesBlocked', 'combatDamagePlayer',
   'damagePlayer', 'dealtDamage', 'upkeep', 'endStep', 'beginCombat', 'cast', 'gainLife', 'draw', 'discard', 'sacrificed',
   'loyaltyAbility',
   'main1', 'transforms', 'dayChanges', 'chapter', 'levels', 'unlocked',
+  'castSelf', 'cycle', 'taps', 'untaps', 'targeted', 'countersPut', 'blocksCreature', 'blockedBy', 'damageCreature', 'combatDamageCreature',
+  'dealsDamage', 'dealsCombatDamage', 'dealtCombatDamage', 'playerDamaged', 'loseLife', 'scry', 'surveil', 'gyLeave', 'crime', 'expend',
+  'unblocked', 'youBlocked', 'drawStep', 'main2', 'endCombat', 'state',
 ]);
 
 function validTargetKind(kind: unknown): boolean {
@@ -74,8 +80,8 @@ function validTargetKind(kind: unknown): boolean {
 
 /** Every chosenN an effect list mentions must have a matching target. */
 function checkChosen(effects: unknown, slots: number, where: string, errs: string[]): void {
-  // Emblems and tokens made by an effect have targets of their own; checkNested looks at those.
-  const own = JSON.stringify(effects ?? [], (k, v: unknown) => (k === 'triggers' || k === 'abilities' ? undefined : v));
+  // Emblems and tokens made by an effect, and a "when you do" part, have targets of their own; those are checked with them.
+  const own = JSON.stringify(effects ?? [], (k, v: unknown) => (k === 'triggers' || k === 'abilities' || (v as { kind?: string } | null)?.kind === 'reflex' ? undefined : v));
   for (const m of own.matchAll(/"(?:chosen|controllerOf)(\d)"/g)) {
     if (Number(m[1]) >= slots) errs.push(`${where}: uses target ${m[1]} but has ${slots}`);
   }
@@ -109,6 +115,13 @@ function checkEffectList(list: unknown, where: string, errs: string[]): void {
     checkNested(e as Parameters<typeof checkNested>[0], where, errs);
     checkEffectList(eff.effects, where, errs);
     checkEffectList(eff.otherwise, where, errs);
+    checkEffectList((e as { then?: unknown }).then, where, errs);
+    if (eff.kind === 'reflex') {
+      const kinds = (e as { targets?: string[] }).targets ?? [];
+      for (const k of kinds) if (!validTargetKind(k)) errs.push(`${where}: unknown target kind "${k}"`);
+      checkChosen(eff.effects, kinds.length, where, errs);
+    }
+    if (eff.kind === 'choose') for (const o of (e as { options?: { effects?: unknown }[] }).options ?? []) checkEffectList(o.effects, where, errs);
     if (eff.kind === 'damage' && (typeof eff.amount !== 'number' || eff.amount < 0)) errs.push(`${where}: damage amount must be a non-negative number`);
     if ((eff.kind === 'draw' || eff.kind === 'discard' || eff.kind === 'mill' || eff.kind === 'scry') && (typeof eff.count !== 'number' || eff.count < 0)) errs.push(`${where}: ${eff.kind} count must be a non-negative number`);
   }
@@ -498,6 +511,9 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       if (state.activePlayer === player && state.step === 'declareAttackers' && !state.combat && requiredAttackers(state, player).length > 0) {
         throw new ActionError('A creature that attacks each combat if able must attack');
       }
+      if (state.activePlayer !== player && state.step === 'declareBlockers' && state.combat && !state.combat.blocksDeclared && requiredBlocks(state, player, {})) {
+        throw new ActionError('A creature must block if able');
+      }
       doPass(state, player, events);
       settle(state, events);
       return;
@@ -562,7 +578,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       const item: StackItem = {
         id: stackId, kind: 'spell', controller: player, card, targets: [...targets], ...(copy ? { copy: true } : {}),
         ...(variant.x !== undefined ? { x: variant.x } : {}), ...(variant.modes ? { modes: variant.modes } : {}),
-        ...(variant.kicked ? { kicked: true } : {}), ...(variant.flashback ? { flashback: true } : {}),
+        ...(variant.kicked ? { kicked: true } : {}), ...(variant.flashback ? { flashback: true } : {}), ...(zone === ps.hand ? { fromHand: true } : {}),
       };
       state.stack.push(item);
       payChosen(state, player, pay, events);
@@ -601,7 +617,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       if (perm && ability.once) (perm.abilityUses ??= {})[`a${action.ability}`] = 1;
       if (cost.tap && perm) {
         if (perm.tapped) throw new ActionError('This permanent is already tapped');
-        perm.tapped = true;
+        tapPerm(state, perm, events);
       }
       if (cost.energy) state.players[player].energy = (state.players[player].energy ?? 0) - cost.energy;
       if (cost.counter && perm) {
@@ -610,7 +626,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       }
       if (cost.craft) {
         for (const id of [...pay, action.permanent]) exileForCost(state, id, events);
-      } else if (cost.crew !== undefined) for (const id of pay) findPermanent(state, id)!.perm.tapped = true;
+      } else if (cost.crew !== undefined) for (const id of pay) tapPerm(state, findPermanent(state, id)!.perm, events);
       else payChosen(state, player, pay, events);
       if (ability.zone && (cost.discardSelf || cost.exileSelf)) {
         const ps = state.players[player];

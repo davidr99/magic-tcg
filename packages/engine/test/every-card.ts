@@ -36,7 +36,7 @@ function matching(q: Query): CardDef {
   const guess = sub.some((x) => ['Aura', 'Shrine'].includes(x)) ? 'enchantment' : sub.some((x) => ['Equipment', 'Treasure', 'Clue', 'Food', 'Blood', 'Vehicle'].includes(x)) ? 'artifact'
     : sub.some((x) => ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest', 'Desert', 'Gate', 'Lair', 'Cave', 'Locus', 'Sphere'].includes(x)) ? 'land'
       : sub.some((x) => ['Arcane', 'Lesson', 'Trap'].includes(x)) ? 'sorcery' : 'creature';
-  const types = (q.all ?? (q.t ? [q.t[0]!] : [])) as CardDef['cardTypes'];
+  const types = (q.all ?? (q.t ? [q.t.find((t) => !q.nt?.includes(t)) ?? q.t[0]!] : [])) as CardDef['cardTypes'];
   let cardTypes = types.length ? types : q.nt?.includes('creature') ? (['artifact', 'enchantment', 'instant'] as const).filter((t) => !q.nt!.includes(t)).slice(0, 1) : [guess as 'creature'];
   if (q.mc && cardTypes.length === 0) cardTypes = ['creature'];
   const colors = q.cl ? [] : q.mc ? (['G', 'W'] as const).slice() : q.c ? [q.c[0]!] : q.nc ? (['G', 'W', 'R', 'U', 'B'] as const).filter((c) => !q.nc!.includes(c)).slice(0, 1) : (['G'] as const).slice();
@@ -44,7 +44,7 @@ function matching(q: Query): CardDef {
   const power = q.pmin ?? Math.min(q.pmax ?? 2, 2);
   const toughness = q.tmin ?? Math.min(q.tmax ?? 3, 3);
   return {
-    id: `t${made++}`, name: 'Test Object', manaCost: mv ? `{${mv}}` : '{0}', manaValue: mv, colors: [...colors], typeLine: 'Test', cardTypes: [...cardTypes], supertypes: q.sup ?? [],
+    id: `t${made++}`, name: 'Test Object', manaCost: mv ? `{${mv}}` : '{0}', manaValue: mv, colors: [...colors], typeLine: 'Test', cardTypes: [...cardTypes], supertypes: q.sup ?? (q.hist ? ['legendary'] : []),
     subtypes: q.st ? [q.st[0]!] : [], keywords: q.k ? [q.k] : [], oracleText: '', power, toughness, ...(cardTypes.includes('planeswalker') ? { loyalty: 5 } : {}),
     ...(spellish && !cardTypes.includes('creature') ? { spellEffects: [{ kind: 'gainLife', player: 'you', amount: 1 }] } : {}),
   } as CardDef;
@@ -72,16 +72,23 @@ export function world(def: CardDef): GameState {
     for (const p of ['p1', 'p2'] as const) for (let i = 0; i < 3; i++) {
       const m = matching(q);
       if (q.z === 'gy') s.players[p].graveyard.push(put(s, m));
-      else if (q.z !== 'stack' && !m.cardTypes.some((t) => t === 'instant' || t === 'sorcery')) board(s, p, m, { tapped: q.tap === true, plus1Counters: q.ctr ? 2 : 0, ...(q.tok ? { isToken: true } : {}) });
+      else if (q.z !== 'stack' && !m.cardTypes.some((t) => t === 'instant' || t === 'sorcery')) {
+        const id = board(s, p, m, { tapped: q.tap === true, plus1Counters: q.ctr ? 2 : 0, ...(q.tok ? { isToken: true } : {}) });
+        // "That was dealt damage this turn".
+        if (q.hurt) ((s.turnFacts ??= {}).hurtBy ??= {})[id] = [id];
+      }
     }
+    if (q.def || q.opposing) s.combat ??= { attackers: [s.players.p1.battlefield[0]!.id], blocks: {}, blocksDeclared: true, damageDone: true } as unknown as NonNullable<GameState['combat']>;
     if (q.atk || q.blk) {
       // Something is fighting: attack with our match, blocked by theirs.
-      const mine = board(s, 'p1', matching(q), { tapped: q.tap === true });
+      const mine = board(s, 'p1', matching(q), { tapped: q.tap === true, ...(q.tok ? { isToken: true } : {}) });
       const theirs = board(s, 'p2', matching(q), { tapped: q.tap === true });
       s.combat ??= { attackers: [], blocks: {}, blocksDeclared: true, damageDone: true } as unknown as NonNullable<GameState['combat']>;
       s.combat.attackers.push(mine);
       s.combat.blocks[theirs] = mine;
-      s.combat.blocks[board(s, 'p1', matching(q))] = board(s, 'p2', matching(q), { tapped: q.tap === true });
+      const attacker = board(s, 'p2', matching(q), { tapped: q.tap === true });
+      s.combat.blocks[board(s, 'p1', matching(q))] = attacker;
+      if (q.atk && q.ctl === 'opp') s.combat.attackers.push(attacker);
     }
   }
   return s;
@@ -188,6 +195,11 @@ export function exercise(def: CardDef): string[] {
       id = board(s, 'p1', def, { plus1Counters: Math.max(3, counter.count), counters: { [counter.name]: Math.max(5, counter.count), ...(typeof ab.cost.loyalty === 'number' ? { loyalty: Math.max(def.loyalty ?? 0, -ab.cost.loyalty) } : {}) } });
       if (def.subtypes.includes('Aura')) attachTo(s, id);
     }
+    // "Blocking it": the source attacks and everything that fits blocks it.
+    if (queriesOf({ ...def, activated: [ab], triggers: undefined } as CardDef).some((q) => q.opposing)) {
+      s.combat!.attackers.push(id);
+      for (const x of s.players.p2.battlefield) if (s.cardDefs[s.cardOf[x.id]!]!.cardTypes.includes('creature')) s.combat!.blocks[x.id] = id;
+    }
     s = setTurn(s, def, wantsStack(ab));
     const acts = getLegalActions(s, 'p1').filter((a) => a.type === 'activateAbility' && a.permanent === id && a.ability === idx);
     if (acts.length === 0) {
@@ -220,6 +232,8 @@ export function exercise(def: CardDef): string[] {
     const events: GameEvent[] = [];
     flushTriggers(s, events);
     void other;
+    // Choosing no modes at all does nothing.
+    if (t.modes && !part.effects.length) return;
     if (!s.pending && s.stack.length === 0) throw new Error('found no targets');
     settleAll(s, yes);
   }); });
