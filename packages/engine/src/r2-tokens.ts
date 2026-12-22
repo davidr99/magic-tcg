@@ -203,6 +203,13 @@ export function copySources(state: GameState, ctx: Ctx, of: ObjectsOf): { perm?:
   return out;
 }
 
+/** The definition of a token with the name and text of a printed card. */
+export function printedToken(state: GameState, card: CardDef): string {
+  const id = `printed:${card.name}`;
+  state.cardDefs[id] ??= { ...card, id };
+  return id;
+}
+
 const KEEP_SHORT = 80;
 /** Long lists of changes make for long ids; a hash of them will do. */
 export function shortKey(s: string): string {
@@ -336,7 +343,7 @@ export function r2TokenEffect(state: GameState, ctx: EffectCtx, e: Effect, event
     }
     case 'markOnce': {
       const me = findPermanent(state, ctx.sourceId ?? '')?.perm ?? state.left?.[ctx.sourceId ?? '']?.perm;
-      if (me) (me.abilityUses ??= {})[e.key] = 1;
+      if (me) (me.abilityUses ??= {})[e.key] = (me.abilityUses[e.key] ?? 0) + 1;
       return [];
     }
     case 'setSubject':

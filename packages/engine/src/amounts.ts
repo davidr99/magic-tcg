@@ -185,7 +185,10 @@ export function checkMore(state: GameState, c: Cond, ctx: Ctx, printed: boolean)
     case 'objs': { const n = objectAmount(state, { n: 'objs', of: c.of, ...(c.q ? { q: c.q } : {}) }, ctx); return n >= (c.min ?? (c.max === undefined ? 1 : 0)) && n <= (c.max ?? Infinity); }
     case 'aims': return aimsAt(state, c, ctx);
     case 'status': return hasStatus(state, c, ctx);
-    case 'onceDone': return !!(findPermanent(state, ctx.sourceId ?? '')?.perm ?? state.left?.[ctx.sourceId ?? '']?.perm)?.abilityUses?.[c.key];
+    case 'onceDone': {
+      const done = (findPermanent(state, ctx.sourceId ?? '')?.perm ?? state.left?.[ctx.sourceId ?? '']?.perm)?.abilityUses?.[c.key] ?? 0;
+      return c.n === undefined ? done > 0 : done === c.n;
+    }
     case 'step': return c.at.includes(state.step);
     case 'beforeAttacks': return state.step === 'upkeep' || state.step === 'main1' || state.step === 'beginCombat' || (state.step === 'declareAttackers' && !state.combat);
     case 'never': return false;
@@ -226,6 +229,9 @@ export function changeCounters(perm: Permanent, name: string, n: number): void {
   (perm.counters ??= {})[name] = left;
 }
 
+/** Who is doing what happens now: the one whose spell, ability or creature puts counters on something. */
+export const acting: { player?: PlayerId } = {};
+
 /** Put counters of a kind on a permanent, as many as replacement effects make of it; returns how many. A negative number takes them off. */
 export function putCounters(state: GameState, perm: Permanent, name: string, n: number, events?: GameEvent[], signed = false): number {
   if (signed && n < 0) { name = '-1'; n = -n; }
@@ -233,7 +239,7 @@ export function putCounters(state: GameState, perm: Permanent, name: string, n: 
   const count = name === '-1' ? -counterCount(state, perm, -n) : counterCount(state, perm, n, name !== '+1');
   if (count <= 0) return 0;
   changeCounters(perm, name, count);
-  events?.push({ type: 'countersPut', player: perm.controller, permanentId: perm.id, count, ...(name === '+1' ? {} : { name }) });
+  events?.push({ type: 'countersPut', player: perm.controller, permanentId: perm.id, count, ...(name === '+1' ? {} : { name }), ...(acting.player ? { by: acting.player } : {}) });
   return count;
 }
 

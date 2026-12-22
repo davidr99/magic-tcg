@@ -2,7 +2,8 @@
 import type {
   ActivatedAbility, CardDef, Effect, GameEvent, GameState, Permanent, PlayerId,
 } from './types.js';
-import { checkCond, defOf, findPermanent, opponentOf } from './core.js';
+import { checkCond, defOf, findPermanent, opponentOf, parseQuery, permMatches } from './core.js';
+import { rulesOn } from './rules.js';
 import { movePermToZone, requestChoice, runDiesTrigger } from './effects.js';
 
 export function isWalker(state: GameState, perm: Permanent): boolean {
@@ -104,6 +105,7 @@ export function applyLegendRule(state: GameState, events: GameEvent[]): boolean 
     for (const perm of state.players[p].battlefield) {
       const def = defOf(state, perm.id);
       if (!def.supertypes.includes('legendary')) continue;
+      if (rulesOn(state, p, 'noLegendRule').some(({ st, source }) => !st.q || permMatches(state, perm, parseQuery(st.q), source.controller, source.id))) continue;
       byName.set(def.name, [...(byName.get(def.name) ?? []), perm.id]);
     }
     for (const [name, ids] of byName) {

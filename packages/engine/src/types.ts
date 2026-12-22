@@ -220,8 +220,8 @@ export type Cond =
   /** At least one (or between `min` and `max`) of these objects match. */
   | { k: 'objs'; of: ObjectsOf; q?: QueryKind; min?: number; max?: number }
   /** You, an opponent, or the player the event is about: has the initiative, is the monarch, has completed a dungeon, or it is their turn. */
-  /** The source has done what `markOnce` marks this turn. */
-  | { k: 'onceDone'; key: string }
+  /** The source has done what `markOnce` marks this turn; with `n` exactly that often. */
+  | { k: 'onceDone'; key: string; n?: number }
   | { k: 'status'; what: 'initiative' | 'monarch' | 'dungeon' | 'turn'; who: 'you' | 'opp' | 'them' }
   /** What the spell or ability that caused the trigger targets: something matching `q`, the source (`me`) or you; with `only` nothing else, and `one`: a single object. */
   | { k: 'aims'; q?: QueryKind; me?: boolean; you?: boolean; players?: boolean; only?: boolean }
@@ -411,7 +411,7 @@ export type Effect =
   /** Until end of turn it has another colour, base size or set of abilities; see layers.ts. */
   | { kind: 'change'; target: PermanentEffectTarget; change: Omit<ChangeStatic, 'kind' | 'to' | 'if' | 'per'> }
   | { kind: 'animate'; target: PermanentEffectTarget; power?: number; toughness?: number; keywords?: Keyword[]; subtypes?: string[]; colors?: Color[]; artifact?: boolean; duration?: 'yourNextTurn' | 'permanent'; lasting?: boolean }
-  | { kind: 'copyToken'; forPlayer?: EffectTarget; noteMore?: boolean; of: ObjectsOf; count: number; haste?: boolean; exileAtEnd?: boolean; atEnd?: 'sacrifice'; tapped?: boolean; except?: CopyExcept; attacking?: boolean; per?: Amt }
+  | { kind: 'copyToken'; /** The token is this printed card ("create a Black Lotus token"), not a copy of something in the game. */ printed?: CardDef; forPlayer?: EffectTarget; noteMore?: boolean; of: ObjectsOf; count: number; haste?: boolean; exileAtEnd?: boolean; atEnd?: 'sacrifice'; tapped?: boolean; except?: CopyExcept; attacking?: boolean; per?: Amt }
   /** You choose a matching card from that player's hand. */
   | { kind: 'handPick'; player: EffectTarget; q?: QueryKind; exile?: boolean }
   | { kind: 'extraTurn'; player?: EffectTarget }
@@ -523,7 +523,7 @@ export type R2TokenEffect =
   /** Run the effects once for each of these objects, which is then the subject. With `collect`, what each run made is remembered together. */
   | { kind: 'perObject'; of: ObjectsOf; q?: QueryKind; /** Only those of this player. */ whose?: EffectTarget; effects: Effect[]; collect?: boolean }
   | { kind: 'setSubject'; id?: string; gather?: 'start' | 'more' | 'end' }
-  /** "Do this only once each turn": remembers on the source that it was done (see the condition `onceDone`). */
+  /** "Do this only once each turn": counts on the source how often it was done this turn (see the condition `onceDone`). */
   | { kind: 'markOnce'; key: string }
   /** "When that creature dies this turn, ...", "when that token leaves the battlefield, ...": a delayed trigger about these objects. */
   | { kind: 'whenLater'; of: ObjectsOf; ev: 'dies' | 'leaves'; thisTurn?: boolean; text: string; targets?: TargetKind[]; upTo?: boolean; effects: Effect[] }
@@ -608,7 +608,9 @@ export type TriggerEvent =
   /** Something (`other`) became attached to `who`. */
   | 'attached'
   /** A card matching `who` was put into the player's graveyard (from `fromZone`, or anywhere). */
-  | 'cardToGy';
+  | 'cardToGy'
+  /** The player played the land `who` (`how`: from where). */
+  | 'landPlayed';
 
 export interface AbilityMode { text: string; targets?: TargetKind[]; effects: Effect[] }
 
@@ -645,8 +647,9 @@ export interface TriggerDef {
   fromZone?: 'library' | 'battlefield' | 'hand' | 'exile' | 'stack';
   /** `activates`: only abilities whose name starts with this ("Exhaust"). */
   named?: string;
-  /** For `countersPut`: which counters (default '+1'). */
+  /** For `countersPut`: which counters (default '+1'), and who put them there. */
   counter?: string;
+  putBy?: 'you';
   /** Works while the card is in this zone instead of on the battlefield. */
   zone?: 'graveyard';
   /** "You may exert this as it attacks. When you do, ...": decided as attackers are declared. */
@@ -717,7 +720,9 @@ export interface ChangeStatic {
 export interface RuleStatic {
   kind: 'rule';
   rule: 'cantCast' | 'maxSpells' | 'cantPlayLand' | 'cantGain' | 'uncounterable' | 'flash' | 'hexproof' | 'shroud' | 'skipDraw' | 'lifeLocked'
-    | 'cantLose' | 'noPrevent' | 'attackTax' | 'handSize';
+    | 'cantLose' | 'noPrevent' | 'attackTax' | 'handSize'
+    /** The legend rule doesn't apply to permanents matching `q`. */
+    | 'noLegendRule';
   who: 'you' | 'opp' | 'any';
   q?: QueryKind;
   n?: number;
@@ -797,6 +802,8 @@ export interface AbilityCost {
   /** Return this permanent to its owner's hand / exile it. */
   bounceSelf?: boolean;
   exileHere?: boolean;
+  /** Exert this permanent: it won't untap during its controller's next untap step. */
+  exertSelf?: boolean;
   /** Tap other untapped creatures with this much total power. */
   crew?: number;
   /** A loyalty ability: change this planeswalker's loyalty by this much ('X' removes X). */
@@ -941,6 +948,8 @@ export interface ActivatedAbility {
   if?: Cond;
   /** Zone the ability works from (default: the battlefield). */
   zone?: 'hand' | 'graveyard';
+  /** "X is the mana value of the exiled card": {X} in the cost can't be anything else. */
+  xIs?: Amt;
 }
 
 /** Abilities of a token, written out on the card that makes it; `text` is their wording, unless the effect gives it. */
@@ -1484,9 +1493,9 @@ export type GameEvent =
   | { type: 'dungeonRoom'; player: PlayerId; dungeon: string; room: string }
   | { type: 'scryed'; player: PlayerId; count: number; surveil?: boolean }
   | { type: 'tapped' | 'untapped'; player: PlayerId; permanentId: string }
-  | { type: 'countersPut'; player: PlayerId; permanentId: string; count: number; name?: string }
+  | { type: 'countersPut'; player: PlayerId; permanentId: string; count: number; name?: string; by?: PlayerId }
   | { type: 'searched'; player: PlayerId; card: string; to: 'battlefield' | 'hand' }
-  | { type: 'landPlayed'; player: PlayerId; card: string; permanentId: string }
+  | { type: 'landPlayed'; player: PlayerId; card: string; permanentId: string; /** Not from the hand. */ from?: 'graveyard' | 'exile' | 'library' }
   | { type: 'manaPaid'; player: PlayerId; cost: string; sources: string[]; helped?: number }
   | { type: 'spellCast'; player: PlayerId; card: string; stackId: string; targets: string[] }
   | { type: 'abilityActivated'; player: PlayerId; permanent: string; card: string; ability: number; name: string; targets: string[]; loyalty?: boolean; stackId?: string }

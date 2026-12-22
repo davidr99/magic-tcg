@@ -4,6 +4,8 @@
 
 const PAIR = { power: 'power', toughness: 'toughness' };
 
+import { makeR2Rest } from './parser-r2-tokens-rest.mjs';
+
 export function makeR2More(h, lib) {
   const { num, query, singular } = h;
   const N = h.N.replace(/^\((?!\?)/, '(?:');
@@ -448,9 +450,10 @@ export function makeR2More(h, lib) {
   }
 
   // --- whole lines -----------------------------------------------------------------
-  function line(bare, def) {
+  function line(bare, def, base) {
     const s = bare.trim().replace(/\.$/, '');
     let m;
+    if (rest.line(bare, def, base)) return true;
     if ((m = s.match(/^~ can't block or be blocked by (.+)$/)) && !def.cantBlockQ && !def.blockLimit) {
       const q = h.noun(m[1]);
       if (!q || q.ctl) return false;
@@ -461,7 +464,8 @@ export function makeR2More(h, lib) {
   }
   /** Names of abilities that mean something; any other label in front of an ability is only a name. */
   const LABELS = /^(?:boast|forecast|exhaust|max speed|solved|to solve|visit|prize|renew|cohort|grandeur|casualty|encore|threshold|corrupted|hellbent|kicker|ward|choose .*|.*choose one|companion|escape|flashback|cycling|parley|join forces|will of the council|council's dilemma|tempting offer|.*\{.*|.*:.*|.*\d.*|level.*|station.*|i+|iv|v)$/;
-  function unlabel(l) {
+  const unlabel = (l) => rest.reword(plain(l));
+  function plain(l) {
     const m = l.match(/^([^—.•:«"]{3,45}) — ((?:when|whenever|at the|\{|parley — |each player reveals|tempting offer — |exile target|[+-]?\d).+)$/s);
     return m && !LABELS.test(m[1]) ? m[2] : l.replace(/^(?:parley|join forces|tempting offer|vivid|chroma|visit|imprint|will of the council|kinship|addendum|strive|inspired|bloodrush|sweep|radiance|domain|infusion|hero's reward) — /, (x) => (/^visit/.test(x) ? x : ''));
   }
@@ -478,7 +482,8 @@ export function makeR2More(h, lib) {
     return [...new Set(out)];
   }
 
-  const RULES = [byName, onlyOnce, parley, tempting, chain, either, exiledOwner, thenDone, swap, thenIf, forEach, whenYouDo, instead, late, later, exileFirst];
+  const rest = makeR2Rest(h, { copies, words, attempt, card: lib.card, creators: lib.creators, title: lib.title, WHO: lib.WHO });
+  const RULES = [...rest.rules, byName, onlyOnce, parley, tempting, chain, either, exiledOwner, thenDone, swap, thenIf, forEach, whenYouDo, instead, late, later, exileFirst];
   /** Asked before anything else. Returns how many sentences were read. */
   function first(list0, out, env) {
     const list = list0.map((l) => plainer(l));
@@ -496,5 +501,5 @@ export function makeR2More(h, lib) {
   }
 
   void singular; void flat; void tokenList; void copies;
-  return { first, payment, line, unlabel, nicknames };
+  return { ...rest, first, payment, line, unlabel, nicknames };
 }

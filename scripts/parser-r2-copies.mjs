@@ -365,17 +365,19 @@ export function makeR2Copies(h, lib) {
 
   /** "When you next cast an instant or sorcery spell this turn, ...": a trigger that works once and lasts for the turn. */
   function whenNext(list, env) {
-    const m = list[0].match(/^when you next cast (.+?) this turn, (.+)$/);
+    const m = list[0].match(/^when(?: you next|ever you) cast (.+?) this turn, (.+)$/);
     if (!m || /~/.test(list.join('. '))) return null;
     let used = 1;
     while (used < list.length && (RE_NEW.test(list[used]) || /\b(?:that spell|the cop(?:y|ies)|each copy)\b/.test(list[used]))) used++;
     const body = [m[2], ...list.slice(1, used)].join('. ');
+    const always = /^whenever/.test(list[0]);
+    if (always && !/^copy that spell/.test(m[2])) return null;
     const text = `whenever you cast ${m[1]}, ${body}`;
     // "that spell X times": X is known now, not when the spell is cast.
     if (/\bx\b/.test(m[2])) return null;
     const t = h.trigger(A.requote ? A.requote(text) : text, [], { cardName: 'This effect', creature: false, emblem: true });
     if (!t || /"self"|\\"oth\\"/.test(JSON.stringify(t))) return null;
-    return { effects: [{ kind: 'emblem', text: h.pretty(`when you next cast ${m[1]} this turn, ${body}`, { cardName: env.cardName ?? 'This' }), until: 'endOfTurn', triggers: t.map((x) => ({ ...x, once: true })) }], used };
+    return { effects: [{ kind: 'emblem', text: h.pretty(`${always ? 'whenever you cast' : 'when you next cast'} ${m[1]} this turn, ${body}`, { cardName: env.cardName ?? 'This' }), until: 'endOfTurn', triggers: always ? t : t.map((x) => ({ ...x, once: true })) }], used };
   }
 
   function clause(s, env) {
@@ -415,5 +417,5 @@ export function makeR2Copies(h, lib) {
   }
 
   void QUOTE;
-  return { clause, follow, line, exceptOf, sourceOf, finish, maker };
+  return { whenNext, clause, follow, line, exceptOf, sourceOf, finish, maker };
 }

@@ -438,6 +438,10 @@ export function abilityCosts(state: GameState, player: PlayerId, permId: string,
     if (!canPayMana(state, player, mana, exclude)) return [];
     return Array.from({ length: Math.min(30, countersOn(findPermanent(state, permId)?.perm, ability.cost.counterX)) }, (_, i) => ({ x: i + 1, mana }));
   }
+  if (hasX(mana) && ability.xIs) {
+    const only = evalAmt(state, ability.xIs, { controller: player, sourceId: permId });
+    return xValues(state, player, mana, exclude).filter((x) => x === only).map((x) => ({ x, mana: costWithX(mana, x) }));
+  }
   if (hasX(mana)) return xValues(state, player, mana, exclude).map((x) => ({ x, mana: costWithX(mana, x) }));
   return canPayMana(state, player, mana, exclude) ? [{ mana }] : [];
 }

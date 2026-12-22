@@ -15,7 +15,7 @@ const DEFINED_WORDS = Object.keys(DEFINED).join('|');
 const ROLES = { monster: 'Monster', sorcerer: 'Sorcerer', wicked: 'Wicked', royal: 'Royal', cursed: 'Cursed', virtuous: 'Virtuous', 'young hero': 'Young Hero', huntsman: 'Huntsman', chef: 'Chef' };
 const CARD_TYPES = ['artifact', 'enchantment', 'land', 'creature'];
 /** Types of noncreature tokens the other lists lack. */
-const OTHER_TYPES = ['Aura', 'Equipment', 'Vehicle', 'Clue', 'Food', 'Treasure', 'Forest', 'Plains', 'Island', 'Swamp', 'Mountain', 'Shrine', 'Shard', 'Curse', 'Role', 'Sliver', 'Dryad', 'Halfling', 'Kobold', 'Stangg', 'Drake', 'Wurm', 'Wall', 'Minion', 'Angel', 'Demon', 'Monster', 'Tentacle', 'Trilobite', 'Rabbit', 'Raccoon', 'Otter', 'Mount', 'Glimmer', 'Toy', 'Robot', 'Alien', 'Gamer', 'Performer', 'Child', 'Dalek', 'Cyberman', 'Sontaran', 'Detective', 'Sable', 'Oyster', 'Reveler', 'Lamia', 'Hippo', 'Elemental', 'Shapeshifter', 'Fish', 'Whale', 'Kraken', 'Ally', 'Spy', 'Eye', 'Hyena', 'Seal', 'Kavu', 'Insect', 'Homunculus', 'Clown', 'Carnivore', 'Tyranid', 'Astartes', 'Primarch', 'Necron', 'Snake'];
+const OTHER_TYPES = ['Aura', 'Blood', 'Junk', 'Map', 'Powerstone', 'Gold', 'Incubator', 'Lander', 'Mutagen', 'Equipment', 'Vehicle', 'Clue', 'Food', 'Treasure', 'Forest', 'Plains', 'Island', 'Swamp', 'Mountain', 'Shrine', 'Shard', 'Curse', 'Role', 'Sliver', 'Dryad', 'Halfling', 'Kobold', 'Stangg', 'Drake', 'Wurm', 'Wall', 'Minion', 'Angel', 'Demon', 'Monster', 'Tentacle', 'Trilobite', 'Rabbit', 'Raccoon', 'Otter', 'Mount', 'Glimmer', 'Toy', 'Robot', 'Alien', 'Gamer', 'Performer', 'Child', 'Dalek', 'Cyberman', 'Sontaran', 'Detective', 'Sable', 'Oyster', 'Reveler', 'Lamia', 'Hippo', 'Elemental', 'Shapeshifter', 'Fish', 'Whale', 'Kraken', 'Ally', 'Spy', 'Eye', 'Hyena', 'Seal', 'Kavu', 'Insect', 'Homunculus', 'Clown', 'Carnivore', 'Tyranid', 'Astartes', 'Primarch', 'Necron', 'Snake'];
 const SMALL = new Set(['of', 'the', 'and', 'a', 'an', 'to', 'in', 'on', 'for', 'from', 'with', 'by']);
 const title = (t) => t.split(' ').map((w, i) => (i && SMALL.has(w) ? w : w.replace(/(^|-)([a-zà-ü])/g, (_x, a, b) => a + b.toUpperCase()))).join(' ');
 
@@ -145,7 +145,7 @@ export function makeR2Tokens(h) {
       count = 1;
       per = h.amount(eq, env);
       if (!per) return null;
-    } else if (isX || twice === 'twice x') { if (!env.hasX) return null; per = { n: 'x' }; if (twice) count = 2; } else if (many || twice) { if (!env.eventAmount) return null; per = { n: 'event' }; if (twice) count = 2; }
+    } else if (isX || twice === 'twice x') { if (!env.hasX) return null; per = { n: 'x' }; if (twice) count = 2; } else if (many || twice) { per = env.eventAmount ? { n: 'event' } : wideNow() && !env.trigger ? more.thatMany(env) : null; if (!per) return null; if (twice) count = 2; }
     const t = describe(s, env);
     if (!t || t.nope) return null;
     return { ...t, count, ...(per ? { per } : {}) };
@@ -240,6 +240,7 @@ export function makeR2Tokens(h) {
     let m;
     { const before = h.snapshot(env); const c = copies.clause(s, env); if (c) return c; h.restore(env, before); }
     if (/\bcreates? /.test(s)) { const c = create(s, env); if (c) return c; }
+    if (isWide()) { const before = h.snapshot(env); const c = more.clause(s, env); if (c) return c; h.restore(env, before); }
     if ((m = s.match(/^attach (~|it) to (.+)$/)) && (m[1] === '~' || env.equipment)) {
       if (!env.permanent || env.selfGone || !(env.equipment || env.aura)) return null;
       const o = h.obj(m[2], env, { group: false });
@@ -256,12 +257,13 @@ export function makeR2Tokens(h) {
   const words3 = makeR2Words(h, { typeOf, copies });
   const { condition, amount, each, eventOf, noun, widen, isWide } = words3;
   wideNow = isWide;
-  const more = makeR2More(h, { copies, words: words3, describe, list, isWide });
+  let cards = null;
+  const more = makeR2More(h, { copies, words: words3, describe, list, isWide, creators, title, WHO, card: (name) => !!cards?.(name) });
   /** Sentences read before anything else, on the second try. */
   const first = (l, out, env) => (isWide() ? more.first(l, out, env) : 0);
   const line = (bare, def, base) => copies.line(bare, def, base) || (isWide() && more.line(bare, def, base));
-  const cost = () => false;
+  const cost = (p, c) => isWide() && more.cost(p, c);
   const words = (l) => (isWide() ? more.unlabel(l) : l);
   void singular;
-  return { nicknames: more.nicknames, payment: more.payment, clause, effects, first, follow, condition, amount, each, eventOf, line, cost, words, noun, widen, isWide, finish: copies.finish };
+  return { printed: more.printed, setCards: (f) => { cards = f; }, xIs: (b) => (isWide() ? more.xIs(b) : null), nicknames: more.nicknames, payment: more.payment, clause, effects, first, follow, condition: (s, env) => condition(s, env) ?? (isWide() ? more.condition(s, env) : null), amount, each, eventOf: (s) => eventOf(s) ?? (isWide() ? more.eventOf(s) : null), line, cost, words, noun, widen, isWide, finish: copies.finish };
 }

@@ -22,11 +22,11 @@ import { cantBeCountered, handLimit, hasRule, protectsFrom } from './rules.js';
 import { nextRandom, shuffle } from './rng.js';
 import { addNamedCounters, attackedBy, createEmblem, endAnimation, endEmblems, finishLegendRule, isWalker, loyaltyOf, markDamage, useShield } from './walkers.js';
 import { bump, markMoment, noteFacts } from './turn-facts.js';
-import { addDone, noteDone, putCounters, spendCounter } from './amounts.js';
+import { acting, addDone, noteDone, putCounters, spendCounter } from './amounts.js';
 import { rebaseTargets } from './legal.js';
 import { applyAmountEffect, cumulativeUpkeep, finishAmountChoice } from './amount-effects.js';
 import { MORE_TOKENS } from './r2-tokens.js';
-import { copyCounters, copySources, ownerOf, r2TokenEffect, settleExcept } from './r2-tokens.js';
+import { copyCounters, copySources, printedToken, ownerOf, r2TokenEffect, settleExcept } from './r2-tokens.js';
 import { answerZoneChoice, copiedDef, isZoneEffect, needsEntryChoice, processEntering, rememberSpell, runZoneEffect } from './zones.js';
 
 function emit(events: GameEvent[], e: GameEvent): void {
@@ -155,6 +155,7 @@ export function damagePermanent(
   if (amount <= 0 || (stoppable && useShield(state, perm))) return;
   const shrinks = src && (hasKeyword(state, src, 'infect') || hasKeyword(state, src, 'wither'));
   if (shrinks && isCreaturePerm(state, perm)) {
+    acting.player = controller ?? src.controller;
     putCounters(state, perm, '-1', amount, events);
     if (isWalker(state, perm)) addNamedCounters(state, perm, 'loyalty', -amount);
   } else markDamage(state, perm, amount);
@@ -351,7 +352,7 @@ export function putCardOntoBattlefield(
   if (opts.item) entered(state, perm, opts.item);
   refreshDerived(state);
   emit(events, { type: 'permanentEntered', player: controller, card: def.id, permanentId: perm.id, token: !!def.isToken, tapped: perm.tapped });
-  for (const [name, count] of extra) if (count > 0) emit(events, { type: 'countersPut', player: controller, permanentId: perm.id, count, ...(name === '+1' ? {} : { name }) });
+  for (const [name, count] of extra) if (count > 0) emit(events, { type: 'countersPut', player: controller, permanentId: perm.id, count, ...(name === '+1' ? {} : { name }), by: controller });
   if (opts.auraTarget) emit(events, { type: 'permanentAttached', card: def.id, permanentId: perm.id, target: opts.auraTarget });
   finishEntering(state, perm, events);
   if (def.cardTypes.includes('land') && opts.runEtb !== false) triggerLandfall(state, controller, perm.id, events);
@@ -887,7 +888,7 @@ function applyImmediateEffect(
         if (n > 0 && (e.name === 'lore' || (d.faces && !d.saga && e.name !== 'loyalty'))) {
           const put = counterCount(state, perm, n, true);
           setCount(state, perm, e.name, (perm.counters?.[e.name] ?? 0) + put, events);
-          emit(events, { type: 'countersPut', player: perm.controller, permanentId: perm.id, count: put, name: e.name });
+          emit(events, { type: 'countersPut', player: perm.controller, permanentId: perm.id, count: put, name: e.name, by: ctx.controller });
         } else if (d.faces && !d.saga && e.name !== 'loyalty') setCount(state, perm, e.name, (perm.counters?.[e.name] ?? 0) + n, events);
         else putCounters(state, perm, e.name, n, events);
       }
@@ -901,7 +902,7 @@ function applyImmediateEffect(
       break;
     case 'copyToken': {
       // What is copied may be gone, or a card in another zone: "When this dies, create a token that's a copy of it."
-      const from = copySources(state, ctx, e.of);
+      const from = e.printed ? [{ perm: undefined, card: printedToken(state, e.printed) }] : copySources(state, ctx, e.of);
       const who = e.forPlayer ? resolvePlayerTargets(state, ctx, e.forPlayer) : [ctx.controller];
       const spec = { ...e, count: times(state, ctx, e.count, e.per), ...(e.except ? { except: settleExcept(state, ctx, e.except) } : {}) };
       if (!e.noteMore) ctx.mem = [];
@@ -1166,6 +1167,7 @@ export function runEffects(
     if (state.phase === 'ended' || state.pending) return null;
     markMoment(events);
     noteFacts(state, events);
+    acting.player = ctx.controller;
     const e = effects[i]!;
     const remaining = effects.slice(i + 1);
     if (isWayEffect(e)) {

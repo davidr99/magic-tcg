@@ -154,7 +154,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
       return [];
     case 'tapped': return [{ on: 'taps', subject: e.permanentId, player: e.player }];
     case 'untapped': return [{ on: 'untaps', subject: e.permanentId, player: e.player }];
-    case 'countersPut': return [{ on: 'countersPut', subject: e.permanentId, player: e.player, amount: e.count, what: e.name ?? '+1' }];
+    case 'countersPut': return [{ on: 'countersPut', subject: e.permanentId, player: e.player, amount: e.count, what: e.name ?? '+1', ...(e.by ? { by: e.by } : {}), nth: countUp(state, `counters:${e.permanentId}:${e.name ?? '+1'}`) }];
     case 'scryed': return [{ on: e.surveil ? 'surveil' : 'scry', player: e.player, amount: e.count }];
     case 'lifeLost': return [{ on: 'loseLife', player: e.player, amount: e.amount, nth: countUp(state, `loseLife:${e.player}`) }];
     case 'cardsMoved': return e.to === 'graveyard' ? cardsToGy(state, e.player, e.cards, e.from) : e.from === 'graveyard' ? e.cards.flatMap((c) => (state.cardDefs[c] ? [{ on: 'gyLeave' as const, player: e.player, card: state.cardDefs[c]! }] : [])) : [];
@@ -199,6 +199,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
     case 'coinFlipped': return e.won ? [{ on: 'coinWon', player: e.player }] : [];
     case 'spellCopied': return [{ on: 'cast', copied: true, subject: state.stack.find((x) => x.id === e.stackId)?.card, player: e.player, ...(state.cardDefs[e.card] ? { card: state.cardDefs[e.card]! } : {}) }];
     case 'tokenCreated': return [{ on: 'tokenMade', subject: e.permanentId, player: e.player, nth: countUp(state, `tokenMade:${e.player}`) }];
+    case 'landPlayed': return [{ on: 'landPlayed', subject: e.permanentId, player: e.player, how: { exile: e.from === 'exile', graveyard: e.from === 'graveyard', library: e.from === 'library', notHand: !!e.from } }];
     case 'permanentAttached': return [{ on: 'attached', subject: e.target, other: e.permanentId, player: findPermanent(state, e.permanentId)?.perm.controller ?? 'p1' }];
     case 'spellCountered': return cardsToGy(state, e.player, [e.card], 'stack');
     case 'turnedFaceUp': return [{ on: 'turnedUp', subject: e.permanentId, player: e.player }];
@@ -221,7 +222,7 @@ const PLAYER_EVENTS: TriggerEvent[] = [
   'cardToGy',
 ];
 /** Events about a permanent where `player` says who did it (or who was hit). */
-const ACTOR_EVENTS: TriggerEvent[] = ['combatDamagePlayer', 'damagePlayer', 'targeted', 'tokenMade', 'activates'];
+const ACTOR_EVENTS: TriggerEvent[] = ['combatDamagePlayer', 'damagePlayer', 'targeted', 'tokenMade', 'activates', 'landPlayed'];
 /** Player events that may be about a card matching `who`. */
 const CARD_EVENTS: TriggerEvent[] = ['cast', 'discard', 'cycle', 'gyLeave', 'cardToGy'];
 
@@ -248,7 +249,7 @@ function matches(state: GameState, t: TriggerDef, source: Permanent, o: Occurren
   }
   if (ACTOR_EVENTS.includes(t.on) && t.player && t.player !== 'any' && (o.player === source.controller) !== (t.player === 'you')) return false;
   if (t.on === 'targeted' && ((t.by && o.what !== t.by) || (t.spell && (!o.card || !cardInZoneMatches(o.card, parseQuery(t.spell)))))) return false;
-  if (t.on === 'countersPut' && (t.counter ?? '+1') !== o.what) return false;
+  if (t.on === 'countersPut' && ((t.counter ?? '+1') !== o.what || (t.putBy && o.by !== source.controller))) return false;
   if (t.other) {
     const other = o.other ? findPermanent(state, o.other)?.perm ?? state.left?.[o.other]?.perm : undefined;
     if (!other || !permMatches(state, other, parseQuery(t.other), source.controller, source.id)) return false;

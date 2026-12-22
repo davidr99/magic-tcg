@@ -77,6 +77,7 @@ export function abilityCostText(cost: NonNullable<CardDef['activated']>[number][
   if (cost.discardHand) parts.push('discard your hand');
   if (cost.bounceSelf) parts.push('return this to hand');
   if (cost.exileHere) parts.push('exile this');
+  if (cost.exertSelf) parts.push('exert this');
   if (cost.discard) parts.push(`discard ${cost.discard === 1 ? 'a card' : `${cost.discard} cards`}`);
   if (cost.discardSelf) parts.push('discard this');
   if (cost.exileSelf) parts.push('exile this');

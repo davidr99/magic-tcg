@@ -592,6 +592,9 @@ const allSubtypes = new Set();
 for (const c of canonical.values()) if (c.layout === 'normal' || isMultipart(c)) for (const f of c.card_faces ?? [c]) for (const st of parseTypeLine(f.type_line).subtypes) allSubtypes.add(st);
 const parser = makeParser(allSubtypes);
 const multipart = makeMultipart(parser, { parseTypeLine, computeManaValue, stripReminder });
+/** "Create a Black Lotus token": the token is another printed card. */
+const byLowerName = new Map([...canonical.values()].filter((c) => c.layout === 'normal').map((c) => [c.name.toLowerCase(), c]));
+parser.setCards((name) => { const c = byLowerName.get(name); return c ? { card: c, meta: baseMeta(c, parseTypeLine(c.type_line)), text: stripReminder(cardText(c)) } : null; });
 /** First line of text that stopped each rejected card, for --rejected. */
 const rejectedLines = [];
 const autoStats = { parsed: 0, creature: 0, spell: 0, land: 0 };

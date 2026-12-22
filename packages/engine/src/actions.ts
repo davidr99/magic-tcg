@@ -14,7 +14,7 @@ import {
   checkStateBasedActions, completePendingEffect, endGame, loseLife, movePermToZone, payManaCost,
   putCardOntoBattlefield, randomDiscard, requestChoice, requestMulliganBottom, runDiesTrigger, runEffects, sacrificePermanent, tapPerm,
 } from './effects.js';
-import { changeCounters, putCounters } from './amounts.js';
+import { acting, changeCounters, putCounters } from './amounts.js';
 import { collectTriggers, triggerWard } from './triggers.js';
 import { mustDeclareBlocks } from './blocking.js';
 import { graveyardOf } from './replace.js';
@@ -606,7 +606,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       const def = defOf(state, action.card);
       ps.landsPlayedThisTurn++;
       const perm = putCardOntoBattlefield(state, action.card, player, { events, runEtb: true, reason: 'land', owner: source.owner });
-      events.push({ type: 'landPlayed', player, card: def.id, permanentId: perm.id });
+      events.push({ type: 'landPlayed', player, card: def.id, permanentId: perm.id, ...(source.zone === 'hand' ? {} : { from: source.zone }) });
       if (def.entersPay && ps.life >= def.entersPay && !state.pending) {
         requestChoice(state, events, {
           player, kind: 'yesNo', purpose: 'may', prompt: `Pay ${def.entersPay} life so ${def.name} enters untapped?`,
@@ -706,6 +706,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       if (perm) payLoyalty(state, perm, ability, paid.x);
       if (perm && (ability.once || ability.times)) (perm.abilityUses ??= {})[`a${action.ability}`] = (perm.abilityUses[`a${action.ability}`] ?? 0) + 1;
       if (perm && ability.onceEver) (perm.usedModes ??= []).push(-1 - action.ability);
+      acting.player = player;
       if (perm && cost.addCounter) putCounters(state, perm, cost.addCounter.name, cost.addCounter.count, events);
       if (perm && cost.counterX) changeCounters(perm, cost.counterX, -(paid.x ?? 0));
       if (cost.discardRandom) randomDiscard(state, player, cost.discardRandom, events);
@@ -725,6 +726,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       else payChosen(state, player, pay, events, cost);
       if (perm && cost.bounceSelf) movePermToZone(state, perm.id, 'hand', events, { reason: 'returnToHand' });
       if (perm && cost.exileHere) movePermToZone(state, perm.id, 'exile', events, { reason: 'exile' });
+      if (perm && cost.exertSelf) perm.stunned = true;
       if (ability.zone && (cost.discardSelf || cost.exileSelf)) {
         const ps = state.players[player];
         ps[ability.zone].splice(ps[ability.zone].indexOf(action.permanent), 1);

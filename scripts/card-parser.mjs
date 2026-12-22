@@ -360,7 +360,7 @@ export function makeParser(subtypes) {
       const inner = { ...env, hasX: true, targets: [...env.targets] };
       const effs = clause(m[1], inner);
       if (!effs) return null;
-      const per = amount(m[2], { ...inner, it: env.it ?? inner.it, ...(inner.targets.length > env.targets.length && ((/^that creature's/.test(m[2]) && !/^(?:subject|chosen)/.test(env.it ?? '')) || (/^its /.test(m[2]) && /^(?:up to one )?(?:other |another )?target /.test(m[1]))) ? { it: inner.it } : {}), hasX: false });
+      const per = amount(m[2], { ...inner, it: env.it ?? inner.it, ...(inner.targets.length > env.targets.length && ((/^that creature's/.test(m[2]) && !/^(?:subject|chosen)/.test(env.it ?? '')) || (/^its /.test(m[2]) && /^(?:up to one )?(?:other |another )?target /.test(m[1]))) ? { it: inner.it } : r2t.isWide() && env.it ? { itKind: env.itKind } : {}), hasX: false });
       if (!per || !JSON.stringify(effs).includes('{"n":"x"}')) return null;
       Object.assign(env, inner, { hasX: env.hasX });
       return JSON.parse(JSON.stringify(effs).replaceAll('{"n":"x"}', JSON.stringify(per)));
@@ -1061,6 +1061,7 @@ export function makeParser(subtypes) {
       flags.if = cnd;
       body = body.slice(0, m.index);
     }
+    { const x = r2t.xIs(body); if (x) { flags.xIs = x[1]; body = x[0]; } }
     limits.push(A.limits(body));
     if (!limits[2]) return null;
     body = limits[2][0];
@@ -1103,7 +1104,7 @@ export function makeParser(subtypes) {
     const env = { targets: [], permanent: !c.zone, cardName: base.cardName, equipment: base.equipment, vehicle: base.vehicle, hasX: /X/.test(c.cost.mana ?? '') || !!c.cost.counterX, paidOne: c.cost.sac?.count === 1 ? 'sac' : c.cost.tapOther?.count === 1 ? 'tap' : undefined, ...(c.cost.exileGy?.count === 1 ? { paidCard: true } : {}), it: c.zone ? undefined : 'self', itKind: c.zone ? undefined : 'perm', selfGone: !!(c.cost.sacrifice || c.cost.exileHere || c.cost.bounceSelf), fromGraveyard: c.zone === 'graveyard' };
     const effs = effects(body, env);
     if (!effs || env.upTo) return null;
-    if (env.hasX && !JSON.stringify(effs).includes('{"n":"x"}')) return null;
+    if (env.hasX && !flags.xIs && !JSON.stringify(effs).includes('{"n":"x"}')) return null;
     // Damage from a card that is not on the battlefield still names its source; abilities returning it must not have moved it first.
     if ((c.cost.exileHere || c.cost.bounceSelf) && /"(?:target|what)":"self"/.test(JSON.stringify(effs))) return null;
     return { ability: { name: pretty(body, base), cost: c.cost, ...(env.targets.length ? { targets: env.targets } : {}), effects: effs, ...flags, ...(c.zone ? { zone: c.zone } : {}) } };
@@ -1575,15 +1576,17 @@ export function makeParser(subtypes) {
     return e?.length === 1 && !e[0].per && ['damage', 'pump', 'addCounters', 'draw', 'gainLife', 'loseLife', 'mill', 'createTokens', 'namedToken', 'copyToken'].includes(e[0].kind) && !(e[0].kind === 'pump' && e[0].keywords) ? [{ ...e[0], per }] : null;
   };
   const zones = makeZones({ num, query, N, COUNTERS, COLORS, singular, noun, obj, player, addTarget, amount, each, clause, parseSentence, effects, condition, sentence, keywordList, scaled, selfName: () => parser.cardName });
-  const r2t = makeR2Tokens({ payment: tx.payment, N, num, query, COLORS, COUNTERS, KEYWORDS, singular, A, noun, amount, each, obj, player, clause, parseSentence, effects, condition, sentence, pretty, keywordList, snapshot, restore, addTarget, trigger, activated, statics, eventOf, costOf });
+  const r2t = makeR2Tokens({ payment: tx.payment, N, num, query, COLORS, COUNTERS, KEYWORDS, singular, A, noun, amount, each, obj, player, clause, parseSentence, effects, condition, sentence, pretty, keywordList, snapshot, restore, addTarget, trigger, activated, statics, eventOf, costOf, keyword: keywordAbility });
   /** A second try with the wider descriptions of parser-r2-tokens-words.mjs, only for what is not understood without them. */
   const twice = (read) => {
     const def = read();
     if (def || r2t.isWide()) return def;
     r2t.widen(true);
     parser.stuckAt = null;
-    try { return read(); } finally { r2t.widen(false); }
+    let more;
+    try { more = read(); } finally { r2t.widen(false); }
+    return more && r2t.printed(more, parser);
   };
-  const parser = { convert: (card, meta, text) => twice(() => convert(card, structuredClone(meta), text)), twice, noun, effects, statics, rejected: null, part: null, cardName: '' };
+  const parser = { convert: (card, meta, text) => twice(() => convert(card, structuredClone(meta), text)), twice, noun, effects, statics, rejected: null, part: null, cardName: '', setCards: (f) => { parser.cards = f; r2t.setCards(f); } };
   return parser;
 }
