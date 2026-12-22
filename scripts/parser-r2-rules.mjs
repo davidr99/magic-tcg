@@ -139,7 +139,7 @@ export function makeRules(h) {
     const tail = s.match(/ (?:you control|an opponent controls|your opponents control|you don't control|enchanted player controls|on the battlefield)$/);
     const head = tail ? s.slice(0, tail.index) : s;
     const parts = head.split(/, and\/or |, or |, and |,? and\/or | or | and |, /);
-    if (parts.length > 1 && parts.length < 7 && parts.every((p) => p && !/ (?:with|without|you|that|from|other than)\b/.test(p.replace(/^(?:other|another) /, '')))) {
+    if (parts.length > 1 && parts.length < 7 && !parts.includes('you') && parts.every((p) => p && !/ (?:with|without|you|that|from|other than)\b/.test(p.replace(/^(?:other|another) /, '')))) {
       const oth = /^(?:other|another) /.test(parts[0]);
       const list = parts.map((p, i) => h.plainNoun(i === 0 && oth ? p.replace(/^(?:other|another) /, '') : p.replace(/^an? /, ''), opts.zone ? { zone: opts.zone } : {}));
       // Adjectives before a list could mean every entry.
@@ -802,7 +802,7 @@ export function makeRules(h) {
       if (e) return [{ kind: 'pump', ...e, ...(until === 'yourNextTurn' ? { duration: 'yourNextTurn' } : {}) }];
       back();
       const r = playerRule(m[2], env);
-      if (r) return [{ kind: 'emblem', text: h.sentence(s, env), until, static: r }];
+      if (r) return [{ kind: 'emblem', text: h.sentence(s, env).replace(/\?$/, ''), until, static: r }];
     }
     return back();
   }
@@ -847,10 +847,10 @@ export function makeRules(h) {
     if ((m = s.match(/^(?:until (?:end of turn|your next turn), )?your life total can't change(?: until end of turn| this turn)?$/)) && s !== "your life total can't change") return [{ kind: 'emblem', text: "Your life total can't change", until: /next/.test(s) ? 'yourNextTurn' : 'endOfTurn', static: [{ kind: 'rule', rule: 'lifeLocked', who: 'you' }] }];
     if (/^players gain hexproof until end of turn$/.test(s)) return [{ kind: 'emblem', text: 'Players have hexproof', until: 'endOfTurn', static: [{ kind: 'rule', rule: 'hexproof', who: 'any' }] }];
     // "Until your next turn, creatures your opponents control attack each combat if able": also those that come later.
-    if ((m = s.match(/^until your next turn, ((?:each |all )?creatures?(?: .+?)?) attacks? each combat if able$/))) { const q = h.noun(m[1].replace(/^(?:each|all) /, '')); return q ? [{ kind: 'emblem', text: h.sentence(s, env), until: 'yourNextTurn', static: [bonus(query(q), ['mustAttack'])] }] : back(); }
-    if ((m = s.match(/^(until your next turn|this turn), (creatures(?: .+?)? can't (?:attack|block)(?: .+)? unless their controller pays .+)$/))) {
+    if ((m = s.match(/^((?:each |all )?creatures?(?: .+?)?) attacks? each combat if able until the beginning of your next turn$/))) { const q = h.noun(m[1].replace(/^(?:each|all) /, '')); return q ? [{ kind: 'emblem', text: h.sentence(s, env).replace(/\?$/, ''), until: 'yourNextTurn', static: [bonus(query(q), ['mustAttack'])] }] : back(); }
+    if ((m = s.match(/^(until the beginning of your next turn|this turn), (creatures(?: .+?)? can't (?:attack|block)(?: .+)? unless their controller pays .+)$/))) {
       const st = rule(m[2], {});
-      return st && !/"n":"x"/.test(JSON.stringify(st)) ? [{ kind: 'emblem', text: h.sentence(s, env), until: m[1] === 'this turn' ? 'endOfTurn' : 'yourNextTurn', static: st }] : back();
+      return st && !/"n":"x"/.test(JSON.stringify(st)) ? [{ kind: 'emblem', text: h.sentence(s, env).replace(/\?$/, ''), until: m[1] === 'this turn' ? 'endOfTurn' : 'yourNextTurn', static: st }] : back();
     }
     if ((m = s.match(/^exchange (target opponent|target player)'s life total with ~'s (power|toughness)$/)) && env.permanent) { const p = h.player(m[1], env); return p ? [{ kind: 'lifeSwap', a: p, b: m[2] === 'power' ? 'selfPower' : 'selfToughness' }] : back(); }
     if ((m = s.match(/^(.+? gets? [+-]\d+\/[+-]\d+) and (.+? gets? [+-]\d+\/[+-]\d+) until end of turn$/))) { const a = h.clause(`${m[1]} until end of turn`, env); const b = a && h.clause(`${m[2]} until end of turn`, env); return b ? [...a, ...b] : back(); }
@@ -1046,13 +1046,15 @@ export function makeRules(h) {
       .replace(/\bthat attacking player\b/g, 'that player').replace(/\bat this turn's next end of combat\b/g, 'at end of combat').replace(/\bdestroy both creatures\b/g, 'destroy that creature and ~')
       .replace(/\battacks? target opponent this turn if able\b/g, 'attacks the opponent this turn if able')
       .replace(/ and attacks? a player other than you if able\b/g, '')
+      .replace(/\buntil your next turn, ((?:each |all )?creatures?(?: [^,.]+?)?) (attacks?) each combat if able\b/g, '$1 $2 each combat if able until the beginning of your next turn')
+      .replace(/\buntil your next turn, (creatures (?:[^,.]+? )?can't (?:attack|block) [^.]*?unless their controller pays [^,.]+)/g, 'until the beginning of your next turn, $1')
       .replace(/\b(it|that creature|that permanent|those creatures|those permanents) also (gets?|gains?)\b/g, '$1 $2').replace(/\bpermanents you control also gain\b/g, 'permanents you control gain')
       .replace(/\bthey each (get|gain)\b/g, 'they $1').replace(/\byou and (that player|target opponent|target player) each (draw|gain|lose|discard|mill) ([^.,]+)/g, 'you $2 $3 and $1 $2s $3')
       .replace(/ \. /g, '. ');
     if (base.creature && !/\b(?:enchanted|equipped|another|target|that) /.test(l)) l = l.replace(/\b(he|she) (gets|gains|phases|can't|deals|has)\b/g, 'it $2').replace(/\b(?:tap|untap) (?:him|her)\b/g, (x) => x.replace(/ .+/, ' ~'));
     if (/^whenever ~ attacks for the first time each turn, /.test(l) && !/triggers only once/.test(l)) l = `${l.replace(' for the first time each turn', '').replace(/\.$/, '')}. this ability triggers only once each turn.`;
     // "It gets +2/+2 until end of turn and can block an additional creature this turn."
-    if ((m = l.match(/^(.*?)((?:[^.,]|, (?=and |and\/or ))+?) (gets?|gains?) ([^.]+?) until end of turn and (must be blocked|can block|attacks?|can't be blocked)\b([^.]*)(.*)$/)) && !/ for each /.test(m[4])) l = `${m[1]}${m[2]} ${m[3]} ${m[4]} until end of turn. ${/^each |s\b(?! you control$).*$/.test(m[2].trim()) && !/target/.test(m[2]) ? 'they' : 'it'} ${m[5]}${m[6]}${m[7]}`;
+    if (!/^whenever an? [^,]+ attacks this turn, /.test(l) && (m = l.match(/^(.*?)((?:[^.,]|, (?=and |and\/or ))+?) (gets?|gains?) ([^.]+?) until end of turn and (must be blocked|can block|attacks?|can't be blocked)\b([^.]*)(.*)$/)) && !/ for each /.test(m[4])) l = `${m[1]}${m[2]} ${m[3]} ${m[4]} until end of turn. ${/^each |s\b(?! you control$).*$/.test(m[2].trim()) && !/target/.test(m[2]) || / target \w+s .*each$|^target .*each$/.test(m[2].trim()) ? 'they' : 'it'} ${m[5]}${m[6]}${m[7]}`;
     // Exactly one creature.
     if ((m = l.match(/^(as long as you control exactly one creature), that creature (gets|has) (.+)$/))) l = `${m[1]}, creatures you control ${m[2] === 'gets' ? 'get' : 'have'} ${m[3].replace(/ and has /, ' and have ')}`;
     // The creatures that attacked.
