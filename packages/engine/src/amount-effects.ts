@@ -50,6 +50,16 @@ const PHYREXIAN: CardDef = {
   supertypes: [], subtypes: ['Phyrexian'], power: 0, toughness: 0, keywords: [], oracleText: '', isToken: true, tokenColors: [],
 };
 
+/** An Incubator token has a Phyrexian on its other side. False when this is no such token. */
+export function turnIncubator(state: GameState, perm: Permanent): boolean {
+  const def = state.cardOf[perm.id];
+  if (!perm.isToken || (def !== INCUBATOR.id && def !== PHYREXIAN.id)) return false;
+  const to = def === INCUBATOR.id ? PHYREXIAN : INCUBATOR;
+  state.cardDefs[to.id] ??= to;
+  state.cardOf[perm.id] = to.id;
+  return true;
+}
+
 /** Aura tokens made by name. */
 export const ROLES: Record<string, Partial<CardDef>> = {
   Monster: { colors: ['R', 'G'], oracleText: 'Enchanted creature gets +1/+1 and has trample.', static: [{ kind: 'bonus', to: 'attached', power: 1, toughness: 1, keywords: ['trample'] }] },

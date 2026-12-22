@@ -24,7 +24,7 @@ import { addNamedCounters, attackedBy, createEmblem, endAnimation, endEmblems, f
 import { bump, markMoment, noteFacts } from './turn-facts.js';
 import { acting, addDone, noteDone, putCounters, spendCounter } from './amounts.js';
 import { rebaseTargets } from './legal.js';
-import { applyAmountEffect, cumulativeUpkeep, finishAmountChoice } from './amount-effects.js';
+import { applyAmountEffect, cumulativeUpkeep, finishAmountChoice, turnIncubator } from './amount-effects.js';
 import { MORE_TOKENS } from './r2-tokens.js';
 import { copyCounters, copySources, printedToken, ownerOf, r2TokenEffect, settleExcept } from './r2-tokens.js';
 import { answerZoneChoice, copiedDef, isZoneEffect, needsEntryChoice, processEntering, rememberSpell, runZoneEffect } from './zones.js';
@@ -949,7 +949,7 @@ function applyImmediateEffect(
       for (const p of resolvePlayerTargets(state, ctx, e.player)) shuffleLibrary(state, p, events);
       break;
     case 'transform':
-      for (const perm of resolvePermanentTargets(state, ctx, e.target)) if (mayTransformSelf(state, ctx, perm)) transformPermanent(state, perm, events);
+      for (const perm of resolvePermanentTargets(state, ctx, e.target)) if (!turnIncubator(state, perm) && mayTransformSelf(state, ctx, perm)) transformPermanent(state, perm, events);
       break;
     case 'flickerBack': {
       const id = ctx.sourceId;

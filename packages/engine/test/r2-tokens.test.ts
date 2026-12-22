@@ -369,3 +369,113 @@ describe('payments and choices', () => {
     expect([validateDeck(deck('Relentless Rats'), defs).ok, validateDeck(deck('Grizzly Bears'), defs).ok]).toEqual([true, false]);
   });
 });
+
+describe('more cards of each kind', () => {
+  it('Clone Legion copies each creature of the chosen player once', () => {
+    let s = freshGame({ p1Hand: ['Clone Legion'], ...board('Elvish Mystic'), p2Board: ['Hill Giant', 'Craw Wurm', 'Sol Ring'] });
+    s = cast(s, 'Clone Legion', { at: 'p2' });
+    expect(sizes(s).sort()).toEqual(['3/3', '6/4']);
+  });
+  it('Precursor Golem spreads a spell over every Golem, also with its new tokens', () => {
+    let s = freshGame({ p1Hand: ['Precursor Golem', 'Giant Growth'], ...board('Grizzly Bears') });
+    s = cast(s, 'Precursor Golem');
+    s = cast(s, 'Giant Growth', { at: boardCard(s, 'p1', 'Precursor Golem').id });
+    expect([sizes(s), size(s, boardCard(s, 'p1', 'Precursor Golem')), size(s, boardCard(s, 'p1', 'Grizzly Bears'))]).toEqual([['6/6', '6/6'], '6/6', '2/2']);
+  });
+  it('Reflective Golem copies a spell only when it is the target and the mana is paid', () => {
+    const grown = (on: string, say: boolean) => { const s = freshGame({ p1Hand: ['Giant Growth'], ...board('Reflective Golem', 'Grizzly Bears') }); return size(cast(s, 'Giant Growth', { at: boardCard(s, 'p1', on).id, say }), boardCard(cast(s, 'Giant Growth', { at: boardCard(s, 'p1', on).id, say }), 'p1', on)); };
+    expect([grown('Reflective Golem', false), grown('Grizzly Bears', true)]).toEqual(['5/6', '5/5']);
+    let s = freshGame({ p1Hand: ['Giant Growth'], ...board('Reflective Golem') });
+    s = cast(s, 'Giant Growth', { at: boardCard(s, 'p1', 'Reflective Golem').id });
+    expect(size(s, boardCard(s, 'p1', 'Reflective Golem'))).toBe('8/9');
+  });
+  it('Dwarven Confluencer gives a Mana Confluence that costs a life', () => {
+    let s = freshGame({ ...board('Dwarven Confluencer'), p2Board: ['Forest'] });
+    s = use(s, 'Dwarven Confluencer', { at: boardCard(s, 'p2', 'Forest').id });
+    const made = tokens(s, 'p2')[0]!;
+    expect([names(s, s.players.p2.graveyard), nameOf(s, made.id), def(s, made).cardTypes]).toEqual([['Forest'], 'Mana Confluence', ['land']]);
+    s = goOn(s, (x) => x.activePlayer === 'p2' && x.step === 'main1');
+    s = act(s, 'activateAbility', made.id, { p: 'p2' });
+    expect(s.players.p2.life).toBe(19);
+  });
+  it('Sunfall counts the creatures it exiled, and the Incubator transforms', () => {
+    let s = freshGame({ p1Hand: ['Sunfall'], ...board('Hill Giant'), p2Board: ['Grizzly Bears', 'Craw Wurm'] });
+    s = cast(s, 'Sunfall');
+    expect([tokens(s).length, tokens(s)[0]!.plus1Counters, def(s, tokens(s)[0]!).cardTypes]).toEqual([1, 3, ['artifact']]);
+    s = act(s, 'activateAbility', tokens(s)[0]!.id);
+    expect([sizes(s), def(s, tokens(s)[0]!).cardTypes.includes('creature')]).toEqual([['3/3'], true]);
+  });
+  it('Elvish Vatkeeper doubles the counters of the Incubator it transforms', () => {
+    let s = cast(freshGame({ p1Hand: ['Elvish Vatkeeper'], ...board() }), 'Elvish Vatkeeper');
+    s = use(s, 'Elvish Vatkeeper', { at: tokens(s)[0]!.id });
+    expect(sizes(s)).toEqual(['4/4']);
+  });
+  it('Blighted Blackthorn draws only when the counters were put', () => {
+    const cards = (say: boolean) => { const s = cast(freshGame({ p1Hand: ['Blighted Blackthorn'], ...board('Craw Wurm') }), 'Blighted Blackthorn', { say, pick: 'Craw Wurm' }); return [s.players.p1.hand.length, s.players.p1.life, size(s, boardCard(s, 'p1', 'Craw Wurm'))]; };
+    expect([cards(true), cards(false)]).toEqual([[1, 19, '4/2'], [0, 20, '6/4']]);
+  });
+  it('Pharika gives the Snake to the owner of the card', () => {
+    let s = freshGame({ ...board('Pharika, God of Affliction'), p2Graveyard: ['Hill Giant'] });
+    s = use(s, 'Pharika, God of Affliction');
+    expect([sizes(s), sizes(s, 'p2'), names(s, s.players.p2.exile)]).toEqual([[], ['1/1'], ['Hill Giant']]);
+  });
+  it('Farmer Cotton uses the X of the spell for both kinds of tokens', () => {
+    let s = freshGame({ p1Hand: ['Farmer Cotton'], ...board() });
+    s = cast(s, 'Farmer Cotton', { how: (a) => 'x' in a && a.x === 2 });
+    expect([tokens(s).length, all(s, 'Food').length]).toEqual([4, 2]);
+  });
+  it('Isochron Scepter casts a copy and keeps its card', () => {
+    let s = freshGame({ p1Hand: ['Isochron Scepter', 'Lightning Bolt', 'Murder'], ...board() });
+    s = cast(s, 'Isochron Scepter');
+    expect([names(s, s.players.p1.exile), names(s, s.players.p1.hand)]).toEqual([['Lightning Bolt'], ['Murder']]);
+    s = use(s, 'Isochron Scepter');
+    expect([s.players.p1.life + s.players.p2.life, names(s, s.players.p1.exile), s.players.p1.graveyard]).toEqual([37, ['Lightning Bolt'], []]);
+  });
+  it('Shiko casts a copy of a permanent card as a token', () => {
+    let s = freshGame({ p1Hand: ['Shiko, Paragon of the Way'], ...board(), p1Graveyard: ['Grizzly Bears', 'Craw Wurm'] });
+    s = cast(s, 'Shiko, Paragon of the Way');
+    expect([sizes(s), names(s, s.players.p1.exile), names(s, s.players.p1.graveyard)]).toEqual([['2/2'], ['Grizzly Bears'], ['Craw Wurm']]);
+  });
+  it('Myrkul makes an enchantment that is no creature', () => {
+    let s = freshGame({ p1Hand: ['Murder'], ...board('Myrkul, Lord of Bones', 'Hill Giant') });
+    s = cast(s, 'Murder', { at: boardCard(s, 'p1', 'Hill Giant').id });
+    expect([tokens(s).map((x) => def(s, x).cardTypes), names(s, s.players.p1.exile)]).toEqual([[['enchantment']], ['Hill Giant']]);
+  });
+  it("Offspring's Revenge makes a hasty 1/1 copy", () => {
+    let s = freshGame({ ...board("Offspring's Revenge"), p1Graveyard: ['Craw Wurm', 'Hill Giant'] });
+    s = goOn(s, (x) => x.step === 'declareAttackers');
+    expect([sizes(s), names(s, s.players.p1.exile), names(s, s.players.p1.graveyard), hasKeyword(s, tokens(s)[0]!, 'haste')]).toEqual([['1/1'], ['Hill Giant'], ['Craw Wurm'], true]);
+  });
+  it('Vesuva enters tapped as the land it copies', () => {
+    let s = freshGame({ p1Hand: ['Vesuva'], ...board(), p2Board: ['Homeward Path'] });
+    s = settle(play(s, 'p1', { type: 'playLand', card: handCard(s, 'p1', 'Vesuva') }).state, { pick: 'Homeward Path' });
+    expect(all(s, 'Homeward Path').map((x) => x.tapped)).toEqual([true]);
+  });
+  it('Akim adds one Bird each turn, not one for every token', () => {
+    let s = freshGame({ p1Hand: ['Dragon Fodder', 'Dragon Fodder'], ...board('Akim, the Soaring Wind') });
+    s = cast(cast(s, 'Dragon Fodder'), 'Dragon Fodder');
+    expect(tokens(s)).toHaveLength(5);
+  });
+  it("The Apprentice's Folly makes a Reflection with haste", () => {
+    let s = freshGame({ p1Hand: ["The Apprentice's Folly"], ...board('Hill Giant') });
+    s = cast(s, "The Apprentice's Folly");
+    const made = tokens(s)[0]!;
+    expect([tokens(s).length, def(s, made).subtypes, hasKeyword(s, made, 'haste')]).toEqual([1, ['Giant', 'Reflection'], true]);
+    // The second chapter finds only creatures with another name; the third sacrifices the copy.
+    s = goOn(s, (x) => x.activePlayer === 'p1' && x.turn > 1 && x.step === 'main1');
+    expect(tokens(s)).toHaveLength(1);
+    s = goOn(s, (x) => x.activePlayer === 'p1' && x.turn > 4 && x.step === 'main1');
+    expect(tokens(s)).toEqual([]);
+  });
+  it('the opponent decides about Terrapact Intimidator', () => {
+    const end = (say: boolean) => { const s = cast(freshGame({ p1Hand: ['Terrapact Intimidator'], ...board() }), 'Terrapact Intimidator', { say }); return [all(s, 'Lander').length, size(s, boardCard(s, 'p1', 'Terrapact Intimidator'))]; };
+    expect([end(true), end(false)]).toEqual([[2, '2/1'], [0, '4/3']]);
+  });
+  it.each([['Dragon Fodder', 2], ['Hill Giant', 0]])('Warren Weirding looks at the creature that was sacrificed (%s)', (name, made) => {
+    let s = freshGame({ p1Hand: ['Warren Weirding', 'Dragon Fodder'], ...board() });
+    if (name === 'Dragon Fodder') s = cast(s, name); else s = freshGame({ p1Hand: ['Warren Weirding'], ...board(name) });
+    const before = tokens(s).length;
+    s = cast(s, 'Warren Weirding', { at: 'p1' });
+    expect(tokens(s).length).toBe(before ? before - 1 + made : made);
+  });
+});
