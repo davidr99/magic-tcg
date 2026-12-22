@@ -157,7 +157,7 @@ function faceVariants(state: GameState, player: PlayerId, instanceId: string, { 
   const alt = !flashback && def.cast?.alt && checkCond(state, def.cast.alt.if, { controller: player, sourceId: instanceId }) ? def.cast.alt.cost : undefined;
   for (const kicked of def.cast?.kicker || alt !== undefined ? [false, true] : [false]) {
     const cost = kicked ? alt ?? addCosts(base, def.cast!.kicker) : base;
-    spendingHow({ kicked: kicked && !!def.cast?.kicker });
+    spendingHow({ kicked: kicked && !!def.cast?.kicker, way: kicked && !def.cast?.kicker ? def.cast?.alt?.name : undefined });
     const byTarget = (modes: number[] | undefined) => prices(state, player, def, () => { const p = spellParts(def, modes, {}); return targetCombos(state, player, p.kinds, undefined, p.optional, def.colors, def); });
     if (byTarget(modeSets(def, kicked)[0])[0] !== undefined || modeSets(def, kicked).some((m) => byTarget(m)[0] !== undefined)) {
       for (const modes of modeSets(def, kicked)) for (const price of byTarget(modes)) {

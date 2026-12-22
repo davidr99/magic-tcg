@@ -5,9 +5,11 @@
 const COLOR_ORDER = ['W', 'U', 'B', 'R', 'G'];
 import { COST } from './parser-r2-mana.mjs';
 const ROMAN = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9, X: 10 };
+import { isStation, stationCard } from './parser-r2-station.mjs';
+
 const MULTI_LAYOUTS = new Set(['saga', 'class', 'case', 'leveler', 'prototype', 'adventure', 'split', 'transform', 'modal_dfc', 'flip', 'prepare']);
 
-export const isMultipart = (card) => MULTI_LAYOUTS.has(card.layout);
+export const isMultipart = (card) => MULTI_LAYOUTS.has(card.layout) || isStation(card);
 
 const colorsOf = (cost) => COLOR_ORDER.filter((c) => (cost ?? '').includes(c));
 const union = (a, b) => COLOR_ORDER.filter((c) => a.includes(c) || b.includes(c));
@@ -39,7 +41,7 @@ export function makeMultipart(parser, tools) {
     const meta = metaOf(card, part, n);
     if (meta.manaCost && !COST.test(meta.manaCost)) return reject(`mana cost ${meta.manaCost}`);
     if (meta.cardTypes.some((t) => t === 'planeswalker' || t === 'battle')) return reject('planeswalker or battle face');
-    const hidden = { ...meta, subtypes: meta.subtypes.filter((s) => !['Saga', 'Class', 'Case', 'Room', 'Adventure', 'Omen'].includes(s)) };
+    const hidden = { ...meta, subtypes: meta.subtypes.filter((s) => !['Saga', 'Class', 'Case', 'Room', 'Adventure', 'Omen', 'Spacecraft'].includes(s)) };
     parser.part = extra.part ?? { layout: card.layout, n };
     const def = parser.convert({ name: part.name, power: part.power, toughness: part.toughness }, hidden, stripReminder(text ?? part.oracle_text ?? ''));
     parser.part = null;
@@ -257,7 +259,7 @@ export function makeMultipart(parser, tools) {
   function convertCard(card) {
     why = null;
     api.rejected = null;
-    const def = BY_LAYOUT[card.layout](card);
+    const def = isStation(card) ? stationCard(card, { convert, staged, reject, linesOf }) : BY_LAYOUT[card.layout](card);
     if (!def) { api.rejected = why ?? 'not understood'; return null; }
     return def;
   }

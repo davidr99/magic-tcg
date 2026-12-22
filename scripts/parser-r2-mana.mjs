@@ -413,7 +413,7 @@ export function makeR2Mana(t) {
     };
   }
   const costs = makeR2Costs(t, { sets, purposes });
-  const rules = makeR2Rules(t);
+  const rules = makeR2Rules({ ...t, abilityPrice: costs.abilityPrice });
   const words = makeR2Words(t);
   const spent = makeR2Spent(t);
   const extra = makeR2More({ ...t, rules });

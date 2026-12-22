@@ -6,7 +6,7 @@ import type {
 } from './types.js';
 import { wentSecond } from './r2-facts.js';
 import { mechanicMatches } from './r2-mechanics.js';
-import { atLeast, costApplies, mergeGeneric, reducePips } from './r2-costs.js';
+import { atLeast, costApplies, lifePips, mergeGeneric, reducePips } from './r2-costs.js';
 import { maySpend, settleColor, sourceWays, tapBonuses, wildMana, type ManaUnit } from './r2-mana.js';
 import { abilityHolders, namedCounters } from './walkers.js';
 import { multipartCond } from './multipart.js';
@@ -721,7 +721,7 @@ export interface ManaPlan {
  * lists permanents that may not be tapped (e.g. the source of an ability with a {T} cost).
  */
 export function planMana(state: GameState, player: PlayerId, cost: string | null | undefined, exclude: readonly string[] = [], help?: 'convoke' | 'improvise'): ManaPlan | null {
-  const parsed = parseManaCost(cost);
+  const parsed = parseManaCost(cost ? lifePips(state, player, cost) : cost);
   if (!parsed.valid) return null;
   const pool = state.players[player].mana ?? [];
   const tied = state.players[player].tiedMana;
@@ -883,7 +883,7 @@ export function adjustCost(state: GameState, player: PlayerId, instanceId: strin
     }
   }
   for (const c of colored) cost = reducePips(cost, c.less, c.times, c.spill);
-  cost = reduceGeneric(mergeGeneric(cost), n);
+  cost = lifePips(state, player, reduceGeneric(mergeGeneric(cost), n), def);
   return floor ? atLeast(cost, floor) : cost;
 }
 

@@ -13,7 +13,7 @@ export function costApplies(state: GameState, st: CostLess, player: PlayerId, id
   const on = spendingNow();
   if (st.how) {
     const from = on?.kind === 'spell' && on.id === id ? on.from : (['hand', 'graveyard', 'exile'] as const).find((z) => state.players[player][z].includes(id));
-    if (st.how === 'notOwned') { if (on?.kind !== 'spell' || on.id !== id || on.owner === player) return false; } else if (st.how === 'faceDown') { if (!on?.faceDown) return false; } else if (st.how === 'kicked') { if (!on?.kicked) return false; } else if (st.how === 'notHand' ? from === 'hand' : from !== st.how) return false;
+    if (st.how === 'notOwned') { if (on?.kind !== 'spell' || on.id !== id || on.owner === player) return false; } else if (st.how === 'faceDown') { if (!on?.faceDown) return false; } else if (st.how === 'flashback') { if (!on?.flashback) return false; } else if (st.how === 'dash') { if (on?.way !== 'Dash') return false; } else if (st.how === 'kicked') { if (!on?.kicked) return false; } else if (st.how === 'notHand' ? from === 'hand' : from !== st.how) return false;
   }
   if (on?.faceDown && st.how !== 'faceDown' && st.q !== 'q:{}' && /"(?:st|sup|c|mc|mvmin|nm|name)":/.test(st.q)) return false;
   if (st.x && !def.manaCost?.includes('{X}')) return false;
@@ -124,6 +124,7 @@ function abilityApplies(state: GameState, st: AbilityLess, source: Permanent, co
   const who = st.who ?? 'you';
   if (who !== 'any' && (who === 'you') !== (controller === player)) return false;
   if (st.equip && ability.name !== 'Equip') return false;
+  if (st.word && (st.word === 'unlock' ? ability.effects[0]?.kind !== 'unlock' : ability.word !== st.word)) return false;
   if (st.named && !(ability.name ?? '').toLowerCase().startsWith(st.named)) return false;
   if (st.noMana && (ability.effects[0]?.kind === 'addMana' || ability.effects[0]?.kind === 'manaChoice')) return false;
   if (st.whoseTurn && (st.whoseTurn === 'own') !== (state.activePlayer === player)) return false;
@@ -154,6 +155,28 @@ export function abilityPrice(state: GameState, player: PlayerId, id: string, abi
   const now = Math.min(n, Math.max(0, n - less, least - pips));
   return mana.replace(generic[0], now > 0 || pips === 0 ? `{${now}}` : '');
 }
+
+/** Mana in a cost that may be paid with life because of what the player controls (Defiler of Vigor, K'rrik). */
+export function lifePips(state: GameState, player: PlayerId, cost: string, spell?: CardDef): string {
+  if (!/\{[^}]*[WUBRG]/.test(cost)) return cost;
+  for (const source of abilityHolders(state, player)) for (const st of defOf(state, source.id).static ?? []) {
+    if (st.kind !== 'lifePip' || !!st.all !== !spell || (spell && !cardInZoneMatches(spell, parseQuery(st.q)))) continue;
+    if (st.all) { cost = cost.replaceAll(`{${st.color}}`, `{${st.color}/P}`).replace(/\{([WUBRGC2])\/([WUBRG])\}/g, (all, a, b) => (a === st.color || b === st.color ? `{${a}/${b}/P}` : all)); continue; }
+    if (cost.includes(`{${st.color}}`)) cost = cost.replace(`{${st.color}}`, `{${st.color}/P}`);
+    else { let done = false; cost = cost.replace(/\{([WUBRG])\/([WUBRG])\}/g, (all, a, b) => (!done && (a === st.color || b === st.color) ? (done = true, `{${a}/${b}/P}`) : all)); }
+  }
+  return cost;
+}
+
+/** What plotting, foretelling or turning a card with morph face up costs after everything that changes it. */
+export function specialPrice(state: GameState, player: PlayerId, how: 'plot' | 'foretell' | 'morph', cost: string): string {
+  let n = 0;
+  for (const p of ['p1', 'p2'] as const) for (const source of abilityHolders(state, p)) for (const st of defOf(state, source.id).static ?? []) {
+    if (st.kind === 'specialLess' && st.how === how && (st.who === 'any' || p === player)) n += st.n;
+  }
+  return n ? reduceGeneric(mergeGeneric(cost), n) : cost;
+}
+export const anyTurnSpecial = (state: GameState, player: PlayerId, how: 'foretell'): boolean => abilityHolders(state, player).some((p) => defOf(state, p.id).static?.some((st) => st.kind === 'specialLess' && st.how === how && st.anyTurn));
 
 /** An effect that changes costs by an amount read as it is made. */
 export function scaledEmblem(state: GameState, e: Extract<Effect, { kind: 'emblem' }>, ctx: EffectCtx): Extract<Effect, { kind: 'emblem' }> {

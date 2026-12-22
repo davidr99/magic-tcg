@@ -98,6 +98,7 @@ export function makeR2Rules(t) {
   function equip(text) {
     let s = text.replace(/\.$/, '');
     const flags = {};
+    if (/\. this ability costs /.test(s)) { const p = t.abilityPrice?.(s); if (!p) return null; s = p.body; Object.assign(flags, p.flags); }
     if (/\. activate only once each turn$/.test(s)) { flags.once = true; s = s.replace(/\. activate only once each turn$/, ''); }
     const m = s.match(/^equip ?(?: ([a-z][a-z, ]*?))? ?(—.+|(?:\{[^}]+\})+(?: or .+)?)$/);
     if (!m) return null;
@@ -116,6 +117,7 @@ export function makeR2Rules(t) {
 
   /** One keyword of a list. */
   function keyword(p, def, base) {
+    if (p === 'compleated' && base.walker !== false && !base.creature && !base.spell) return true;
     if (p === 'start your engines!') { def.keywords.push('startEngines'); return true; }
     if (/^equip\b/.test(p) && base.equipment) { const e = equip(p); if (e?.length) (def.activated ??= []).push(...e); return !!e; }
     let m;

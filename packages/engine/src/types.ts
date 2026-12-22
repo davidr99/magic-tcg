@@ -205,7 +205,7 @@ export type Amt =
   /** Unspent mana you have. */
   | { n: 'unspent'; c?: Color }
   /** Permanents sacrificed (or cards discarded...) to pay the cost. */
-  | { n: 'paid'; of: 'power' | 'toughness' | 'mv' | 'count' }
+  | { n: 'paid'; of: 'power' | 'toughness' | 'mv' | 'count' | /** What it counts for when it stations. */ 'station' }
   /** Named counters on an object, or on all matching ones ('any' = every kind). */
   | { n: 'countersOn'; name: string; of: AmtObject | QueryKind }
   /** Attachments of these subtypes on the source ('self') or on what it is attached to. */
@@ -700,7 +700,7 @@ export type StaticEffect =
     /** Costs at least this much mana in the end. */
     floor?: number;
     /** Only spells cast from there, or in this way. */
-    how?: 'graveyard' | 'exile' | 'hand' | 'notHand' | 'kicked' | 'faceDown' | 'notOwned';
+    how?: 'graveyard' | 'exile' | 'hand' | 'notHand' | 'kicked' | 'faceDown' | 'notOwned' | 'flashback' | 'dash';
     /** Only the next such spell: the emblem holding this ends when it is cast. */
     next?: boolean;
     /** Only spells with {X} in their cost. */
@@ -732,7 +732,12 @@ export type StaticEffect =
     who?: 'you' | 'opp' | 'any'; per?: Amt;
     /** Only abilities with a name that starts like this (lower case); not mana abilities; of cards there. */
     named?: string; noMana?: boolean; zone?: 'graveyard' | 'hand' | 'any';
-  };
+    word?: AbilityWord;
+  }
+  /** Plotting, foretelling or morph costs cost less generic mana; `anyTurn`: it can be done on any player's turn. */
+  | { kind: 'specialLess'; how: 'plot' | 'foretell' | 'morph'; n: number; who: 'you' | 'any'; anyTurn?: boolean }
+  /** One mana of this colour in the cost of such spells may be paid with 2 life instead; `all`: all of it, in any cost. */
+  | { kind: 'lifePip'; q: QueryKind; color: Color; all?: boolean };
 
 /** Less mana (more when negative) when it targets something like this ('any': whatever it targets). */
 export interface AimPrice {
@@ -894,6 +899,8 @@ export interface CostTake {
   /** As many as you like with this total power / mana value. */
   power?: number;
   mv?: number;
+  /** As many as you like, each taking this much generic mana off the spell's cost. */
+  off?: number;
   /** -1/-1 counters it gets (blight). */
   n?: number;
   random?: boolean;
@@ -1019,7 +1026,10 @@ export interface ActivatedAbility {
   if?: Cond;
   /** Zone the ability works from (default: the battlefield). */
   zone?: 'hand' | 'graveyard';
+  /** The ability word other cards may speak of. */
+  word?: AbilityWord;
 }
+export type AbilityWord = 'boast' | 'exhaust' | 'power-up' | 'unlock';
 
 /** Abilities of a token, written out on the card that makes it; `text` is their wording, unless the effect gives it. */
 export type TokenAbilities = Pick<Partial<CardDef>, 'keywords' | 'triggers' | 'activated' | 'static' | 'mana' | 'blockLimit' | 'toxic' | 'ward'> & { text?: string };

@@ -34,6 +34,9 @@ export function makeR2Gear(t) {
     const common = noun(`${lead}${zone ? tail.trim() : 'permanent'}${who}`, { zone });
     if (!common) return null;
     if (zone === 'card') delete common.t;
+    // "Ninja and Rogue creatures": the last word is said of all of them.
+    const last = any.at(-1);
+    if (last.t && last.st && any.slice(0, -1).every((q) => Object.keys(q).length === 1 && q.st)) return { ...common, t: last.t, st: [...new Set(any.flatMap((q) => q.st))] };
     for (const k of ['t', 'st']) if (any.every((q) => Object.keys(q).length === 1 && q[k])) return { ...common, [k]: [...new Set(any.flatMap((q) => q[k]))] };
     return { ...common, any };
   }
@@ -50,6 +53,15 @@ export function makeR2Gear(t) {
     if (at > 0 && !/^(?:when|whenever|at) /.test(line)) {
       const parts = line.slice(0, at).split(', ');
       const own = parts.map((p) => p.match(/^(sacrifice|unattach|tap) §$/)?.[1] ?? null);
+      if (!own.some(Boolean) && !/§/.test(line.slice(0, at))) {
+        // Only the effect speaks of the granter: "Tap target creature. Return § to its owner's hand."
+        const says = line.slice(at + 2).split('. ');
+        const back = says.pop();
+        if (!/^return § to its owner's hand$/.test(back) || !says.length || /§/.test(says.join())) return null;
+        const a = t.activated(`${line.slice(0, at)}: ${says.join('. ')}`, inner)?.ability;
+        if (!a || a.zone) return null;
+        return { activated: [{ ...a, effects: [...a.effects, { kind: 'returnToHand', target: 'id:$by' }] }], named: true };
+      }
       if (own.filter(Boolean).length !== 1 || parts.some((p, i) => !own[i] && /§/.test(p))) return null;
       const rest = parts.filter((_p, i) => !own[i]);
       const says = line.slice(at + 2).replace(/^it deals\b/, own.includes('unattach') ? '§ deals' : 'it deals');
@@ -67,7 +79,7 @@ export function makeR2Gear(t) {
       const json = JSON.stringify(tr[0]);
       const draw = '{"kind":"draw","player":"you","count":1}';
       if (json.split(draw).length !== 2) return null;
-      const out = JSON.parse(json.replace(draw, '{"kind":"sacrifice","target":"id:$by"}').replace(/Draw a card\?/, 'Sacrifice the permanent that grants this?'));
+      const out = JSON.parse(json.replace(draw, '{"kind":"sacrifice","target":"id:$by"}').replace(/Draw a card(?=[?:])/, 'Sacrifice the permanent that grants this'));
       out.text = t.pretty(line.slice(m[1].length).replaceAll('§', 'its source'), inner);
       made = { triggers: [out] };
     }
@@ -102,6 +114,7 @@ export function makeR2Gear(t) {
       const g = byGranter(own);
       return g && [{ kind: 'change', ...g, text: t.pretty(own.replaceAll('~', 'this creature').replaceAll('§', 'its source'), inner) }];
     }
+    if ((m = p.match(/^<(\d+)>$/)) && LISTED.test(said[Number(m[1])].replace(/[.,]$/, ''))) return verbs(`has ${said[Number(m[1])].replace(/[.,]$/, '')}`, said, base, had);
     if ((m = p.match(/^<(\d+)>$/)) && /^equipped creature /.test(said[Number(m[1])])) {
       const own = said[Number(m[1])].replace(/[.,]$/, '');
       const st = t.staticLine(own, { ...inner, creature: false, equipment: true, attaches: true });
@@ -253,6 +266,7 @@ export function makeR2Gear(t) {
   /** Wordings that mean what a more usual one says. */
   function reword(text) {
     return text.replace(/ {2,}/g, ' ')
+      .replace(/^[^\n]+?'s equip ability costs (\{\d+\} less to activate if [^\n]+)\n(Equip \{[^\n.]+)$/m, '$2. This ability costs $1')
       // "has "..., draw a card," and is a Rogue": the comma belongs to the sentence around the quotation.
       .replace(/,"(?= )/g, '",')
       .replace(/\bdraw (a card|two cards|three cards) and lose (\d+) life\b/g, 'draw $1 and you lose $2 life')

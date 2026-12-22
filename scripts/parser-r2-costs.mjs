@@ -148,11 +148,31 @@ export function makeR2Costs(t, mana) {
     if ((k = what.match(/^(.+?) that targets? (.+)$/))) { const a = aimOf(k[2]); if (!a || a === 'never') return null; o.aim = a; what = k[1]; }
     let q;
     let who = 'you';
-    if ((k = what.match(/^(equip|cycling|ninjutsu|flashback|buyback|dash|echo) (?:abilities you activate|costs you pay|abilities)( of other equipment)?$/)) && /^(?:equip|cycling)$/.test(k[1])) {
+    if ((k = what.match(/^(?:each )?(boast|exhaust|power-up|unlock|ninjutsu) (?:abilit(?:y|ies)|costs)(?: of ((?:other )?(?:creatures|permanents)) you control)?(?: you (?:activate|pay))?$/))) {
+      // Only the one who controls a permanent activates these.
+      q = k[2]?.startsWith('other') ? noun(k[2]) : {};
+      if (!q) return null;
+      if (k[1] === 'ninjutsu') { o.named = 'ninjutsu'; o.zone = 'hand'; } else o.word = k[1];
+    } else if ((k = what.match(/^(equip|cycling|ninjutsu|flashback|buyback|dash|echo) (?:abilities you activate|costs you pay|abilities)( of other equipment)?$/)) && /^(?:equip|cycling)$/.test(k[1])) {
       q = {};
       if (k[1] === 'equip') { q.ctl = 'you'; if (k[2]) q.oth = true; o.equip = true; } else { o.named = 'cycling'; o.zone = 'hand'; }
     } else if ((k = what.match(/^activated abilities of (.+?) cards? in your graveyard$/))) { q = noun(`${k[1]} card`, { zone: 'card' }); if (!q) return null; o.zone = 'graveyard'; } else if (/^activated abilities of (?:enchanted|equipped) (?:creature|artifact|permanent)$/.test(what) || /^(?:enchanted|equipped) (?:creature|artifact|permanent)'s activated abilities$/.test(what)) { q = 'attached'; who = 'any'; } else if (what === 'activated abilities') { q = {}; who = 'any'; o.zone = 'any'; } else if (what === 'abilities your opponents activate') { q = {}; who = 'opp'; o.zone = 'any'; } else if ((k = what.match(/^activated abilities of (.+)$/))) { q = noun(k[1]); if (!q) return null; who = 'any'; } else return null;
     return [{ kind: 'abilityLess', q: q === 'attached' ? q : query(q), n, min: 0, ...(who !== 'you' ? { who } : {}), ...(per ? { per } : {}), ...o, ...(cond ? { if: cond } : {}) }];
+  }
+
+  /** Costs of special ways to cast or to put a card aside. */
+  function ways(s) {
+    let m;
+    if ((m = s.match(/^(all )?(flashback|dash|morph) costs( you pay| your opponents pay)? cost \{(\d+)\} (less|more)$/)) && !!m[1] !== !!m[3]) {
+      const n = Number(m[4]) * (m[5] === 'less' ? 1 : -1);
+      const who = m[1] ? 'any' : /you pay/.test(m[3]) ? 'you' : 'opp';
+      if (m[2] === 'morph') return who === 'opp' ? null : [{ kind: 'specialLess', how: 'morph', n, who }];
+      return [{ kind: 'costLess', q: query({}), n, who, how: m[2] }];
+    }
+    if ((m = s.match(/^(plotting|foretelling) cards from your hand costs \{(\d+)\} less( and can be done on any player's turn)?$/))) return [{ kind: 'specialLess', how: m[1] === 'plotting' ? 'plot' : 'foretell', n: Number(m[2]), who: 'you', ...(m[3] ? { anyTurn: true } : {}) }];
+    if ((m = s.match(/^as an additional cost to cast (white|blue|black|red|green) permanent spells, you may pay 2 life\. those spells cost \{([wubrg])\} less to cast if you paid life this way\. this effect reduces only the amount of \1 mana you pay$/)) && COLORS[m[1]] === up(m[2])) return [{ kind: 'lifePip', q: query({ c: [COLORS[m[1]]], nt: ['instant', 'sorcery'] }), color: COLORS[m[1]] }];
+    if ((m = s.match(/^for each \{([wubrg])\} in a cost, you may pay 2 life rather than pay that mana$/))) return [{ kind: 'lifePip', q: query({}), color: up(m[1]), all: true }];
+    return null;
   }
 
   /** Whole lines of static rules about costs and mana. */
@@ -162,6 +182,8 @@ export function makeR2Costs(t, mana) {
     const whole = /spells your opponents cast cost .+ and abilities your opponents activate cost /.test(bare) ? bare.match(/^(during your turn, )?(spells .+? to cast) and (abilities .+)$/) : null;
     if (whole) { const a = costs((whole[1] ?? '') + whole[2]); const b = abilities((whole[1] ?? '') + whole[3]); return a && b ? [...a, ...b] : null; }
     if ((m = bare.match(/^(during your turn, )(.+? have first strike) and (equip abilities .+)$/))) { const a = t.statics(m[1] + m[2]); const b = abilities(m[1] + m[3]); return a && b ? [...a, ...b] : null; }
+    const special = ways(bare);
+    if (special) return special;
     const out = [];
     for (const s of bare.split(/\. /)) {
       const last = out.at(-1);
@@ -235,6 +257,14 @@ export function makeR2Costs(t, mana) {
     const cast = () => (def.cast ??= {});
     if ((m = bare.match(new RegExp(`^(?:strive — )?this spell costs (${PIPS}) more to cast for each target beyond the first$`)))) { cast().strive = up(m[1]); return true; }
     if (!/this spell (?:also )?costs? |^~ costs? .+ to cast/.test(bare)) return false;
+    if ((m = bare.match(/^as an additional cost to cast this spell, you may (exile|sacrifice|tap) any number of (.+?)( from your (?:hand|graveyard))?\. this spell costs \{(\d+)\} less to cast for each (?:card|creature|permanent) (?:exiled|sacrificed|tapped) this way$/)) && !def.cast?.additional) {
+      const from = m[3]?.slice(11) ?? 'battlefield';
+      if ((m[1] === 'exile') !== !!m[3]) return false;
+      const q = noun(m[2].replace(m[1] === 'tap' ? /^untapped / : /^$/, ''), m[3] ? { zone: 'card' } : {});
+      if (!q || (m[3] ? q.ctl : q.ctl && q.ctl !== 'you')) return false;
+      cast().additional = { take: [{ from, do: m[1], q: query(m[3] ? q : { ...q, ctl: 'you' }), count: 0, off: Number(m[4]), text: `You may ${m[1]} any number of ${m[2]}${m[3] ?? ''}: each takes {${m[4]}} off the cost` }] };
+      return true;
+    }
     if ((m = bare.match(/^as an additional cost to cast this spell, you may collect evidence (\d+)\. this spell costs \{(\d+)\} less to cast if evidence was collected$/))) {
       if (!t.castLine(`as an additional cost to cast this spell, you may collect evidence ${m[1]}`, def, base)) return false;
       (cast().less ??= []).push({ n: Number(m[2]), if: { k: 'used', name: 'Collect evidence' } });

@@ -8,7 +8,7 @@ import {
 } from './core.js';
 import { counterCount } from './replace.js';
 import { commonType, whenAmount } from './r2-facts.js';
-import { mayAccelerate } from './r2-mechanics.js';
+import { helpingPower, mayAccelerate } from './r2-mechanics.js';
 
 type Ctx = Partial<EffectCtx> & { controller: PlayerId };
 
@@ -155,6 +155,7 @@ export function evalMore(state: GameState, a: Amt, ctx: Ctx, printed: boolean): 
     case 'paid': {
       const ids = ctx.paid ?? [];
       if (a.of === 'count') return ids.length;
+      if (a.of === 'station') return ids.reduce((n, id) => n + (findPermanent(state, id) ? helpingPower(state, id, 'station') : Math.max(0, state.left?.[id]?.power ?? 0)), 0);
       return ids.reduce((n, id) => {
         const left = state.left?.[id];
         const def = defOf(state, id);
