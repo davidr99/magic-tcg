@@ -147,6 +147,13 @@ export function makeZones(p) {
         const e2 = snap(env);
         const inner = p.effects(k[2], e2);
         e = inner && e2.targets.length === env.targets.length ? [{ kind: 'cond', if: yes ? got : none, effects: inner }] : null;
+        // The choice was whether to move the cards, not whether there are any.
+        const last = out.at(-1) ?? env.lastStep;
+        const moved = last?.kind === 'cond' && last.effects.length === 1 ? last.effects[0] : last;
+        if (e && moved?.kind === 'playerMay' && moved.effects.some((x) => x.kind === 'place' && x.what === 'mem' && ['hand', 'battlefield'].includes(x.to))) {
+          const still = { k: 'memIn', zone: 'aside' };
+          e[0].if = yes ? { k: 'not', c: still } : still;
+        }
       } else e = poolSentence(line, env);
       if (!e) { back(env, before); break; }
       out.push(...e);
@@ -762,6 +769,7 @@ export function makeZones(p) {
 
   /** Something that happens to the remembered objects at the next end step. */
   function later(verb, what, env) {
+    if (/^(?:them|those )/.test(what) && env.it === 'self') return null;
     const o = what === '~' ? (env.permanent ? 'self' : null) : env.itKind === 'perm' ? env.it : null;
     if (!o || !/^(?:mem|self|chosen\d|subject|attachedTo)$/.test(o) || (verb === 'sacrifice' && !['self', 'mem', 'attachedTo'].includes(o))) return null;
     if (verb === 'return') return [{ kind: 'delay', effects: [{ kind: 'returnToHand', target: o }] }];
@@ -1046,13 +1054,13 @@ export function makeZones(p) {
     if ((m = s.match(/^an opponent has more cards in hand than you$/))) return { k: 'amt', a: { n: 'cardsIn', zone: 'hand', of: 'opponent' }, cmp: { n: 'cardsIn', zone: 'hand', of: 'you' }, min: 1 };
     if (env?.itKind === 'perm' && /^(?:self|subject|mem|chosen\d)$/.test(env.it ?? '') && (m = s.match(/^(?:it's|it was|that creature is|that creature was|that permanent is|that permanent was|that land was|that artifact was|the sacrificed (?:creature|permanent) was) (not )?(?:an? )?(.+)$/)) && !/counter|kicked|attack|block|tapped|turn|dealt/.test(m[2])) {
       const q = p.noun(m[2]) ?? p.noun(`${m[2]} creature`);
-      if (q && Object.keys(q).every((x) => ['t', 'st', 'all', 'c', 'nc', 'nt', 'nst', 'sup', 'nsup', 'mc', 'cl', 'mvmin', 'mvmax'].includes(x))) { const c = { k: 'objIs', of: env.it, q: query(q) }; return m[1] ? { k: 'not', c } : c; }
+      if (q && Object.keys(q).every((x) => ['t', 'st', 'all', 'c', 'nc', 'nt', 'nst', 'sup', 'nsup', 'mc', 'cl', 'mvmin', 'mvmax'].includes(x))) { const of = /^the sacrificed/.test(s) ? (env.paidOne === 'sac' ? 'paid' : env.it === 'self' ? null : env.it) : /^that /.test(s) && env.it === 'self' && !env.selfToo ? (env.targets?.length === 1 ? 'chosen0' : env.evIt === 'subject' ? 'subject' : null) : env.it; if (!of) return null; const c = { k: 'objIs', of, q: query(q) }; return m[1] ? { k: 'not', c } : c; }
     }
     if (env?.it === 'mem' && env.itKind === 'card') {
       if ((m = s.match(/^(?:it's|that card is|the card is|the revealed card is|it is|the milled card was|the discarded card was) (not )?(?:an? )?(.+?)(?: card)?$/)) || (m = s.match(/^(?:it|that card) (isn't) an? (.+?)(?: card)?$/)) || (m = s.match(/^an? ()(.+?) card (?:was|is) (?:revealed|milled|exiled|put into (?:your|their) graveyard) this way$/))) {
         const c = card(`${m[2]} card`, env);
         if (!c || c.mv) return null;
-        return amt({ n: 'mem', q: query(c.q) }, m[1] ? undefined : 1, m[1] ? 0 : undefined);
+        return amt({ n: 'mem', q: query(c.q), ...(/ milled this way$/.test(s) ? { seen: true } : {}) }, m[1] ? undefined : 1, m[1] ? 0 : undefined);
       }
     }
     if (/^you won$/.test(s) && env?.on === 'clash') return amt({ n: 'wins' }, 1);

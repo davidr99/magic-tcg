@@ -321,8 +321,10 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
           }
           if (t.once) {
             const uses = (src.abilityUses ??= {});
-            if (uses[`t${idx}`]) continue;
-            uses[`t${idx}`] = 1;
+            // One ability with two events ("whenever you scry or surveil") is written as two triggers with the same text.
+            const first = def.triggers!.findIndex((x) => x.once && x.text === t.text);
+            if (uses[`t${first}`]) continue;
+            uses[`t${first}`] = 1;
           }
           queue(state, {
             controller: src.controller, source: src.id, text: t.text ?? `${def.name} trigger`, targets: t.targets ?? [], chosen: [], effects: t.effects,

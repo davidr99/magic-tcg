@@ -547,7 +547,12 @@ export function resolvePermanentTargets(state: GameState, ctx: EffectCtx, target
     case 'mem': for (const id of ctx.mem ?? []) add(id); break;
     case 'attachedTo': add(ctx.sourceId ? (findPermanent(state, ctx.sourceId)?.perm ?? state.left?.[ctx.sourceId]?.perm)?.attachedTo : undefined); break;
     default:
-      if (isQuery(target)) out.push(...permsMatching(state, target, ctx.controller, ctx.sourceId).filter((p) => !ctx.side || p.controller === ctx.side));
+      if (isQuery(target)) {
+        // In a spell, "each other creature" is other than the ones it already spoke of.
+        const from = ctx.sourceId ?? ctx.card;
+        const spoken = parseQuery(target).oth && from && defOf(state, from).cardTypes.some((t) => t === 'instant' || t === 'sorcery') ? [...ctx.targets, ...(ctx.mem ?? [])] : [];
+        out.push(...permsMatching(state, target, ctx.controller, ctx.sourceId).filter((p) => (!ctx.side || p.controller === ctx.side) && !spoken.includes(p.id)));
+      }
       break;
   }
   return out;
@@ -1316,6 +1321,7 @@ export function runEffects(
         if (players.length > 1) remaining.unshift(...players.slice(1).map((p): Effect => ({ ...e, player: p === ctx.controller ? 'you' : 'opponent' })));
         const mine = permsMatching(state, e.q, player, ctx.sourceId).filter((x) => e.any || x.controller === player);
         const n = Math.min(times(state, ctx, e.count, e.per), mine.length);
+        if (!e.act && player === ctx.controller) ctx.paid = [];
         if (n <= 0 || (mine.length <= n && !e.upTo)) {
           { const at = events.length; for (const perm of n > 0 ? mine : []) actOnPick(state, ctx, perm, e.act, events); noteDone(ctx, events, at); }
           if (players.length > 1) return runEffects(state, ctx, remaining, after, events, stackKind);
@@ -1365,7 +1371,11 @@ function pickPrompt(act: PickAct | undefined, n: number, upTo: boolean): string 
 /** Sacrifice a permanent its controller picked, or do what the effect says instead. */
 function actOnPick(state: GameState, ctx: EffectCtx, perm: Permanent, act: PickAct | undefined, events: GameEvent[]): void {
   switch (act) {
-    case undefined: sacrificePermanent(state, perm, events); break;
+    case undefined:
+      // "Sacrifice a creature. You gain life equal to that creature's toughness."
+      if (perm.controller === ctx.controller) ctx.paid = [perm.id];
+      sacrificePermanent(state, perm, events);
+      break;
     case 'hand': movePermToZone(state, perm.id, 'hand', events, { reason: 'returnToHand' }); break;
     case 'exile': movePermToZone(state, perm.id, 'exile', events, { reason: 'exile' }); break;
     case 'tap': tapPerm(state, perm, events); break;

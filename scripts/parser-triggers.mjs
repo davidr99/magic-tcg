@@ -351,7 +351,7 @@ export function makeTriggers(h) {
     if (s in FIXED) return FIXED[s];
     if (/^(?:it's|it is|~'s) attacking$/.test(s)) return { k: 'attacking' };
     if (/^(?:it's|~'s|it is) (tapped|untapped)$/.test(s) && env.it && env.it !== 'self') return null;
-    if ((m = s.match(/^(?:~ is|it's|~'s) (tapped|untapped|blocking)$/))) return { k: 'is', of: 'self', q: query(m[1] === 'blocking' ? { blk: true } : { tap: m[1] === 'tapped' }) };
+    if ((m = s.match(/^(?:~ is|it's|~'s) (tapped|untapped|blocking)$/)) && (s.startsWith('~') || env.it === 'chosen0' || !/^(?:chosen|mem)/.test(env.it ?? '')) && (env.permanent !== false || 'targets' in env)) return { k: 'is', of: !s.startsWith('~') && (env.it === 'chosen0' || (!env.permanent && env.targets?.length === 1)) ? 'chosen0' : 'self', q: query(m[1] === 'blocking' ? { blk: true } : { tap: m[1] === 'tapped' }) };
     if ((m = s.match(/^enchanted (?:creature|permanent|land) is (tapped|untapped|attacking|blocking)$/))) return { k: 'is', of: 'attachedTo', q: query({ tapped: { tap: true }, untapped: { tap: false }, attacking: { atk: true }, blocking: { blk: true } }[m[1]]) };
     if ((m = s.match(/^(?:enchanted|equipped) (?:creature|permanent) is an? (.+)$/))) { const q = h.noun(m[1]) ?? (/^(white|blue|black|red|green)$/.test(m[1]) ? null : null); return q && !q.ctl ? { k: 'is', of: 'attachedTo', q: query(q) } : null; }
     if ((m = s.match(/^enchanted (?:creature|permanent) is (white|blue|black|red|green)$/))) return { k: 'is', of: 'attachedTo', q: query({ c: [{ white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' }[m[1]]] }) };

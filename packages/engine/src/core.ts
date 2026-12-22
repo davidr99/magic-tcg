@@ -343,7 +343,7 @@ export function evalAmt(state: GameState, a: Amt | undefined, ctx: Partial<Effec
     }
     case 'mem': {
       const q = a.q ? parseQuery(a.q) : null;
-      const defs = [...(ctx.mem ?? []), ...(a.all ? ctx.pool ?? [] : [])].filter((id) => state.cardOf[id]).map((id) => defOf(state, id)).filter((d) => !q || cardInZoneMatches(d, q));
+      const defs = [...((a.seen ? ctx.seen : ctx.mem) ?? []), ...(a.all ? ctx.pool ?? [] : [])].filter((id) => state.cardOf[id]).map((id) => defOf(state, id)).filter((d) => !q || cardInZoneMatches(d, q));
       return a.sum ? defs.reduce((n, d) => n + (a.sum === 'mv' ? d.manaValue : a.sum === 'power' ? d.power ?? 0 : d.toughness ?? 0), 0) : defs.length;
     }
     case 'wins': return ctx.wins ?? 0;
@@ -452,7 +452,12 @@ export function checkCond(state: GameState, c: Cond | undefined, ctx: Partial<Ef
       const x = c.k === 'self' ? me : me?.attachedTo ? findPermanent(state, me.attachedTo)?.perm : undefined;
       return !!x && permMatches(state, x, parseQuery(c.q), ctx.controller, ctx.sourceId, printed);
     }
-    case 'memIn': return (ctx.mem ?? []).some((id) => state.players.p1[c.zone].includes(id) || state.players.p2[c.zone].includes(id));
+    case 'memIn': {
+      // "If you didn't put a card there": also true when there was no card.
+      if (!ctx.mem?.length) return true;
+      const zones = c.zone === 'aside' ? ['library', 'exile', 'graveyard'] as const : [c.zone];
+      return ctx.mem.some((id) => zones.some((z) => state.players.p1[z].includes(id) || state.players.p2[z].includes(id)));
+    }
     case 'sharesType': {
       const src = ctx.sourceId && state.cardOf[ctx.sourceId] ? defOf(state, ctx.sourceId) : null;
       if (!src) return false;
@@ -460,7 +465,7 @@ export function checkCond(state: GameState, c: Cond | undefined, ctx: Partial<Ef
       return (ctx.mem ?? []).map((id) => defOf(state, id)).some((d) => types(src).some((t) => types(d).length + Number(d.keywords.includes('changeling')) > 0 && hasSubtype(d, t)) || (src.keywords.includes('changeling') && (types(d).length > 0 || d.keywords.includes('changeling'))));
     }
     case 'objIs': {
-      const id = c.of === 'self' ? ctx.sourceId : c.of === 'subject' ? ctx.subject : c.of === 'mem' ? ctx.mem?.[0] : ctx.targets?.[Number(c.of.slice(6))];
+      const id = c.of === 'self' ? ctx.sourceId : c.of === 'paid' ? ctx.paid?.[0] : c.of === 'subject' ? ctx.subject : c.of === 'mem' ? ctx.mem?.[0] : ctx.targets?.[Number(c.of.slice(6))];
       if (!id || !state.cardOf[id]) return false;
       return cardInZoneMatches(c.of === 'mem' ? defOf(state, id) : lastDef(state, id), parseQuery(c.q));
     }

@@ -25,10 +25,10 @@ Online multiplayer rooms run on the Node server, which enforces every rule. Each
 Card data comes from the public [`Scryfall`](https://scryfall.com/docs/api) oracle-cards bulk dataset and card images come from `cards.scryfall.io`.
 
 - **35,124 cards** in the catalogue, covering **345 sets** from Alpha through the newest 2026 releases (tokens, art-series cards, emblems, planes, schemes and other non-deck objects are excluded).
-- **10,983 playable cards** (6,642 creatures, 2,217 instants and sorceries, 780 artifacts, 770 enchantments, 574 lands):
+- **19,457 playable cards** (11,522 creatures, 3,979 instants and sorceries, 1,776 enchantments, 1,242 artifacts, 845 lands, 93 planeswalkers):
   - **62 hand-curated cards** with bespoke engine logic (Lightning Bolt, Shock, Incinerate, Lava Spike, Opt, Preordain, Counterspell, Cancel, Essence Scatter, Negate, Mana Leak, Unsummon, Divination, Murder, Doom Blade, Disfigure, Sign in Blood, Mind Rot, Giant Growth, Titanic Growth, Rampant Growth, Prey Upon, Naturalize, Pacifism, Raise the Alarm, Revitalize, Disenchant, Wrath of God, Swords to Plowshares, Glorious Anthem, Holy Strength, Flight, Unflinching Courage, Unholy Strength, Serra Angel, Cloudkin Seer, Man-o'-War, Gravedigger, Phyrexian Rager, Ravenous Rats, Ajani's Pridemate, Vampire Nighthawk, Llanowar Elves and more), plus all five basic lands and fetch lands.
-  - **10,921 auto-converted cards** generated from exact Scryfall oracle text by `scripts/build-card-data.mjs` and `scripts/card-parser.mjs`. A card is converted only when every line of its text is understood; otherwise it stays collector-only. Covered abilities include enters/dies/attack/upkeep and many other triggers, modal and X spells, kicker, buyback, flashback, evoke, dash, convoke, affinity, cycling, unearth, Equipment, Auras, Vehicles, regeneration, persist, undying, ward, protection, infect, energy, the monarch, tutors, copying and gaining control.
-- **24,141 collector-only cards** (planeswalkers, battles, multi-face cards, and cards whose exact effects are not modelled yet). They stay browsable and collectible with official card text and images, but cannot enter a deck.
+  - **19,395 auto-converted cards** generated from exact Scryfall oracle text by `scripts/build-card-data.mjs` and `scripts/card-parser.mjs`. A card is converted only when every line of its text is understood; otherwise it stays collector-only. Covered abilities include enters/dies/attack/upkeep and many other triggers, modal and X spells, kicker, buyback, flashback, evoke, dash, convoke, affinity, cycling, unearth, Equipment, Auras, Vehicles, regeneration, persist, undying, ward, protection, infect, energy, the monarch, tutors, copying, gaining control, planeswalkers, double-faced, split, adventure and Room cards, Sagas, Classes, Cases and dungeons, morph, manifest and other face-down cards, suspend, foretell, madness, escape, cascade, storm, sacrifice, blink and graveyard effects, replacement effects, and "choose a colour or creature type" cards.
+- **15,667 collector-only cards** (battles, and cards with at least one line of text the game does not model yet). They stay browsable and collectible with official card text and images, but cannot enter a deck.
 - **54 locally bundled card images** cover every starter-deck card and curated card, so starter decks work fully offline. All other catalogue images load through the server's same-origin `/img/<card-id>` proxy (disk-cached under `packages/client/dist/.img-cache/`) when the page is served by the Node server, or directly from Scryfall on a static host. A styled CSS card frame is shown if no image can be loaded.
 
 ### Refreshing the card data
@@ -156,7 +156,8 @@ The engine implements a focused, fully-tested subset of Magic designed around re
 
 ### Honest limits
 
-- The playable pool is a verified subset of the 35,124-card catalogue; planeswalkers, battles, multi-face cards, Sagas, morph, suspend, cascade, storm, "choose a colour or creature type" cards and many one-off effects are collector-only for now.
+- The playable pool is a verified subset of the 35,124-card catalogue; battles, cards for three or more players and many one-off effects are collector-only for now.
+- The definitions are generated from the printed text. The 3,055 playable cards with the longest, most intertwined texts were also read against it one by one (about 45 misreadings, 1.5%, were found and fixed); the rest are covered by automatic checks and samples, so a few may still behave differently from their text.
 - Mana is paid automatically — you cannot choose which lands to tap. Mana made by activated abilities stays in a pool until the step ends and is spent first.
 - Combat damage assignment for multiple blockers is deterministic (weakest-toughness-first), not manually ordered.
 - No sideboards, best-of-three sideboarding, or multiplayer formats beyond two-player duel.
@@ -240,18 +241,19 @@ For a static web deploy that doesn't need the image proxy, run `npm run build:li
 
 ## Verified
 
-- **Tests:** 145 tests pass across 29 test files (`npm test`):
+- **Tests:** 496 tests pass across 50 test files (`npm test`):
   - 42 engine rule tests covering deck validation, mulligans, land drops, mana payment (including Llanowar Elves and summoning sickness), stack/LIFO responses, Counterspell, Mana Leak and Runeboggle's pay-or-counter choices (including follow-up effects), every combat keyword, first strike, trample, deathtouch/lifelink, menace, Wrath/Swords/Pacifism/Disfigure/Giant Growth, Disenchant/Naturalize destroying Auras and enchantments, Vindicate destroying lands, multi-target spells (Agony Warp, including choosing the same creature twice), artifact and multi-colour token characteristics, Rampant Growth search, Opt's scry-then-draw continuation, Ajani's Pridemate + Revitalize, Ravenous Rats/Mind Rot discards, Cunning Sparkmage/Fanatical Firebrand, Terramorphic Expanse, Gravedigger, lethal burn, deck-out, hidden-information redaction and immutable actions.
   - 30 tests of the newer mechanics (`new-mechanics.test.ts`): triggers, kicker, X, modes, flashback, buyback, evoke, convoke, additional costs, Equipment, control changes, regeneration, Vehicles, protection, infect, extra turns and more.
-  - A full-pool check in 16 parallel slices (`every-card.*.test.ts`) that uses **every one of the 10,983 playable cards** in every way it can be cast, plus its abilities, triggers and choices, and an older harness (`all-cards.test.ts`) that checks the simpler cards' results more strictly.
+  - More than 300 tests of the mechanics added since: amounts, triggers, continuous effects, zones and copying, multi-part cards, planeswalkers, alternative ways to cast, and wording (`amounts`, `triggers`, `statics`, `zones`, `multipart`, `walkers`, `castways`, `castways-mix` and `wording.test.ts`).
+  - A full-pool check in 24 parallel slices (`every-card.*.test.ts`) that uses **every one of the 19,457 playable cards** in every way it can be cast, plus its abilities, triggers and choices, and an older harness (`all-cards.test.ts`) that checks the simpler cards' results more strictly.
   - 1 client test that the card menu can reach every way to use each card from hand or graveyard.
-  - 15 card/bot tests covering all 10,983 playable definitions, the catalogue, starter decks, collection/pack/single/deck rules and full Computer self-play on Easy, Normal and Hard.
+  - 15 card/bot tests covering all 19,457 playable definitions, the catalogue, starter decks, collection/pack/single/deck rules and full Computer self-play on Easy, Normal and Hard.
   - 7 profile tests (persistence, once-per-match rewards, packs, singles, 12-deck cap, pruning unplayable saved decks).
   - 2 offline local-game tests (complete bot game through the local session, rematch, forfeit-on-leave, invalid decks).
   - 5 server integration tests using real WebSocket clients (health endpoint, bad handshakes, room creation/join/full, deck validation, redacted game views, priority enforcement, chat, concede, reconnect, single-player rooms against the Computer and rematches).
   - 2 protocol constant/type tests.
 - **Typecheck:** `npm run typecheck` passes.
-- **Build:** `npm run build` succeeds (client bundle ~17.1 MB, 4.4 MB gzipped; 62 precached PWA files).
+- **Build:** `npm run build` succeeds (client bundle ~24.7 MB, 5.9 MB gzipped; 62 precached PWA files).
 - **Fuzz self-play:** 1,900+ full games with random playable decks drafted from the entire auto-converted pool across all three difficulties finish legally without errors.
 - **Browser smoke tests:** Home → Shop & Packs (open booster, real card images via proxy, zero console errors) → Collection (search, card detail modal) → Deck Builder (remove/add card, validation errors, save toast, persisted saved deck) → offline game and online vs-Computer room → mulligan/keep → land, spells, targets, priority/stack, combat, AI turns, Victory summary with +$150 reward and saved record.
 - **Android package:** Gradle builds the signed release `artifacts/MagicTCG-Android.apk` (8.3 MB, version 1.0.0, minSdk 23 / targetSdk 30) with 54 bundled card faces and the full offline client; `apksigner` verifies the release certificate and v1/v2 signatures.

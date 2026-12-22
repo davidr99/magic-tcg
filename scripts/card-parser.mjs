@@ -583,6 +583,7 @@ export function makeParser(subtypes) {
       }
       if ((m = s.match(new RegExp(`^${P}(sacrifices?) (${N}) (.+?)(?: of their choice| of your choice)?$`))) && !/~/.test(m[5])) {
         const q = noun(m[5]); const p = q && !q.ctl && !q.oth && who(m[1], m[2] === 'sacrifices');
+        if (p === 'you' && num(m[3]) === 1) env.paidOne = 'sac';
         return p ? [{ kind: 'edict', player: p, q: query(q), count: num(m[3]) }] : null;
       }
     }
@@ -878,7 +879,7 @@ export function makeParser(subtypes) {
       '~ deals damage to a player': [self('damagePlayer', { eventPlayer: 'triggerPlayer', eventAmount: true })], '~ deals damage to an opponent': [self('damagePlayer', { player: 'opp', eventPlayer: 'triggerPlayer', eventAmount: true })],
     };
     if (SELF[s]) return SELF[s];
-    if (s === '~ attacks with two others') return [self('attacks', { cond: { k: 'count', q: query({ t: ['creature'], atk: true, ctl: 'you' }), min: 3 } })];
+    if (s === '~ attacks with two others') return [self('attacks', { def: { when: { k: 'count', q: query({ t: ['creature'], atk: true, ctl: 'you' }), min: 3 } } })];
     if ((m = s.match(/^(?:enchanted|equipped) creature (attacks|dies|blocks|becomes blocked|deals combat damage to a player|is dealt damage)$/))) {
       const on = { attacks: 'attacks', dies: 'dies', blocks: 'blocks', 'becomes blocked': 'becomesBlocked', 'deals combat damage to a player': 'combatDamagePlayer', 'is dealt damage': 'dealtDamage' }[m[1]];
       return [{ on, who: 'attachedTo', it: 'subject', ...(on === 'dies' ? { subjectGone: true } : {}), ...(on === 'combatDamagePlayer' ? { eventPlayer: 'triggerPlayer', eventAmount: true } : {}) }];
@@ -1276,6 +1277,8 @@ export function makeParser(subtypes) {
     text = text.toLowerCase().replace(/\bthis (?:creature|artifact|land|enchantment|aura|equipment|permanent|card|vehicle|spacecraft|saga|class|case|room|token)\b/g, '~').replace(/[ \t]+/g, ' ').replace(/ +([.,])/g, '$1').replace(/\benters the battlefield\b/g, 'enters');
     if (quotes) base.quotes = quotes.map((raw) => ({ raw, low: raw.toLowerCase().replace(/−/g, '-').replace(/’/g, "'").replace(/\bthis (?:emblem|token|creature)\b/g, '~').replace(/\benters the battlefield\b/g, 'enters') }));
     if (spell) text = text.replace(/\bthis spell deals\b/g, '~ deals').replace(/\bthis spell was kicked\b/g, '~ was kicked');
+    // "It" right after the card itself was named means the card.
+    text = text.replace(/\b(if (?:~|this spell) was (?:kicked|bargained)[^,.]*, )it deals\b/g, '$1~ deals').replace(/\b(if ~ isn't a creature, )it becomes\b/g, '$1~ becomes').replace(/\b(sacrifice ~ and )it deals\b/g, '$1~ deals');
     parser.cardName = card.name.toLowerCase();
     failed.clear();
     let lines = zones.joinRows(text.split('\n').map((l) => l.trim().replace(new RegExp(`^(?:${ABILITY_WORDS}) — `), '')).map(tx.unword).map(A.words).filter((l) => l && l !== '.'));
@@ -1454,23 +1457,73 @@ export function makeParser(subtypes) {
     if (!fixed.sound(def)) return null;
     if (!zones.linkUp(def, spell)) return null;
     def.keywords = [...new Set(def.keywords)];
-    noteTokens(def);
+    if (!tidy(def, spell)) { parser.rejected = '(what "other" means)'; return null; }
+    noteTokens(def, spell);
     def.autoConverted = true;
     void ctlFix;
     return def;
   }
 
+  const isOther = (e) => typeof e?.target === 'string' && e.target.startsWith('q:') && !!JSON.parse(e.target.slice(2)).oth;
+
+  /** Corrections that need the whole list of steps. False: the text can't be told apart. */
+  function tidy(def, spell) {
+    for (const a of def.activated ?? []) if (a.if?.k === 'inGraveyard' && !a.zone) { a.zone = 'graveyard'; delete a.if; }
+    return steps(def, spell, /"chosen\d"|"mem"|"kind":"(?:createTokens|namedToken|copyToken|fromGraveyard)"/.test(JSON.stringify(def)));
+  }
+  /** `spoken`: the text names a target or makes something that "other" can refer to. */
+  function steps(x, spell, spoken) {
+    if (!x || typeof x !== 'object') return true;
+    if (Array.isArray(x)) {
+      let until = false, looked = false, taken = false, aside = false;
+      for (let i = 0; i < x.length; i++) {
+        const e = x[i];
+        if (!e || typeof e !== 'object') continue;
+        // "Each player loses 1 life for each card in their graveyard": one player at a time.
+        if (typeof e.kind === 'string' && e.player === 'eachPlayer' && e.per && JSON.stringify(e.per).includes('"of":"eachPlayer"')) {
+          x[i] = { kind: 'eachDoes', player: 'eachPlayer', effects: [JSON.parse(JSON.stringify(e).replaceAll('"eachPlayer"', '"each"'))] };
+          continue;
+        }
+        if (e.kind === 'eachDoes') e.effects = JSON.parse(JSON.stringify(e.effects).replaceAll('"player":"eachPlayer"', '"player":"each"'));
+        if (e.kind === 'gather' || e.kind === 'gatherUntil') { until = e.kind === 'gatherUntil'; looked = true; taken = aside = false; } else if (e.kind === 'take') {
+          if (until) { e.found = true; until = false; }
+          // The revealed cards are sorted after the rest have gone.
+          if (aside && !e.add && e.to !== 'none') { x.splice(i, 0, { kind: 'gather', from: ['mem'] }); aside = false; i++; }
+          if (!e.add) taken = e.to;
+        } else if (e.kind === 'place') {
+          until = false;
+          if (e.what === 'pool' && e.keep && taken === 'none') aside = true;
+          if (e.what === 'mem') taken = taken === 'none' ? 'moved' : taken;
+        }
+        if (e.kind === 'cond' && e.if?.a?.seen && !(looked && taken)) delete e.if.a.seen;
+        // A second offer only stands while the card is where it was.
+        const prev = x[i - 1];
+        if (offers(prev, 'battlefield') && offers(e, 'hand') && e.otherwise) x[i] = { kind: 'cond', if: { k: 'memIn', zone: 'library' }, effects: [e] };
+        // "Other creatures" after "Zombies you control".
+        if (spell && isOther(e) && !spoken) {
+          const a = prev && typeof prev.target === 'string' && prev.target.startsWith('q:') ? JSON.parse(prev.target.slice(2)) : null;
+          const b = JSON.parse(e.target.slice(2));
+          if (!a?.st || a.oth) return false;
+          delete b.oth;
+          e.target = query({ ...b, nst: a.st });
+        }
+      }
+    }
+    return Object.values(x).every((v) => steps(v, spell, spoken));
+  }
+  const offers = (e, to) => e?.kind === 'cond' && e.if?.a?.n === 'mem' && e.effects.length === 1 && e.effects[0].kind === 'playerMay' && e.effects[0].effects.some((x) => x.kind === 'place' && x.what === 'mem' && x.to === to);
+
   /** Tokens that a later part of the same text speaks of are remembered as they are made. */
-  function noteTokens(x) {
+  function noteTokens(x, spell) {
     if (!x || typeof x !== 'object') return;
     if (Array.isArray(x)) x.forEach((e, i) => {
       if (e?.kind !== 'createTokens' && e?.kind !== 'namedToken') return;
       for (const later of x.slice(i + 1)) {
-        if (/"(?:target|of|a|b|to|source)":"mem"|"n":"mem"/.test(JSON.stringify(later))) { e.note = true; break; }
+        if (/"(?:target|of|a|b|to|source)":"mem"|"n":"mem"/.test(JSON.stringify(later)) || (spell && /\\"oth\\":true/.test(JSON.stringify(later)))) { e.note = true; break; }
         if (['gather', 'gatherUntil', 'take', 'copyToken', 'manifest', 'createTokens', 'namedToken', 'recall', 'drawReveal'].includes(later?.kind)) break;
       }
     });
-    Object.values(x).forEach(noteTokens);
+    Object.values(x).forEach((v) => noteTokens(v, spell));
   }
 
   /** Convert text written inside another card, such as the abilities of a token. */

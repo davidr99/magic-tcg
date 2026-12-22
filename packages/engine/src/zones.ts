@@ -355,6 +355,7 @@ export function runZoneEffect(state: GameState, ctx: EffectCtx, e: ZoneEffect, r
         }
       }
       ctx.mem = [...ctx.pool];
+      ctx.seen = [...ctx.pool];
       ctx.whole = true;
       return undefined;
     }
@@ -371,6 +372,7 @@ export function runZoneEffect(state: GameState, ctx: EffectCtx, e: ZoneEffect, r
         seen.push(id);
         (matchingCards(state, [id], e.q).length ? ctx.mem : ctx.pool).push(id);
       }
+      ctx.seen = seen;
       if (!e.hidden) reveal(state, p, seen, 'library', events);
       return undefined;
     }
@@ -381,6 +383,7 @@ export function runZoneEffect(state: GameState, ctx: EffectCtx, e: ZoneEffect, r
         delete ctx.whole;
       }
       if (!p) return undefined;
+      if (e.found) ctx.pool = [...(ctx.seen ?? [])];
       const pool = (ctx.pool ?? []).filter((id) => spot(state, id));
       let ok = matchingCards(state, pool, e.q).filter((id) => inRange(id, e.mv));
       if (e.totalMv !== undefined) ok = ok.filter((id) => defOf(state, id).manaValue <= e.totalMv!);

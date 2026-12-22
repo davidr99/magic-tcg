@@ -174,7 +174,7 @@ export function makeWays(tools) {
     }
     // "~ deals 3 damage to any target. If ..., it deals 5 damage instead": the same with another number.
     if ((m = s.match(/^((?:.+ )?deals )(\d+)( damage to [^.]+)\. if ([^,]+), (?:it|~|this spell) deals (\d+) damage(?: to (?:that (?:creature|permanent|player|creature or planeswalker|permanent or player)|it))? instead$/))) {
-      const c = condition(m[4], env);
+      const c = conditionAfter(m[1] + m[2] + m[3], m[4], env);
       const before = JSON.stringify(env);
       const first = c && effects(m[1] + m[2] + m[3], env);
       const more = first && effects(m[1] + m[5] + m[3], JSON.parse(before));
@@ -182,7 +182,7 @@ export function makeWays(tools) {
     }
     // "A. If it was kicked, instead B" / "... B instead": B takes the place of A and may speak of A's target.
     if ((m = s.match(/^([^.]+)\. if ([^,]+), (instead )?(.+?)( instead)?$/)) && !!m[3] !== !!m[5]) {
-      const c = condition(m[2], env);
+      const c = conditionAfter(m[1], m[2], env);
       if (!c || /\binstead\b/.test(m[4]) || /\btarget\b/.test(m[4])) return null;
       const first = effects(m[1], env);
       const slots = env.targets.length;
@@ -190,6 +190,13 @@ export function makeWays(tools) {
       return alt && env.targets.length === slots ? [{ kind: 'cond', if: c, effects: alt, otherwise: first }] : null;
     }
     return null;
+  }
+
+  /** A condition on "it" or "that creature" is about what the sentence before it spoke of. */
+  function conditionAfter(sentence, text, env) {
+    if (!/^(?:it\b|that )/.test(text)) return condition(text, env);
+    const probe = JSON.parse(JSON.stringify(env));
+    return effects(sentence, probe) && condition(text, probe);
   }
 
   /**
@@ -420,11 +427,11 @@ export function makeWays(tools) {
       const c = { k: 'during', steps: COMBAT, ...(m[2] ? { blocked: / after /.test(m[2]) } : {}) };
       return m[1] ? all(c, / your /.test(m[1]) ? mine : theirs) : c;
     }
-    if (s === 'before the combat damage step') return { k: 'during', steps: ['upkeep', 'main1', 'beginCombat', 'declareAttackers', 'declareBlockers'] };
+    if (s === 'before the combat damage step') return { k: 'during', steps: ['upkeep', 'draw', 'main1', 'beginCombat', 'declareAttackers', 'declareBlockers'] };
     if (s === 'after combat') return { k: 'during', steps: ['main2', 'end'] };
     if (s === 'before attackers are declared') return { k: 'during', steps: ['upkeep', 'main1', 'beginCombat'] };
     if (s === "during an opponent's turn, before attackers are declared") return all({ k: 'during', steps: ['upkeep', 'main1', 'beginCombat'] }, theirs);
-    if (s === 'before blockers are declared' || s === 'before combat or during combat before blockers are declared') return { k: 'during', steps: ['upkeep', 'main1', 'beginCombat', 'declareAttackers', 'declareBlockers'], blocked: false };
+    if (s === 'before blockers are declared' || s === 'before combat or during combat before blockers are declared') return { k: 'during', steps: ['upkeep', 'draw', 'main1', 'beginCombat', 'declareAttackers', 'declareBlockers'], blocked: false };
     if (s === "during an opponent's upkeep") return all({ k: 'during', steps: ['upkeep'] }, theirs);
     if (s === 'during your end step') return all({ k: 'during', steps: ['end'] }, mine);
     if ((m = s.match(/^if (.+)$/))) { const c = /named/.test(m[1]) ? null : condition(m[1], {}); return c && !/"used"|"kicked"|"castFrom"/.test(JSON.stringify(c)) ? c : null; }

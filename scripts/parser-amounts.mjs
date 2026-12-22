@@ -247,7 +247,7 @@ export function amountsParser(h) {
     if ((m = text.match(/^(any number of|one or two|one, two, or three|up to two|up to three|up to four) (?:target (.+)|targets)$/))) {
       if (/^up to/.test(m[1]) && env.trigger) return null;
       rep = { 'any number of': n, 'one or two': 2, 'one, two, or three': 3, 'up to two': 2, 'up to three': 3, 'up to four': 4 }[m[1]];
-      if (!m[2]) kind = { t: ['creature'], pl: 'any' };
+      if (!m[2]) kind = { t: ['creature', 'planeswalker'], pl: 'any' };
       else {
         const both = m[2].match(/^(.+?) and\/or players$/);
         const oth = m[2].match(/^other (.+)$/);

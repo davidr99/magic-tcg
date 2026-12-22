@@ -151,7 +151,7 @@ export type Amt =
   /** Attachments of these subtypes on the source ('self') or on what it is attached to. */
   | { n: 'attachments'; on: 'self' | 'host'; st: string[] }
   /** Remembered cards matching `q` (with `all`, everything revealed until them): how many, or the total of a characteristic. */
-  | { n: 'mem'; q?: QueryKind; sum?: 'mv' | 'power' | 'toughness'; all?: boolean }
+  | { n: 'mem'; q?: QueryKind; sum?: 'mv' | 'power' | 'toughness'; all?: boolean; /** All cards looked at, not only the ones taken since. */ seen?: boolean }
   /** Coins won or lost by the last flip, the last die roll, votes for an option. */
   | { n: 'wins' } | { n: 'losses' } | { n: 'rolled' } | { n: 'votes'; i: number }
   /** Matching cards in that player's zone; matching permanents that player controls. */
@@ -240,11 +240,11 @@ export type Cond =
   /** The source card is in its owner's graveyard. */
   | { k: 'inGraveyard' }
   /** The remembered card is still in this zone. */
-  | { k: 'memIn'; zone: 'library' | 'exile' | 'hand' | 'graveyard' }
+  | { k: 'memIn'; zone: 'library' | 'exile' | 'hand' | 'graveyard' | 'aside' }
   /** A remembered card shares a creature type with the source. */
   | { k: 'sharesType' }
   /** An object of this ability, as it is or last was, has these printed qualities. */
-  | { k: 'objIs'; of: 'self' | 'subject' | 'mem' | 'chosen0' | 'chosen1' | 'chosen2'; q: QueryKind };
+  | { k: 'objIs'; of: 'self' | 'paid' | 'subject' | 'mem' | 'chosen0' | 'chosen1' | 'chosen2'; q: QueryKind };
 
 export type TargetKind =
   | 'anyTarget' | 'creature' | 'creatureYouControl' | 'opponentCreature' | 'otherCreature'
@@ -477,7 +477,7 @@ export type ZoneEffect =
   | { kind: 'gather'; from: ('top' | 'hand' | 'randomHand' | 'library' | 'graveyard' | 'battlefield' | 'mem')[]; player?: EffectTarget; count?: number; per?: Amt; q?: QueryKind; reveal?: boolean }
   /** Reveal from the top of the library until `count` matching cards are found (they are remembered; the rest is the pool). */
   | { kind: 'gatherUntil'; player?: EffectTarget; q: QueryKind; count?: number; per?: Amt; hidden?: boolean }
-  | { kind: 'take'; q?: QueryKind; mv?: MvRange; min?: number; max: number; per?: Amt; who?: EffectTarget; to: Dest; how?: EnterHow; random?: boolean; add?: boolean; reveal?: boolean; ordered?: boolean; totalMv?: number }
+  | { kind: 'take'; /** Also choose among the cards a search "until" found. */ found?: boolean; q?: QueryKind; mv?: MvRange; min?: number; max: number; per?: Amt; who?: EffectTarget; to: Dest; how?: EnterHow; random?: boolean; add?: boolean; reveal?: boolean; ordered?: boolean; totalMv?: number }
   | { kind: 'place'; what: 'mem' | 'pool' | 'self' | 'card' | 'subject' | 'chosen0' | 'chosen1' | 'chosen2' | QueryKind; from?: Zone; to: Dest; how?: EnterHow; keep?: boolean }
   | { kind: 'moveAll'; player: EffectTarget; from: ('hand' | 'graveyard' | 'library')[]; q?: QueryKind; to: Dest; how?: EnterHow }
   /** Run the effects once for each of those players; 'each' then names that player. */
@@ -1239,6 +1239,8 @@ export interface EffectCtx {
   done?: Partial<Record<DoneFact, number>>;
   /** Cards being looked at, and cards chosen or moved ("those cards"). */
   pool?: string[];
+  /** Every card that was looked at last. */
+  seen?: string[];
   /** Nothing has been chosen from the pool yet: all of it is remembered. */
   whole?: boolean;
   mem?: string[];

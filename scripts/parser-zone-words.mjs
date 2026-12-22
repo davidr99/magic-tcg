@@ -7,9 +7,9 @@ export function makeZoneWords(p) {
     let s = text.trim().replace(/^(?:an?|the) /, '').replace(/\bcards\b/g, 'card').replace(/^instant and(?:\/or)? sorcery /, 'instant or sorcery ');
     let m;
     let mv;
-    if ((m = s.match(/^(.*?card) named (.+)$/))) {
+    if ((m = s.match(/^(.*?card) named (.+)$/)) && !/ or an? card$/.test(m[1])) {
       const base = m[1] === 'card' ? { q: {} } : card(m[1], env);
-      if (!base || base.mv || / and |, or | or /.test(m[2])) return null;
+      if (!base || base.mv || / and |, or | or | and\/or /.test(m[2])) return null;
       const self = p.selfName();
       const names = m[2] === '~' ? [self] : [m[2]];
       if (!names[0] || /~/.test(names[0])) return null;
@@ -38,7 +38,7 @@ export function makeZoneWords(p) {
         const left = s.slice(0, at);
         const a = card(/card(?: |$)/.test(left) ? left : `${left} card`, env);
         const b = a && card(right, env);
-        if (a && b && !a.mv && !b.mv && !a.q.nm && !b.q.nm && !a.q.name && !b.q.name) return { q: { any: [...(a.q.any && Object.keys(a.q).length === 1 ? a.q.any : [a.q]), ...(b.q.any && Object.keys(b.q).length === 1 ? b.q.any : [b.q])] } };
+        if (a && b && !a.mv && !b.mv && !a.q.nm && !b.q.nm && !a.q.name) return { q: { any: [...(a.q.any && Object.keys(a.q).length === 1 ? a.q.any : [a.q]), ...(b.q.any && Object.keys(b.q).length === 1 ? b.q.any : [b.q])] } };
       }
     }
     return null;

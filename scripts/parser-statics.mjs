@@ -151,7 +151,9 @@ export function makeStatics(c) {
   /** What "it" stands for: this permanent in static abilities, else whatever the ability spoke of last. */
   const itIs = (env) => (!env || !('targets' in env) ? 'self' : env.itKind === 'perm' ? env.it : undefined);
   const isTest = (env, word, q) => {
-    const of = word === '~' ? (env && 'targets' in env && !env.permanent ? undefined : 'self') : itIs(env);
+    let of = word === '~' ? (env && 'targets' in env && !env.permanent ? undefined : 'self') : itIs(env);
+    // "That creature" is the one spoken of, never the card itself.
+    if (/^that /.test(word) && of === 'self' && env && 'targets' in env && !env.selfToo) of = env.targets.length === 1 ? 'chosen0' : env.evIt === 'subject' ? 'subject' : undefined;
     return of === 'self' ? { k: 'self', q: query(q) } : /^(?:chosen[012]|subject)$/.test(of ?? '') ? { k: 'is', of, q: query(q) } : null;
   };
   function condition(text, env) {
