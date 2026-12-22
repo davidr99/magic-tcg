@@ -19,6 +19,7 @@ import { advanceSagas, leaveStack, passDayAndNight, sacrificeFinishedSagas } fro
 import { caresAbout, collectTriggers, flushTriggers, hasUpkeepTriggers } from './triggers.js';
 import { applyLegendRule, endUntilNextTurn, isWalker } from './walkers.js';
 import { bump, markMoment } from './turn-facts.js';
+import { askBand, bandBlocks, blockerOf, divideBlockDamage, newTurnRules, nextPlayer, noteDuels, otherNextStep, spareVictim, staysTapped, untapChoices } from './r2-rules.js';
 
 function emit(events: GameEvent[], e: GameEvent): void {
   events.push(e);
@@ -114,7 +115,7 @@ export function advanceStep(state: GameState, events: GameEvent[]): void {
       beginMain(state, events);
       return;
     case 'main1':
-      state.step = 'beginCombat';
+      state.step = otherNextStep(state, prev, events) ?? 'beginCombat';
       break;
     case 'beginCombat':
       state.step = 'declareAttackers';
@@ -149,10 +150,10 @@ export function advanceStep(state: GameState, events: GameEvent[]): void {
       break;
     case 'endCombat':
       state.combat = null;
-      state.step = 'main2';
+      state.step = otherNextStep(state, prev, events) ?? 'main2';
       break;
     case 'main2':
-      state.step = 'end';
+      state.step = otherNextStep(state, prev, events) ?? 'end';
       break;
     case 'end':
       cleanupStep(state, events);
@@ -208,14 +209,24 @@ export function beginNextTurn(state: GameState, events: GameEvent[]): void {
     return;
   }
   if (state.day) passDayAndNight(state, events);
-  const extra = state.extraTurns?.shift();
-  state.activePlayer = extra ?? opponentOf(state.activePlayer);
+  state.activePlayer = nextPlayer(state, events);
+  newTurnRules(state);
+  endUntilNextTurn(state, state.activePlayer);
+  finishUntap(state, events);
+}
+
+/** The untap step, once its choices have been made, and what follows it. */
+export function finishUntap(state: GameState, events: GameEvent[]): void {
   const p = state.activePlayer;
   const ps = state.players[p];
-  endUntilNextTurn(state, p);
+  state.step = 'upkeep';
+  state.combat = null;
+  state.priority = null;
+  if (untapChoices(state, p, events)) return;
   const untapped: GameEvent[] = [];
   for (const perm of ps.battlefield) {
-    if (perm.stunned) delete perm.stunned;
+    if (staysTapped(state, perm.id)) { /* It stays as it is. */ }
+    else if (perm.stunned) delete perm.stunned;
     else if (!hasKeyword(state, perm, 'doesntUntap')) untapPerm(state, perm, untapped);
     perm.summoningSick = false;
     delete perm.abilityUses;
@@ -224,6 +235,7 @@ export function beginNextTurn(state: GameState, events: GameEvent[]): void {
     delete perm.abilityUses;
     if (perm.tapped && hasKeyword(state, perm, 'untapsEachTurn')) perm.tapped = false;
   }
+  delete state.untapPlan;
   ps.landsPlayedThisTurn = 0;
   state.step = 'main1';
   state.combat = null;
@@ -232,7 +244,7 @@ export function beginNextTurn(state: GameState, events: GameEvent[]): void {
   emit(events, { type: 'turnStarted', player: p, turn: state.turn });
   events.push(...untapped);
   // The upkeep step only stops the game when something triggers in it.
-  if (hasUpkeepTriggers(state, p)) {
+  if (hasUpkeepTriggers(state, p) && !hasRule(state, p, 'skipUpkeep')) {
     state.step = 'upkeep';
     emit(events, { type: 'stepChanged', player: p, step: 'upkeep', turn: state.turn });
     return;
@@ -314,6 +326,11 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
       const isAura = def.subtypes.some((s) => s.toLowerCase() === 'aura') || !!def.static?.some((s) => s.kind === 'attachedPump' || s.kind === 'attachedCantAttackOrBlock');
       if (isAura) {
         const targetId = targets[0];
+        if (targetId === 'p1' || targetId === 'p2') {
+          putCardOntoBattlefield(state, item.card, item.controller, { ...enter, auraTarget: targetId });
+          emit(events, { type: 'spellResolved', player: item.controller, card: def.id });
+          return;
+        }
         const target = targetId ? findPermanent(state, targetId)?.perm : undefined;
         if (!target && item.used?.includes('Bestow')) {
           // Its target is gone: a bestowed card enters as a creature.
@@ -389,7 +406,7 @@ export function performDeclareAttackers(state: GameState, player: PlayerId, atta
   const targets = walkers.length ? { targets: Object.fromEntries(walkers) } : {};
   const combat = { attackers: [...attackers], ...targets, blocks: {}, blocksDeclared: false, damageDone: false };
   state.combat = combat;
-  const tax = attackTax(state, player, attackers.length);
+  const tax = attackTax(state, player, attackers.length, attackers);
   if (tax > 0) payManaCost(state, player, `{${tax}}`, events);
   for (const id of attackers) {
     const perm = findPermanent(state, id)?.perm;
@@ -413,13 +430,16 @@ export function performDeclareAttackers(state: GameState, player: PlayerId, atta
   }
   state.priority = opponentOf(player);
   state.consecutivePasses = 0;
+  askBand(state, player, events);
 }
 
 export function performDeclareBlockers(state: GameState, player: PlayerId, blocks: Record<string, string>, events: GameEvent[]): void {
   if (!state.combat) return;
+  blocks = bandBlocks(state, blocks);
+  noteDuels(state, blocks);
   state.combat.blocks = { ...blocks };
   state.combat.blocksDeclared = true;
-  for (const id of Object.keys(blocks)) {
+  for (const id of Object.keys(blocks).map(blockerOf)) {
     const perm = findPermanent(state, id)?.perm;
     if (perm) perm.fought ??= 'blocked';
   }
@@ -449,8 +469,8 @@ export function resolveCombatDamage(state: GameState, events: GameEvent[]): void
   const participantIds = new Set<string>(attackerIds);
   for (const [b, a] of Object.entries(combat.blocks)) {
     if (!attackerIds.includes(a)) continue;
-    const bp = findPermanent(state, b)?.perm;
-    if (bp && bp.controller === defender) participantIds.add(b);
+    const bp = findPermanent(state, blockerOf(b))?.perm;
+    if (bp && bp.controller === defender) participantIds.add(bp.id);
   }
   const hasFirst = [...participantIds].some((id) => {
     const p = findPermanent(state, id)?.perm;
@@ -512,7 +532,7 @@ function dealCombatRound(state: GameState, events: GameEvent[], combat: NonNulla
     };
 
     // A creature that was ever blocked stays blocked even if its blockers have left.
-    const assignedBlockers = Object.entries(combat.blocks).filter(([, a]) => a === attackerId).map(([b]) => b);
+    const assignedBlockers = Object.entries(combat.blocks).filter(([, a]) => a === attackerId).map(([b]) => blockerOf(b));
     const aliveBlockers = assignedBlockers
       .map((b) => findPermanent(state, b)?.perm)
       .filter((p): p is Permanent => !!p && p.controller === defender && isCreatureCard(defOf(state, p.id)));
@@ -520,7 +540,7 @@ function dealCombatRound(state: GameState, events: GameEvent[], combat: NonNulla
     if (aliveBlockers.length === 0) {
       // Unblocked, or blocked creatures all left before this damage round.
       const aKws = keywordsOf(state, attacker);
-      const wasBlocked = assignedBlockers.length > 0;
+      const wasBlocked = assignedBlockers.length > 0 || !!combat.forced?.includes(attackerId);
       if (!wasBlocked || aKws.has('trample')) {
         hit(power);
       }
@@ -528,6 +548,11 @@ function dealCombatRound(state: GameState, events: GameEvent[], combat: NonNulla
     }
 
     const aKws = keywordsOf(state, attacker);
+    if (aliveBlockers.some((x) => hasKeyword(state, x, 'banding'))) {
+      // The defending player divides the damage.
+      damagePermanent(state, spareVictim(state, power, aKws.has('deathtouch'), aliveBlockers), power, attackerId, active, 'combat', events);
+      continue;
+    }
     // Deterministic damage assignment order: weakest blockers first. Without trample all damage
     // must be assigned to the blockers (the last blocker takes any leftover); with trample only
     // lethal damage is assigned to each blocker and the rest goes to the defending player.
@@ -552,16 +577,15 @@ function dealCombatRound(state: GameState, events: GameEvent[], combat: NonNulla
   }
 
   // Blocking creatures deal damage to the attackers they block.
-  for (const [blockerId, attackerId] of Object.entries(combat.blocks)) {
+  for (const blockerId of new Set(Object.keys(combat.blocks).map(blockerOf))) {
     const blocker = findPermanent(state, blockerId)?.perm;
     if (!blocker || blocker.controller !== defender) continue;
     if (!eligibleForRound(blocker, state, firstRound) || hasKeyword(state, blocker, 'noCombatDamage')) continue;
-    const attacker = findPermanent(state, attackerId)?.perm;
-    if (!attacker || attacker.controller !== active) continue;
-    if (!combat.attackers.includes(attackerId)) continue;
     const power = combatPower(state, blocker);
     if (power <= 0) continue;
-    damagePermanent(state, attacker, power, blockerId, defender, 'combat', events);
+    const against = Object.entries(combat.blocks).filter(([b, a]) => blockerOf(b) === blockerId && combat.attackers.includes(a))
+      .map(([, a]) => findPermanent(state, a)?.perm).filter((x): x is Permanent => !!x && x.controller === active);
+    for (const [attacker, amount] of divideBlockDamage(state, blocker, power, against)) damagePermanent(state, attacker, amount, blockerId, defender, 'combat', events);
   }
   markMoment(events);
 }

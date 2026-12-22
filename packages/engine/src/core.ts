@@ -10,6 +10,7 @@ import { factOf } from './turn-facts.js';
 import { checkMore, counterKeywords, evalMore, extraPermMatch, objectId } from './amounts.js';
 import { keepsKeyword, lastDef } from './layers.js';
 import { hasRule, targetAllowed } from './rules.js';
+import { barredFromAttack, bindRefs, blockerOf, hostPlayer, playerProtected, rulesPermMatch } from './r2-rules.js';
 
 export const ENGINE_VERSION = '1.0.0';
 export const DECK_SIZE = 60;
@@ -200,6 +201,7 @@ const limitsOff = (def: CardDef, q: Query): boolean => !!q.lc && !!q.t?.some((t)
 /** Does a card outside the battlefield match (uses printed characteristics)? */
 export function cardInZoneMatches(def: CardDef, q: Query): boolean {
   if (!cardMatches(def, q)) return false;
+  if ((q.or && !q.or.some((x) => cardInZoneMatches(def, x))) || (q.not && cardInZoneMatches(def, q.not))) return false;
   if (limitsOff(def, q)) return true;
   if (q.k && !def.keywords.includes(q.k)) return false;
   if (q.nk && def.keywords.includes(q.nk)) return false;
@@ -229,12 +231,13 @@ export function permMatches(state: GameState, perm: Permanent, q: Query, player:
   if (q.cnt && perm.plus1Counters === 0 && !perm.stunned && !Object.values(perm.counters ?? {}).some((n) => n > 0)) return false;
   if (q.hurt && !state.turnFacts?.hurtBy?.[perm.id]) return false;
   if (q.ent && perm.enteredTurn !== state.turn) return false;
-  if (q.opposing && (!sourceId || !state.combat || (state.combat.blocks[perm.id] !== sourceId && state.combat.blocks[sourceId] !== perm.id))) return false;
+  if (q.opposing && (!sourceId || !state.combat || !Object.entries(state.combat.blocks).some(([b, a]) => (a === sourceId && blockerOf(b) === perm.id) || (a === perm.id && blockerOf(b) === sourceId)))) return false;
   if (!extraPermMatch(state, perm, q)) return false;
+  if ((q.or || q.not || q.rel || q.blkd !== undefined || q.solo !== undefined || q.goad || q.foughtNow || q.ctlHost !== undefined) && !rulesPermMatch(state, perm, q, player, sourceId, printed)) return false;
   if (q.att && perm.attachedTo !== sourceId) return false;
   if ((q.ench !== undefined || q.eqp !== undefined || q.anyctr !== undefined || q.mod !== undefined) && !stateMatches(state, perm, q)) return false;
   if (q.fd !== undefined && !!perm.faceDown !== q.fd) return false;
-  if (q.unb && !(blocksDone(state, player) && state.combat!.attackers.includes(perm.id) && !Object.values(state.combat!.blocks).includes(perm.id))) return false;
+  if (q.unb && !(blocksDone(state, player) && state.combat!.attackers.includes(perm.id) && !Object.values(state.combat!.blocks).includes(perm.id) && !state.combat!.forced?.includes(perm.id))) return false;
   const atk = !!state.combat?.attackers.includes(perm.id);
   const blk = !!state.combat && Object.prototype.hasOwnProperty.call(state.combat.blocks, perm.id);
   if (q.atk && q.blk) { if (!atk && !blk) return false; } else if (q.atk && !atk) return false; else if (q.blk && !blk) return false;
@@ -324,7 +327,7 @@ function sourcePerm(state: GameState, ctx: Partial<EffectCtx>): Permanent | unde
 export function evalAmt(state: GameState, a: Amt | undefined, ctx: Partial<EffectCtx> & { controller: PlayerId }, printed = false): number {
   if (!a) return 1;
   switch (a.n) {
-    case 'count': return countMatching(state, a.q, a.whose ? ctx.subjectPlayer ?? ctx.controller : ctx.controller, ctx.sourceId, printed, ctx.card);
+    case 'count': return countMatching(state, bindRefs(a.q, ctx), a.whose ? ctx.subjectPlayer ?? ctx.controller : ctx.controller, ctx.sourceId, printed, ctx.card);
     case 'named': { const src = sourcePerm(state, ctx); return src ? namedCounters(state, src, a.name) : 0; }
     case 'x': return ctx.x ?? sourcePerm(state, ctx)?.x ?? 0;
     case 'event': return ctx.amount ?? 0;
@@ -389,6 +392,7 @@ function playerOf(state: GameState, ctx: Partial<EffectCtx> & { controller: Play
     case 'controllerOf0': return infoAbout(state, ctx, ctx.targets?.[0])?.controller;
     case 'controllerOf1': return infoAbout(state, ctx, ctx.targets?.[1])?.controller;
     case 'controllerOfSubject': return infoAbout(state, ctx, ctx.subject)?.controller;
+    case 'hostPlayer': return hostPlayer(state, ctx.sourceId);
     default: return undefined;
   }
 }
@@ -617,7 +621,7 @@ export function canAttackNow(state: GameState, perm: Permanent): boolean {
   const bonus = staticBonuses(state, perm);
   if (bonus.cantAttackOrBlock) return false;
   if (perm.summoningSick && !kws.has('haste')) return false;
-  return true;
+  return !barredFromAttack(state, perm);
 }
 
 export function canBlockNow(state: GameState, perm: Permanent): boolean {
@@ -859,7 +863,7 @@ export function targetCandidates(state: GameState, player: PlayerId, kind: Targe
   const out: string[] = [];
   const source = from ?? (sourceId && state.cardOf[sourceId] ? lastDef(state, sourceId) : undefined);
   const canTargetPerm = (perm: Permanent): boolean => targetAllowed(keywordsOf(state, perm), perm.controller === player, colors, source);
-  const players = [player, opp].filter((p) => !hasRule(state, p, 'shroud') && (p === player || !hasRule(state, p, 'hexproof')));
+  const players = [player, opp].filter((p) => !hasRule(state, p, 'shroud') && (p === player || !hasRule(state, p, 'hexproof')) && !playerProtected(state, p, source, player));
   const permKinds: TargetKind[] = [
     'anyTarget', 'creature', 'creatureYouControl', 'opponentCreature', 'otherCreature',
     'nonblackCreature', 'nonartifactCreature', 'nonartifactNonblackCreature',

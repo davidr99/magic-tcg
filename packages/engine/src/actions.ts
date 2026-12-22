@@ -8,7 +8,7 @@ import {
   costWithX, isBasicLand, isCreatureCard, isQuery, keywordsOf, opponentOf, parseManaCost, parseQuery, opponentOf as other, reading,
 } from './core.js';
 import {
-  beginNextTurn, doPass, finishCleanup, performDeclareAttackers, performDeclareBlockers, settle,
+  beginNextTurn, doPass, finishCleanup, finishUntap, performDeclareAttackers, performDeclareBlockers, settle,
 } from './flow.js';
 import {
   checkStateBasedActions, completePendingEffect, endGame, loseLife, movePermToZone, payManaCost,
@@ -91,6 +91,8 @@ const VALID_EFFECTS = new Set([
   'transform', 'flickerBack', 'setDay', 'mark', 'unlock',
   'unless', 'forPlayers', 'choose', 'reflex', 'removeFromCombat', 'skipUntap', 'provoke', 'cantBlockMe',
   'doubleCounters', 'moveCounters', 'removeCounters', 'playerCounters', 'proliferate', 'populate', 'amass', 'bolster', 'explore', 'connive', 'incubate', 'divide',
+  'takeControl', 'ownersControl', 'exchangeControl', 'whileHeld', 'goad', 'phaseOut', 'phaseSwap', 'extraPhases', 'skipNext', 'winGame', 'lifeSwap', 'becomeBlocked',
+  'moveAttachment', 'mustBlockIt', 'tapAnyNumber', 'doubleSize',
   'cumulative', 'become', 'switchPT', 'basePT', 'roleToken', 'payX', 'nameChoice',
   'gather', 'gatherUntil', 'take', 'place', 'moveAll', 'eachDoes', 'playerMay', 'flip', 'roll', 'vote', 'clash', 'copySpell', 'returnSpell',
   'castFree', 'mayPlay', 'becomeCopy', 'exileIfDies', 'haste', 'untilNextTurn', 'drawReveal', 'link', 'recall', 'showMem', 'venture', 'initiative',
@@ -371,6 +373,7 @@ export function createGame(config: GameConfig, decks: DeckInput, seed: number): 
     phase: 'setup',
     turn: 0,
     turnLimit: config.turnLimit ?? DEFAULT_TURN_LIMIT,
+    ...(config.life !== undefined && config.life !== STARTING_LIFE ? { startLife: config.life } : {}),
     activePlayer: config.firstPlayer ?? 'p1',
     firstPlayer: config.firstPlayer ?? 'p1',
     priority: null,
@@ -440,6 +443,9 @@ function handleAfterChoice(state: GameState, after: ReturnType<typeof completePe
   if (state.phase === 'ended') return;
   if (after === 'finishCleanup') {
     finishCleanup(state, events);
+    settle(state, events);
+  } else if (after === 'finishUntap') {
+    finishUntap(state, events);
     settle(state, events);
   } else if (after === 'finishMulligan') {
     continueMulligan(state, events);

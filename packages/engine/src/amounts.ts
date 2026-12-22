@@ -7,6 +7,7 @@ import {
   opponentOf, parseQuery, permMatches, permsMatching, valueOf,
 } from './core.js';
 import { counterCount } from './replace.js';
+import { rulesCond } from './r2-rules.js';
 
 type Ctx = Partial<EffectCtx> & { controller: PlayerId };
 
@@ -187,7 +188,7 @@ export function checkMore(state: GameState, c: Cond, ctx: Ctx, printed: boolean)
       if (perm) return permMatches(state, perm, parseQuery(c.q), ctx.controller, undefined, printed);
       return !!id && !!state.cardOf[id] && cardInZoneMatches(defOf(state, id), parseQuery(c.q));
     }
-    default: return checkCond(state, c, ctx, printed);
+    default: return rulesCond(state, c, ctx) ?? checkCond(state, c, ctx, printed);
   }
 }
 

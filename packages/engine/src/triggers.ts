@@ -13,6 +13,7 @@ import { asItWas } from './multipart.js';
 import { isCrime, momentOf, noteFacts } from './turn-facts.js';
 import { lastDef } from './layers.js';
 import { paramsOf } from './rules.js';
+import { blockerOf, hostPlayer } from './r2-rules.js';
 
 /** How far each event list has been read. */
 const cursors = new WeakMap<GameEvent[], number>();
@@ -93,13 +94,14 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
       return out;
     }
     case 'blocked': {
-      const out: Occurrence[] = Object.keys(e.blocks).map((id) => ({ on: 'blocks', subject: id, player: e.player }));
+      const out: Occurrence[] = [...new Set(Object.keys(e.blocks).map(blockerOf))].map((id) => ({ on: 'blocks', subject: id, player: e.player }));
       for (const id of new Set(Object.values(e.blocks))) out.push({ on: 'becomesBlocked', subject: id, player: opponentOf(e.player) });
-      for (const [blocker, attacker] of Object.entries(e.blocks)) {
+      for (const [key, attacker] of Object.entries(e.blocks)) {
+        const blocker = blockerOf(key);
         out.push({ on: 'blocksCreature', subject: blocker, other: attacker, player: e.player });
         out.push({ on: 'blockedBy', subject: attacker, other: blocker, player: opponentOf(e.player) });
       }
-      for (const id of state.combat?.attackers ?? []) if (!Object.values(e.blocks).includes(id)) out.push({ on: 'unblocked', subject: id, player: opponentOf(e.player) });
+      for (const id of state.combat?.attackers ?? []) if (!Object.values(e.blocks).includes(id) && !state.combat?.forced?.includes(id)) out.push({ on: 'unblocked', subject: id, player: opponentOf(e.player) });
       if (out.length) out.push({ on: 'youBlocked', player: e.player });
       return out;
     }
@@ -194,6 +196,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
     case 'explored': return [{ on: 'explored', subject: e.permanentId, player: e.player }];
     case 'coinFlipped': return e.won ? [{ on: 'coinWon', player: e.player }] : [];
     case 'spellCopied': return [{ on: 'cast', copied: true, subject: state.stack.find((x) => x.id === e.stackId)?.card, player: e.player, ...(state.cardDefs[e.card] ? { card: state.cardDefs[e.card]! } : {}) }];
+    case 'becameBlocked': return [{ on: 'becomesBlocked', subject: e.permanentId, player: e.player }];
     case 'turnedFaceUp': return [{ on: 'turnedUp', subject: e.permanentId, player: e.player }];
     default: return [];
   }
@@ -219,9 +222,9 @@ function matches(state: GameState, t: TriggerDef, source: Permanent, o: Occurren
   if (t.on === 'playerDamaged' && ((t.noncombat && !o.noncombat) || (t.from && (o.by === source.controller) !== (t.from === 'you')))) return false;
   if (PLAYER_EVENTS.includes(t.on)) {
     const want = t.player ?? 'you';
-    if (want === 'host') {
-      const host = source.attachedTo ? findPermanent(state, source.attachedTo)?.perm : undefined;
-      if (host?.controller !== o.player) return false;
+    if (want === 'host' || want === 'rival') {
+      const host = hostPlayer(state, source.id);
+      if (!host || (host === o.player) !== (want === 'host')) return false;
     } else if (want !== 'any' && (o.player === source.controller) !== (want === 'you')) return false;
     if (CARD_EVENTS.includes(t.on) && t.who && isQuery(t.who)) return !!o.card && cardInZoneMatches(o.card, parseQuery(t.who));
     if (t.who === 'self') return false;

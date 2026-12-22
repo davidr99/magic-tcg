@@ -1,6 +1,8 @@
 // Core types for the Magic TCG rules engine. The state is plain JSON so it can be
 // serialized, sent over the wire after redaction, and resumed deterministically.
 
+import type { Hold, RulesChoice, RulesCond, RulesEffect, RulesEvent } from './r2-rules.js';
+
 export type PlayerId = 'p1' | 'p2';
 export type Color = 'W' | 'U' | 'B' | 'R' | 'G';
 export type CardType = 'land' | 'creature' | 'artifact' | 'enchantment' | 'instant' | 'sorcery' | 'planeswalker';
@@ -26,14 +28,17 @@ export type Keyword =
   /** Its activated abilities can't be activated (at all / unless they are mana abilities). */
   | 'noActivate' | 'noActivateNonMana'
   | 'assignsToughness' | 'umbraArmor' | 'exileIfDies'
+  /** May stay tapped in its controller's untap step; phases in and out; bands; can only attack alone; can't be regenerated / sacrificed. */
+  | 'mayStayTapped' | 'phasing' | 'banding' | 'attacksAlone' | 'cantRegen' | 'cantSacrifice'
   | ParamKeyword;
 
 /**
  * Keywords with a parameter: a query as JSON, or a number. "pro" protection from; "hexfrom" can't be targeted by
  * opponents' matching sources, "shroudfrom" by anyone's; "cantBlock" can't block matching creatures; "notBy" / "onlyBy" what can('t) block it;
- * "minBlockers" / "maxBlockers"; "ward" a cost.
+ * "minBlockers" / "maxBlockers"; "ward" a cost; "walk" landwalk of matching lands; "moreBlocks" can block that many more creatures;
+ * "goaded" by that player ("you" in a static ability); "notByMore" can't be blocked by creatures with at least / at most that much power ("p2" / "-2").
  */
-export type ParamKeyword = `${'pro' | 'hexfrom' | 'shroudfrom' | 'cantBlock' | 'notBy' | 'onlyBy' | 'minBlockers' | 'maxBlockers' | 'ward'}:${string}`;
+export type ParamKeyword = `${'pro' | 'hexfrom' | 'shroudfrom' | 'cantBlock' | 'notBy' | 'onlyBy' | 'minBlockers' | 'maxBlockers' | 'ward' | 'walk' | 'moreBlocks' | 'goaded' | 'notByMore'}:${string}`;
 
 export type ManaColor = Color | 'C' | 'any';
 
@@ -106,8 +111,19 @@ export interface Query {
   pcmp?: 'gt' | 'lt';
   /** Target slots only: from the same graveyard as the first target. */
   one?: boolean;
+  /** At least one of these matches as well / this one doesn't match. */
+  or?: Query[]; not?: Query;
+  /** Attacking and blocked; attacking alone; goaded; tapped or untapped since it attacked; attacked or blocked this turn. */
+  blkd?: boolean; solo?: boolean; goad?: boolean; foughtNow?: 'attacked' | 'blocked' | 'any';
+  /** Controlled (or with false: not controlled) by the player this is attached to, or who controls what it is attached to. */
+  ctlHost?: boolean;
+  /** How it stands to another object: '@self', '@host', or an id ('@chosen0' and the like are filled in as an effect happens). */
+  rel?: { is: Relation; to: string }[];
+  /** Mana value or power compared with X of the spell or ability ('=' or '<='). */
+  xv?: { of: 'mv' | 'power'; is: '=' | '<=' };
 }
 export type QueryKind = `q:${string}`;
+export type Relation = 'blocking' | 'blockedBy' | 'foughtWith' | 'blockedNow' | 'blockedByNow' | 'sharesType' | 'sharesColor' | 'sameName' | 'attachedTo' | 'not' | 'powerUpTo' | 'powerBelow' | 'mvUpTo' | 'shareCardType';
 
 /** A number read from the game; effects multiply their printed amount by it. */
 export type Amt =
@@ -237,6 +253,7 @@ export type Cond =
   | { k: 'noPlus' } | { k: 'noMinus' } | { k: 'not'; c: Cond }
   /** The source, or what it is attached to, matches. */
   | { k: 'self' | 'host'; q: QueryKind }
+  | RulesCond
   /** The source card is in its owner's graveyard. */
   | { k: 'inGraveyard' }
   /** The remembered card is still in this zone. */
@@ -269,7 +286,9 @@ export type EffectTarget =
   /** The defending player in this combat. */
   | 'defender'
   /** The player an `eachDoes` effect is currently about. */
-  | 'each';
+  | 'each'
+  /** The player this is attached to, or who controls what it is attached to. */
+  | 'hostPlayer';
 
 /** Limits a group (a query) to permanents one player controls: "each creature target player controls". */
 export interface Side { side?: EffectTarget }
@@ -411,6 +430,7 @@ export type Effect =
   | { kind: 'warpExile' }
   /** The source stops being a creature while attached (reconfigure), or is itself again. */
   | { kind: 'reconfigure'; off?: boolean }
+  | RulesEffect
   | { kind: 'noop' };
 
 /** What a chosen permanent is made to do by `edict`. */
@@ -545,8 +565,8 @@ export interface TriggerDef {
   walkers?: boolean;
   /** Attacks: only when the creature attacks a player, not a planeswalker. */
   atPlayer?: boolean;
-  /** Whose step, spell, draw... it must be (relative to the controller; `host`: who controls what this is attached to). */
-  player?: 'you' | 'opp' | 'any' | 'host';
+  /** Whose step, spell, draw... it must be (relative to the controller; `host`: who controls what this is attached to, or is enchanted; `rival`: their opponent). */
+  player?: 'you' | 'opp' | 'any' | 'host' | 'rival';
   /** What the other object of the event must be; effects then call that object the subject. */
   other?: QueryKind;
   /** Only checked when the event happens, unlike `if`. */
@@ -635,13 +655,19 @@ export interface ChangeStatic {
 export interface RuleStatic {
   kind: 'rule';
   rule: 'cantCast' | 'maxSpells' | 'cantPlayLand' | 'cantGain' | 'uncounterable' | 'flash' | 'hexproof' | 'shroud' | 'skipDraw' | 'lifeLocked'
-    | 'cantLose' | 'noPrevent' | 'attackTax' | 'handSize';
+    | 'cantLose' | 'noPrevent' | 'attackTax' | 'handSize'
+    /** `who` can't attack this controller with matching creatures (`walkers`: nor their planeswalkers); at most `n` attackers; at most `n` matching permanents untap. */
+    | 'noAttackYou' | 'maxAttackers' | 'untapLimit' | 'skipUntap' | 'skipUpkeep'
+    /** Doesn't lose for having 0 life; can't win; has protection from matching sources (`own`: not from your own); damage doesn't cause life loss. */
+    | 'zeroLife' | 'cantWin' | 'proPlayer' | 'damageNoLoss';
   who: 'you' | 'opp' | 'any';
   q?: QueryKind;
   n?: number;
   per?: Amt;
   /** Only during the affected player's own turn, or only during other turns. */
   turn?: 'own' | 'other';
+  walkers?: boolean;
+  own?: boolean;
   if?: Cond;
 }
 
@@ -668,6 +694,8 @@ export interface ReplaceStatic {
   zone?: 'exile' | 'hand' | 'libraryTop' | 'libraryShuffle'; any?: boolean;
   /** Enter: tapped, or with more +1/+1 counters. */
   tapped?: boolean; plusCounters?: number;
+  /** Enter: untapped, whatever else says so. */
+  untapped?: boolean;
   if?: Cond;
 }
 
@@ -977,6 +1005,8 @@ export interface Modifier {
   switched?: boolean;
   sourceId?: string;
   stamp?: number;
+  /** Lasts only as long as this holds. */
+  held?: Hold;
 }
 
 export interface Permanent {
@@ -1027,7 +1057,14 @@ export interface Permanent {
   turned?: number;
   /** The change to apply again if it turns over while temporarily changed. */
   animation?: Extract<Effect, { kind: 'animate' }>;
-  heldBy?: { aura: string; from: PlayerId };
+  heldBy?: { aura: string; from: PlayerId; hold?: Hold; prev?: Permanent['heldBy'] };
+  /** It has dealt damage since it entered. */
+  dealt?: boolean;
+  /** What it phased out with: comes back with that permanent. */
+  phasedWith?: string;
+  /** It stays phased out as long as this holds; it is tapped as it phases in. */
+  phasedUntil?: Hold;
+  phasedTapped?: boolean;
   /** An `animate` that does not wear off at end of turn. */
   animatedForGood?: boolean;
   /** Attackers it can't block this turn. */
@@ -1073,6 +1110,10 @@ export interface PlayerState {
   battlefield: Permanent[];
   /** Emblems: like permanents, but nothing can touch them. */
   emblems?: Permanent[];
+  /** Phased out: they are treated as though they don't exist. */
+  phased?: Permanent[];
+  /** How many of the player's next untap steps, turns, combat phases ("combats": all of a turn) are skipped. */
+  skips?: Partial<Record<'untap' | 'turn' | 'combat' | 'combats', number>>;
   landsPlayedThisTurn: number;
   deckOut: boolean;
   /** An effect said this player loses the game. */
@@ -1172,11 +1213,15 @@ export interface CombatState {
   blocksDeclared?: boolean;
   damageDone: boolean;
   firstStrikeRoundDone?: boolean;
+  /** Attackers that became blocked without a blocker; attackers banded together. */
+  forced?: string[];
+  bands?: string[][];
 }
 
 export type ChoiceKind = 'cards' | 'yesNo' | 'option';
 
 export type ChoiceEffect =
+  | RulesChoice
   | { kind: 'discard'; player: PlayerId; count: number }
   | { kind: 'cleanupDiscard'; player: PlayerId; count: number }
   | { kind: 'searchLand'; player: PlayerId; count: number; tapped: boolean; oneToHand?: boolean }
@@ -1220,7 +1265,7 @@ export type ZoneOp =
   | { op: 'host' }
   | { op: 'clone' };
 
-export type AfterEffect = 'finishResolution' | 'finishCleanup' | 'finishMulligan' | 'none';
+export type AfterEffect = 'finishResolution' | 'finishCleanup' | 'finishUntap' | 'finishMulligan' | 'none';
 
 export interface EffectCtx {
   controller: PlayerId;
@@ -1314,6 +1359,18 @@ export interface GameState {
   mulligan: Record<PlayerId, { count: number; kept: boolean }>;
   winner: PlayerId | null;
   endReason: EndReason | null;
+  /** Additional phases still to come after this one, and the step the turn then goes on with. */
+  extraPhases?: ('combat' | 'main')[];
+  phaseResume?: Step;
+  /** Combat phases that began this turn; the active player has none this turn. */
+  combats?: number;
+  noCombat?: boolean;
+  /** When it isn't 20. */
+  startLife?: number;
+  /** What stays tapped in the untap step being worked out, and the questions already answered. */
+  untapPlan?: { keep: string[]; asked: string[] };
+  /** Who blocked whom this turn (blocker, attacker). */
+  duels?: [string, string][];
   triggerQueue?: QueuedTrigger[];
   /** "At the beginning of the next end step" effects. */
   delayed?: { controller: PlayerId; source: string; effects: Effect[]; targets: string[]; at?: DelayedAt; subject?: string; subjectPlayer?: PlayerId; mem?: string[] }[];
@@ -1408,6 +1465,7 @@ export type GameEvent =
   | { type: 'lifeLost'; player: PlayerId; amount: number; total: number }
   | { type: 'damageDealt'; target: string; source: string | null; /** The spell that dealt it, when no permanent did. */ card?: string; amount: number; kind: DamageKind; controller?: PlayerId; poison?: boolean }
   | { type: 'creatureDestroyed'; permanentId: string; card: string; controller: PlayerId; reason: 'damage' | 'destroy' | 'toughness' | 'sacrifice' }
+  | RulesEvent
   | { type: 'attacked'; player: PlayerId; attackers: string[]; targets?: Record<string, string> }
   | { type: 'blocked'; player: PlayerId; blocks: Record<string, string> }
   | { type: 'combatDamageDone'; player: PlayerId }

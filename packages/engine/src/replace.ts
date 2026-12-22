@@ -147,9 +147,12 @@ export function graveyardOf(state: GameState, owner: PlayerId, id: string): stri
 
 /** Changes to how a permanent enters: tapped, and with extra +1/+1 counters. */
 export function enterChanges(state: GameState, perm: Permanent): void {
+  let untapped = false;
   for (const a of active(state, 'enter')) {
     if (a.source.id === perm.id || !covers(state, a, perm)) continue;
     if (a.st.tapped) perm.tapped = true;
+    if (a.st.untapped) untapped = true;
     if (a.st.plusCounters) perm.plus1Counters += a.st.plusCounters * evalAmt(state, a.st.per, { controller: a.controller, sourceId: a.source.id });
   }
+  if (untapped) perm.tapped = false;
 }

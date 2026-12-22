@@ -12,6 +12,7 @@ import { attackTargetsError, loyaltyBlockReason, loyaltyOf, sorceryOnly } from '
 import { castWays, craftMaterials, faceDef, hasCastFaces, isSpecialAction, landFaces, otherCastable, timingAllows, type CastWay } from './multipart.js';
 import { countersOn } from './amounts.js';
 import { blockCap, blockFloor, paramBlockReason } from './blocking.js';
+import { attackersError, barredFromAttack, blockerOf, sameBlockerError, trimAttackers } from './r2-rules.js';
 import { attackTax, castForbidden, castWithFlash, hasRule, paramQuery, paramsOf } from './rules.js';
 
 /** All target kinds a card's cast action must satisfy (spell targets plus ETB targets, in order). */
@@ -484,6 +485,7 @@ export function possibleAttackers(state: GameState, player: PlayerId): string[] 
 export function blockerBlockReason(state: GameState, blockerId: string, attackerId: string): string | null {
   const combat = state.combat;
   if (!combat) return 'There is no combat';
+  blockerId = blockerOf(blockerId);
   const defender = opponentOf(state.activePlayer);
   const blockerFound = findPermanent(state, blockerId);
   if (!blockerFound || blockerFound.perm.controller !== defender) return 'You do not control that blocker';
@@ -532,6 +534,9 @@ export function evasionReason(state: GameState, attacker: Permanent, blocker: Pe
       return `That attacker has ${kw}`;
     }
   }
+  for (const q of paramsOf(a, 'walk')) {
+    if (state.players[blocker.controller].battlefield.some((x) => defOf(state, x.id).cardTypes.includes('land') && cardInZoneMatches(defOf(state, x.id), paramQuery(q)))) return 'That attacker has landwalk';
+  }
   return null;
 }
 
@@ -540,10 +545,12 @@ export function requiredAttackers(state: GameState, player: PlayerId): string[] 
   // Nobody has to pay to attack.
   if (attackTax(state, player, 1) > 0) return [];
   const able = possibleAttackers(state, player);
-  return able.filter((id) => {
+  const need = able.filter((id) => {
     const kws = keywordsOf(state, findPermanent(state, id)!.perm);
-    return kws.has('mustAttack') && !(kws.has('cantAttackAlone') && able.length === 1);
+    return kws.has('mustAttack') && !(kws.has('cantAttackAlone') && able.length === 1) && attackTax(state, player, 1, [id]) === 0 && !barredFromAttack(state, findPermanent(state, id)!.perm, null);
   });
+  // As many as may attack together.
+  return need.length > 1 ? trimAttackers(state, player, need, need) : need;
 }
 
 /** True if the defending player has any legal block available. */
@@ -560,6 +567,14 @@ export function hasPossibleBlockers(state: GameState, defender: PlayerId): boole
     if (eligible.length >= need) return true;
   }
   return false;
+}
+
+/** Does a creature that has to attack stay behind though it could join (or, when only some may attack, take the place of) the others? */
+function requiredUnmet(state: GameState, player: PlayerId, attacking: ReadonlySet<string>): boolean {
+  const need = requiredAttackers(state, player);
+  if (need.every((id) => attacking.has(id))) return false;
+  const must = (id: string): boolean => hasKeyword(state, findPermanent(state, id)!.perm, 'mustAttack');
+  return [...attacking].filter(must).length < need.length;
 }
 
 export function validateDeclareAttackers(state: GameState, player: PlayerId, attackers: string[], targets?: Record<string, string>): string | null {
@@ -582,9 +597,11 @@ export function validateDeclareAttackers(state: GameState, player: PlayerId, att
       return 'That creature cannot attack';
     }
   }
-  const tax = attackTax(state, player, attackers.length);
+  const together = attackersError(state, player, attackers, targets);
+  if (together) return together;
+  const tax = attackTax(state, player, attackers.length, attackers);
   if (tax > 0 && !canPayMana(state, player, `{${tax}}`)) return `Attacking with these creatures costs {${tax}}`;
-  if (requiredAttackers(state, player).some((id) => !seen.has(id))) return 'A creature that attacks each combat if able must attack';
+  if (requiredUnmet(state, player, seen)) return 'A creature that attacks each combat if able must attack';
   if (attackers.length === 1 && hasKeyword(state, findPermanent(state, attackers[0]!)!.perm, 'cantAttackAlone')) return "That creature can't attack alone";
   return attackTargetsError(state, player, attackers, targets);
 }
@@ -615,7 +632,9 @@ export function validateDeclareBlockers(state: GameState, player: PlayerId, bloc
     const least = blockFloor(state, attacker);
     if (n > 0 && n < least) return hasKeyword(state, attacker, 'menace') && least === 2 ? 'A creature with menace can only be blocked by two or more creatures' : `That attacker can only be blocked by ${least} or more creatures`;
   }
-  const ids = Object.keys(blocks);
+  const twice = sameBlockerError(state, blocks);
+  if (twice) return twice;
+  const ids = [...new Set(Object.keys(blocks).map(blockerOf))];
   if (ids.length === 1 && hasKeyword(state, findPermanent(state, ids[0]!)!.perm, 'cantBlockAlone')) return "That creature can't block alone";
   if (requiredBlocks(state, player, blocks)) return 'A creature must block if able';
   return null;

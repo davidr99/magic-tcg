@@ -23,6 +23,7 @@ export {
 export { attackableWalkers, attackedBy, isWalker, loyaltyOf } from './walkers.js';
 export { castWays, faceDef, hasCastFaces, landFaces } from './multipart.js';
 export { completeBlocks, requiredBlocks } from './block-rules.js';
+export { blockerOf, blocksAllowed, sameBlockerError } from './r2-rules.js';
 export { nextRandom, seedToRng, shuffle } from './rng.js';
 export { blockCap, blockFloor, combatPower } from './blocking.js';
 export { CREATURE_TYPES } from './creature-types.js';

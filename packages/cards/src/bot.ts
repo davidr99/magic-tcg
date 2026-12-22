@@ -2,7 +2,7 @@
 // answers pending choices, so it always plays by the same rules as a human.
 import {
   applyAction, canAttackNow, canBlockNow, defOf, effectivePower, effectiveToughness, findPermanent, getLegalActions, hasKeyword,
-  keywordsOf, isWalker, loyaltyOf, manaSources, opponentOf, blockerBlockReason, checkDeclareAttackers, checkDeclareBlockers, evasionReason, isManaAbility, leastUseful, requiredAttackers, faceDef,
+  keywordsOf, isWalker, loyaltyOf, manaSources, opponentOf, blockerBlockReason, checkDeclareAttackers, checkDeclareBlockers, evasionReason, isManaAbility, leastUseful, requiredAttackers, faceDef, blockerOf, blocksAllowed,
   completeBlocks,
   blockFloor, combatPower,
   type Action, type CardDef, type GameState, type Permanent, type PlayerId, type PendingChoice,
@@ -102,6 +102,15 @@ function answerChoice(state: GameState, player: PlayerId, pending: PendingChoice
     if (eff.what.c === 'payLife') return respond({ yes: state.players[player].life > 5 + eff.what.n });
     if (eff.what.c === 'reveal') return respond({ selected: (pending.candidates ?? []).slice(0, 1).map((c) => c.instanceId) });
     return respond({ option: chooseEntry(state, player, eff) });
+  }
+  if (eff.kind === 'rulesPick') {
+    const ids = (pending.candidates ?? []).map((c) => c.instanceId);
+    const all = [...state.players.p1.battlefield, ...state.players.p2.battlefield];
+    // It stays tapped while something depends on that.
+    if (eff.op === 'staysTapped') return respond({ selected: ids.filter((id) => all.some((x) => x.heldBy?.hold?.source === id || x.modifiers?.some((m) => m.held?.source === id))) });
+    if (eff.op === 'untapSome') return respond({ selected: [...ids].sort((a, b) => keepValue(state, b) - keepValue(state, a)).slice(0, pending.max) });
+    if (eff.op === 'band' || depth >= 2) return respond({ selected: [] });
+    return bestOf(state, player, [respond({ selected: [] }), respond({ selected: ids.slice(0, pending.max) })], answer, depth + 1, !!state.combat)?.action ?? respond({ selected: [] });
   }
   if (eff.kind === 'zone') return answerZone(state, player, pending, eff, answer, depth);
   if (eff.kind === 'manifestDread') {
@@ -322,6 +331,7 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
         while (ranked.length > 1 && checkDeclareAttackers(state, player, ranked) !== null) ranked.pop();
         attackers = ranked;
       }
+      if (attackers.length > 0 && forced.length > 0 && checkDeclareAttackers(state, player, attackers) !== null) attackers = [...forced];
       return attackers.length > 0 && checkDeclareAttackers(state, player, attackers) === null ? { type: 'declareAttackers', attackers } : pass;
     };
     if (candidates.length === 0) return attack([]);
@@ -401,6 +411,20 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
       if (worthIt) {
         blocks[pick.b.id] = attackerId;
         used.add(pick.b.id);
+      }
+    }
+    // A creature that can block several takes on more attackers while it survives them.
+    for (const b of myCreatures) {
+      let room = blocks[b.id] ? blocksAllowed(state, b) - 1 : 0;
+      let left = effectiveToughness(state, b) - (blocks[b.id] ? effectivePower(state, findPermanent(state, blocks[b.id]!)!.perm) : 0);
+      for (const a of room > 0 ? sorted : []) {
+        const p = findPermanent(state, a)?.perm;
+        if (room <= 0) break;
+        if (!p || Object.values(blocks).includes(a) || blockFloor(state, p) > 1 || blockerBlockReason(state, b.id, a) !== null) continue;
+        if (hasKeyword(state, p, 'deathtouch') || left - effectivePower(state, p) <= 0) continue;
+        left -= effectivePower(state, p);
+        blocks[`${b.id}+${Object.keys(blocks).filter((k) => blockerOf(k) === b.id).length + 1}`] = a;
+        room--;
       }
     }
     // Some creatures have to block, or be blocked.
