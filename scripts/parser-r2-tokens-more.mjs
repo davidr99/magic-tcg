@@ -62,8 +62,9 @@ export function makeR2More(h, lib) {
         const sp = spec(what, env);
         if (!sp) return null;
         // Nothing in the effect is about the object: it is only a number.
+        const head = what.replace(/ (?:you|target|that|defending|an opponent|your opponents) .*$/, '').split(' ').at(-1);
         const inner = { ...env, targets: [...env.targets], it: 'subject', itKind: sp.card ? 'card' : 'perm', evIt: 'subject', on: 'each', trigger: true, eventPlayer: undefined, who: undefined, eventAmount: false, made: undefined, many: false, subjectGone: ['gone', 'paid'].includes(sp.of), prior: [] };
-        const effs = h.effects(body, inner);
+        const effs = h.effects(singular.has(head) || head === 'copy' ? body.replaceAll(`that ${head}`, 'that creature') : body, inner);
         if (!effs || inner.targets.length !== env.targets.length || inner.upTo !== env.upTo) return null;
         if (!ABOUT.test(body) && has(effs, /"subject"/)) return null;
         if (has(effs, /"kind":"(?:may|unless|edict|perObject|gather|dig)"/) && has(effs, /"mem"/)) return null;
@@ -310,7 +311,174 @@ export function makeR2More(h, lib) {
   /** "Create two tokens attacking that player": there is one player to attack. */
   const plainer = (s) => s.replace(/\b(attacking) (?:that player|that opponent|that player or planeswalker)\b/g, '$1');
 
-  const RULES = [parley, tempting, chain, forEach, whenYouDo, instead, late, later, exileFirst];
+  /** "(Then) if CONDITION, EFFECT", with commas anywhere and targets of its own. */
+  function thenIf(list, out, env) {
+    const m = list[0].match(/^if (.+)$/);
+    if (!m || /\binstead\b|^(?:you|they|that player|the player) (?:do|does|don't|doesn't|can't)\b/.test(m[1])) return 0;
+    for (let at = m[1].indexOf(', '); at > 0; at = m[1].indexOf(', ', at + 1)) {
+      const got = attempt(env, () => {
+        const c = h.condition(m[1].slice(0, at), env);
+        if (!c) return null;
+        const body = m[1].slice(at + 2);
+        // The size of the token may come in a sentence of its own.
+        const n = /^create an? [a-z ]+ creature token$/.test(body) && /^its power /.test(list[1] ?? '') ? 2 : 1;
+        const effs = h.effects([body, ...list.slice(1, n)].join('. '), env);
+        if (!effs) return null;
+        out.push({ kind: 'cond', if: c, effects: effs });
+        return n;
+      });
+      if (got) return got;
+    }
+    return 0;
+  }
+
+  /** "EFFECT instead if CONDITION", "If CONDITION, instead EFFECT": in place of the sentence before. */
+  function swap(list, out, env) {
+    const s = list[0];
+    const prev = out.at(-1);
+    if (!prev || !/\binstead\b/.test(s)) return 0;
+    const m = s.match(/^(.+?) instead if (.+)$/);
+    const k = m ? [m[2], m[1]] : (() => { const x = s.match(/^if (.+?), (?:instead (.+)|(.+) instead)$/); return x && [x[1], x[2] ?? x[3]]; })();
+    if (!k || / of (?:those|them)\b|\btarget\b/.test(k[1])) return 0;
+    return attempt(env, () => {
+      const c = h.condition(k[0], env);
+      if (!c) return null;
+      const slots = env.targets.length;
+      const it = { it: env.it, itKind: env.itKind };
+      const effs = h.effects(k[1], env);
+      Object.assign(env, it);
+      if (effs?.length !== 1 || effs[0].kind !== prev.kind || env.targets.length !== slots) return null;
+      if (prev.forPlayer !== effs[0].forPlayer || prev.player !== effs[0].player) return null;
+      out[out.length - 1] = { kind: 'cond', if: c, effects: effs, otherwise: [prev] };
+      return 1;
+    }) ?? 0;
+  }
+
+  /** "Create a Food token or a Treasure token", "create your choice of an A token, a B token, or a C token". */
+  function either(list, out, env) {
+    const m = list[0].match(/^(?:you )?create (?:your choice of )?(an? .+? tokens?(?:, an? .+? tokens?)*,? or an? .+? tokens?)$/);
+    if (!m) return 0;
+    const parts = m[1].split(/,? or (?=an? )|, (?=an? )/);
+    return attempt(env, () => {
+      const options = parts.map((p) => { const e = tokenList(p, env); return e?.length === 1 ? { text: cap(`create ${p}`, env), effects: e } : null; });
+      if (options.some((x) => !x)) return null;
+      out.push({ kind: 'choose', prompt: 'Create which token?', options });
+      env.it = undefined; env.itKind = undefined;
+      return 1;
+    }) ?? 0;
+  }
+
+  /** "Do this only once each turn": the turn it is done, not the turn it is offered. */
+  function onlyOnce(list, out) {
+    if (list[0] !== 'do this only once each turn' || list.length > 1 || out.length !== 1) return 0;
+    const e = out[0];
+    const key = `do:${(e.prompt ?? JSON.stringify(e)).slice(0, 40)}`;
+    const mark = { kind: 'markOnce', key };
+    if (e.kind === 'unless' && !e.effects.length && e.then) e.then = [mark, ...e.then];
+    else if (e.kind === 'may' && !e.who) e.effects = [mark, ...e.effects];
+    else return 0;
+    out[0] = { kind: 'cond', if: { k: 'not', c: { k: 'onceDone', key } }, effects: [e] };
+    return 1;
+  }
+
+  /** "Sacrifice a creature. If you do, ...", "Exile up to one target card .... If you do, ...", with no choice whether to. */
+  function thenDone(list, out, env) {
+    const k = list[1]?.match(/^if you do, (.+)$/);
+    if (!k) return 0;
+    const text = [k[1], ...list.slice(2)].join('. ');
+    let s = list[0], may = false, m;
+    if ((m = s.match(/^you may (.+)$/))) { may = true; s = m[1]; }
+    if ((m = s.match(/^sacrifice (an?|another|two|three) (.+)$/)) && !may) {
+      const q = h.noun((m[1] === 'another' ? 'other ' : '') + m[2]);
+      if (!q || q.ctl || (q.oth && !env.permanent)) return 0;
+      const n = m[1] === 'another' ? 1 : num(m[1]);
+      return attempt(env, () => {
+        env.paidOne = n === 1 ? 'sac' : undefined; env.paidSac = true;
+        env.it = undefined; env.itKind = undefined;
+        const effs = h.effects(text, env);
+        if (!effs) return null;
+        out.push({ kind: 'cond', if: { k: 'count', q: query({ ...q, ctl: 'you' }), min: n }, effects: [{ kind: 'edict', player: 'you', q: query(q), count: n }, ...effs] });
+        return list.length;
+      }) ?? 0;
+    }
+    const zone = /^exile (?:up to one )?(?:other )?target .*?\bcards? (?:from|in) /.test(s) ? 'exiledCards' : /^return (?:~|it|that creature|target .+) to (?:its|their) owner's hand$|^(?:exile|destroy) (?:up to one )?(?:another |other )?target [^.]+$/.test(s) ? 'gone' : null;
+    if (!zone) return 0;
+    return attempt(env, () => {
+      const first = h.effects(s, env);
+      if (first?.length !== 1 || !['fromGraveyard', 'place', 'returnToHand', 'exile', 'destroy'].includes(first[0].kind)) return null;
+      const slots = env.targets.length;
+      const effs = h.effects(text, env);
+      if (!effs || env.targets.length !== slots) return null;
+      const all = [...first, { kind: 'cond', if: { k: 'objs', of: zone }, effects: effs }];
+      out.push(...(may ? [{ kind: 'may', prompt: h.sentence(s, env), effects: all }] : all));
+      return list.length;
+    }) ?? 0;
+  }
+
+  /** "Create Ragavan, a legendary ... token. Ragavan enters tapped and attacking." */
+  function byName(list, out, env) {
+    const m = list[0].match(/\bcreates? ([a-zà-ü',. -]+?), (?:an? )?legendary /);
+    if (!m || list.length < 2) return 0;
+    const re = new RegExp(`(?<![a-z])${m[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z])`, 'g');
+    if (!list.slice(1).some((l) => re.test(l))) return 0;
+    return attempt(env, () => { const e = h.effects([list[0], ...list.slice(1).map((l) => l.replace(re, 'that token'))].join('. '), env); if (!e) return null; out.push(...e); return list.length; }) ?? 0;
+  }
+
+  /** "The exiled card's owner creates an X/X ... token, where X is the mana value of the exiled card." */
+  function exiledOwner(list, out, env) {
+    const m = list[0].match(/^(?:the exiled card's owner|its owner) creates (an x\/x .+? tokens?.*?), where x is the (mana value|power|toughness) of the exiled card$/);
+    if (!m || !env.permanent || env.targets.length) return 0;
+    const t = describe(m[1].replace(/^an? /, ''), { ...env, hasX: true });
+    if (t?.kind !== 'createTokens') return 0;
+    const per = { n: 'objs', of: 'subject', sum: m[2] === 'mana value' ? 'mv' : m[2] };
+    out.push({ kind: 'perObject', of: 'linked', effects: [{ ...t, count: 1, perPower: per, forPlayer: 'ownerOfSubject' }] });
+    return 1;
+  }
+
+  // --- payments -----------------------------------------------------------------
+  /** "Pay {1} and sacrifice an artifact", "blight 2". */
+  function payment(s, env) {
+    let m;
+    if ((m = s.match(/^blights? (\d+)$/))) return { blight: Number(m[1]) };
+    if ((m = s.match(/^((?:pays? )(?:(?:\{[^}]+\})+|\d+ life)) and (.+)$/))) {
+      const a = h.payment(m[1], env), b = a && h.payment(m[2], env);
+      return a && b && !b.with && !(b.mana && a.mana) ? { ...b, with: a } : null;
+    }
+    return null;
+  }
+
+  // --- whole lines -----------------------------------------------------------------
+  function line(bare, def) {
+    const s = bare.trim().replace(/\.$/, '');
+    let m;
+    if ((m = s.match(/^~ can't block or be blocked by (.+)$/)) && !def.cantBlockQ && !def.blockLimit) {
+      const q = h.noun(m[1]);
+      if (!q || q.ctl) return false;
+      def.cantBlockQ = query(q); def.blockLimit = { q: query(q) };
+      return true;
+    }
+    return false;
+  }
+  /** Names of abilities that mean something; any other label in front of an ability is only a name. */
+  const LABELS = /^(?:boast|forecast|exhaust|max speed|solved|to solve|visit|prize|renew|cohort|grandeur|casualty|encore|threshold|corrupted|hellbent|kicker|ward|choose .*|.*choose one|companion|escape|flashback|cycling|parley|join forces|will of the council|council's dilemma|tempting offer|.*\{.*|.*:.*|.*\d.*|level.*|station.*|i+|iv|v)$/;
+  function unlabel(l) {
+    const m = l.match(/^([^—.•:«"]{3,45}) — ((?:when|whenever|at the|\{|parley — |each player reveals|tempting offer — |exile target|[+-]?\d).+)$/s);
+    return m && !LABELS.test(m[1]) ? m[2] : l.replace(/^(?:parley|join forces|tempting offer|vivid|chroma|visit|imprint|will of the council|kinship|addendum|strive|inspired|bloodrush|sweep|radiance|domain|infusion|hero's reward) — /, (x) => (/^visit/.test(x) ? x : ''));
+  }
+  /** Short names a card calls itself by: "When Elanor enters" on Elanor Gardner. */
+  function nicknames(name, raw) {
+    if (!lib.isWide()) return [];
+    const own = name.split(/[ ,]+/).map((x) => x.toLowerCase());
+    const out = [];
+    for (const m of raw.matchAll(/\bWhen(?:ever)? ([A-Z][\p{L}'’-]*(?: (?:[A-Z][\p{L}'’-]*|of|the))*?)(?:,| and| or)? (?:enters|attacks|dies|becomes|deals|blocks|leaves|is put)\b/gu)) {
+      const w = m[1].replace(/’/g, "'");
+      const first = w.toLowerCase().split(' ');
+      if (first.every((x) => own.includes(x)) && !singular.has(w.toLowerCase()) && !/^(?:a|an|the|this|equipped|enchanted|you|creature|land)$/.test(first[0]) && w !== name) out.push(w);
+    }
+    return [...new Set(out)];
+  }
+
+  const RULES = [byName, onlyOnce, parley, tempting, chain, either, exiledOwner, thenDone, swap, thenIf, forEach, whenYouDo, instead, late, later, exileFirst];
   /** Asked before anything else. Returns how many sentences were read. */
   function first(list0, out, env) {
     const list = list0.map((l) => plainer(l));
@@ -328,5 +496,5 @@ export function makeR2More(h, lib) {
   }
 
   void singular; void flat; void tokenList; void copies;
-  return { first };
+  return { first, payment, line, unlabel, nicknames };
 }

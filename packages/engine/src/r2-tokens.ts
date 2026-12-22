@@ -334,6 +334,11 @@ export function r2TokenEffect(state: GameState, ctx: EffectCtx, e: Effect, event
       }
       return [];
     }
+    case 'markOnce': {
+      const me = findPermanent(state, ctx.sourceId ?? '')?.perm ?? state.left?.[ctx.sourceId ?? '']?.perm;
+      if (me) (me.abilityUses ??= {})[e.key] = 1;
+      return [];
+    }
     case 'setSubject':
       if (e.id) ctx.subject = e.id; else delete ctx.subject;
       if (e.gather) { ctx.kept = [...(ctx.kept ?? []), ...(ctx.mem ?? [])]; ctx.mem = []; }

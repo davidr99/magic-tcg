@@ -23,7 +23,8 @@ export function makeR2Tokens(h) {
   const { N, num, query, COLORS, singular, A } = h;
   const COUNT = `(?:${N}|(x)|(that many)|(twice that many|twice x)|(a number of))`;
 
-  const typeOf = (w) => A.tokenType(w) ?? OTHER_TYPES.find((t) => t.toLowerCase() === w) ?? null;
+  const typeOf = (w) => A.tokenType(w) ?? OTHER_TYPES.find((t) => t.toLowerCase() === w) ?? (wideNow() ? singular.get(w) : null) ?? null;
+  let wideNow = () => false;
 
   // --- one token description ----------------------------------------------
   /** "a legendary 4/2 green and white Wolf creature token with ..." without its count. */
@@ -33,7 +34,7 @@ export function makeR2Tokens(h) {
     const out = {};
     const take = (re) => { const x = s.match(re); if (x) s = s.replace(re, ' '); return x; };
     if (take(/ (?:that's|that are|and) (?:tapped and attacking|attacking and tapped)(?= )/) || take(/^ tapped and attacking(?= )/) || take(/ tapped and attacking $/)) { out.tapped = true; out.attacking = true; }
-    if (take(/ that's attacking(?= )/)) return null;
+    if (take(/ (?:that's|that are|and) attacking(?= )/)) out.attacking = true;
     m = s.match(/^ ([^«]*?\btokens?)\b(.*)$/);
     if (!m) return null;
     let head = ` ${m[1].replace(/ ?tokens?$/, '')} `, tail = m[2];
@@ -177,7 +178,13 @@ export function makeR2Tokens(h) {
     if (w === 'each other player') return ['eachOpponent'];
     if (w === 'each player other than target player') return null;
     if (w === 'that opponent') { const p = h.player('that player', env); return p && [p]; }
-    if (w === 'they') return env.who && !/^each/.test(env.who) ? [env.who] : null;
+    if (w === 'they') {
+      if (env.who && !/^each/.test(env.who)) return [env.who];
+      if (env.trigger && /^(?:triggerPlayer|opponent)$/.test(env.eventPlayer ?? '')) return [env.eventPlayer];
+      // "Destroy target permanent an opponent controls. They create ...".
+      return env.targets.length === 1 && /"ctl":"opp"/.test(env.targets[0]) && env.it === 'chosen0' ? ['controllerOf0'] : null;
+    }
+    if (/owner$/.test(w)) return /^chosen[01]$/.test(env.it ?? '') ? [`ownerOf${env.it.slice(6)}`] : env.it === 'subject' ? ['ownerOfSubject'] : null;
     if (w === 'an opponent' || w === 'the player' || w === 'enchanted player' || w === 'the chosen player' || w === 'each of those players' || /owner$/.test(w)) return null;
     const p = h.player(w, env);
     return p && [p];
@@ -248,12 +255,13 @@ export function makeR2Tokens(h) {
 
   const words3 = makeR2Words(h, { typeOf, copies });
   const { condition, amount, each, eventOf, noun, widen, isWide } = words3;
-  const more = makeR2More(h, { copies, words: words3, describe, list });
+  wideNow = isWide;
+  const more = makeR2More(h, { copies, words: words3, describe, list, isWide });
   /** Sentences read before anything else, on the second try. */
   const first = (l, out, env) => (isWide() ? more.first(l, out, env) : 0);
-  const line = (bare, def, base) => copies.line(bare, def, base);
+  const line = (bare, def, base) => copies.line(bare, def, base) || (isWide() && more.line(bare, def, base));
   const cost = () => false;
-  const words = (l) => l;
+  const words = (l) => (isWide() ? more.unlabel(l) : l);
   void singular;
-  return { clause, effects, first, follow, condition, amount, each, eventOf, line, cost, words, noun, widen, isWide, finish: copies.finish };
+  return { nicknames: more.nicknames, payment: more.payment, clause, effects, first, follow, condition, amount, each, eventOf, line, cost, words, noun, widen, isWide, finish: copies.finish };
 }

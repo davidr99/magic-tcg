@@ -33,7 +33,7 @@ const KEYWORDS = {
 const GRANTABLE = new Set(Object.keys(KEYWORDS).filter((k) => !['flash', 'prowess', 'changeling'].includes(k)));
 const ABILITY_WORDS = 'landfall|raid|morbid|ferocious|constellation|battalion|magecraft|alliance|spell mastery|threshold|metalcraft|hellbent|fateful hour|eerie|enrage|channel|heroic|pack tactics|formidable|lieutenant|undergrowth|coven|flurry|valiant|survival|celebration|revolt|delirium|corrupted|adamant|converge';
 
-const COUNTERS = 'charge|oil|time|age|spore|fade|verse|quest|storage|loyalty|page|study|ice|depletion|arrow|lore|brick|blood|growth|hatchling|ki|mining|velocity|level|omen|night|dream|fuse|gold|shield|tide|wind|wish|doom|infection|strife|treasure|feather|pressure|coin|bait|plot|incarnation|soul|petrification|vitality|divinity|eon|egg|rust|corpse|music|scream|matrix|awakening|credit|foreshadow|landmark|slumber|task|rally|judgment|flood|burden|chorus|film|ingredient|book|point';
+const COUNTERS = 'charge|oil|time|age|spore|fade|verse|quest|storage|loyalty|page|study|ice|depletion|arrow|lore|brick|blood|growth|hatchling|ki|mining|velocity|level|omen|night|dream|fuse|gold|shield|tide|wind|wish|doom|infection|strife|treasure|feather|pressure|coin|bait|plot|incarnation|soul|petrification|vitality|divinity|eon|egg|rust|corpse|music|scream|matrix|awakening|credit|foreshadow|landmark|slumber|task|rally|judgment|flood|burden|chorus|film|ingredient|book|point|muster|invitation|bloodline|story|plan|slime|invasion|acorn|fungus|egg|ghostform|charisma';
 const query = (o) => `q:${JSON.stringify(o)}`;
 
 /** Build a parser that knows every creature, artifact, land... subtype in the card pool. */
@@ -1285,6 +1285,7 @@ export function makeParser(subtypes) {
     }
     let text = rawText.replace(/\r/g, '').replace(/−/g, '-').replace(/’/g, "'");
     const names = [card.name, ...(meta.supertypes.includes('legendary') ? [card.name.split(',')[0], card.name.split(' of ')[0], card.name.split(' the ')[0]] : [])];
+    names.push(...r2t.nicknames(card.name, rawText));
     text = text.replace(/\beach (land|artifact|enchantment) (you control )?gets ([+-]\d+\/[+-]\d+) as long as it's a creature\b/gi, (_m, t, y, n) => `${t} creatures ${y ?? ''}get ${n}`);
     text = fixed.quotes(text, names);
     for (const n of [...new Set(names)].sort((a, b) => b.length - a.length)) text = text.replace(new RegExp(`(?<![A-Za-z])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z])`, 'g'), '~');
@@ -1567,7 +1568,7 @@ export function makeParser(subtypes) {
   };
   const A = amountsParser({ N, num, query, COLORS, COUNTERS, GRANTABLE, KEYWORDS, singular, nested, priorDid, keywordList, noun, amount, obj, player, clause, effects, condition, each, sentence, snapshot, restore });
   const walkers = makeWalkerRules({ noun, clause, parseSentence, effects, obj, player, statics, trigger, activated, condition, amount, token, addTarget, query, snapshot, restore, singular, pretty, sentence, keywordList, COUNTERS });
-  const tx = makeTriggers({ amount, keywordList, query, num, N, singular, KEYWORDS, noun, obj, player, clause, condition, eventOf, effects, parseSentence, snapshot, restore, sentence, pretty });
+  const tx = makeTriggers({ payMore: (s, env) => r2t.payment(s, env), amount, keywordList, query, num, N, singular, KEYWORDS, noun, obj, player, clause, condition, eventOf, effects, parseSentence, snapshot, restore, sentence, pretty });
   const fixed = makeStatics({ noun, obj, amount, each, keywordList, condition, effects, trigger, activated, statics, typeWord, singular, query, num, COLORS, KEYWORDS, COUNTERS, N });
   const scaled = (text, per, env) => {
     const e = clause(text, env);

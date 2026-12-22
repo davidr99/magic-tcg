@@ -185,6 +185,7 @@ export function checkMore(state: GameState, c: Cond, ctx: Ctx, printed: boolean)
     case 'objs': { const n = objectAmount(state, { n: 'objs', of: c.of, ...(c.q ? { q: c.q } : {}) }, ctx); return n >= (c.min ?? (c.max === undefined ? 1 : 0)) && n <= (c.max ?? Infinity); }
     case 'aims': return aimsAt(state, c, ctx);
     case 'status': return hasStatus(state, c, ctx);
+    case 'onceDone': return !!(findPermanent(state, ctx.sourceId ?? '')?.perm ?? state.left?.[ctx.sourceId ?? '']?.perm)?.abilityUses?.[c.key];
     case 'step': return c.at.includes(state.step);
     case 'beforeAttacks': return state.step === 'upkeep' || state.step === 'main1' || state.step === 'beginCombat' || (state.step === 'declareAttackers' && !state.combat);
     case 'never': return false;

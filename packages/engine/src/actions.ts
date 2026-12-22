@@ -96,7 +96,7 @@ const VALID_EFFECTS = new Set([
   'gather', 'gatherUntil', 'take', 'place', 'moveAll', 'eachDoes', 'playerMay', 'flip', 'roll', 'vote', 'clash', 'copySpell', 'returnSpell',
   'castFree', 'mayPlay', 'becomeCopy', 'exileIfDies', 'haste', 'untilNextTurn', 'drawReveal', 'link', 'recall', 'showMem', 'venture', 'initiative',
   ...WAY_KINDS,
-  'perObject', 'whenLater', 'copyForEach', 'copyCard', 'copyCardCast', 'copyCardEnd',
+  'perObject', 'whenLater', 'markOnce', 'copyForEach', 'copyCard', 'copyCardCast', 'copyCardEnd',
 ]);
 const VALID_TRIGGERS = new Set([
   'enters', 'dies', 'leaves', 'toGraveyard', 'attacks', 'attacksAlone', 'youAttack', 'blocks', 'becomesBlocked', 'combatDamagePlayer',

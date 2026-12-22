@@ -449,7 +449,7 @@ export function makeTriggers(h) {
     if ((m = s.match(/^sacrifices? ((?:an?|another|one|two|three|four|five) .+?)(?: of their choice)?$/))) { const x = things(m[1]); return x && { sac: x }; }
     if ((m = s.match(/^returns? (.+? you control) to (?:its owner's hand|their owner's hand|their owners' hands)$/))) { const x = things(m[1]); return x && { bounce: x }; }
     if ((m = s.match(/^taps? (.+? you control)$/)) && /\buntapped\b/.test(m[1])) { const x = things(m[1]); return x && { tap: x }; }
-    return null;
+    return h.payMore?.(s, env) ?? null;
   }
 
   // -------------------------------------------------------------------------

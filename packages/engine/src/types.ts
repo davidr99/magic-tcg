@@ -220,6 +220,8 @@ export type Cond =
   /** At least one (or between `min` and `max`) of these objects match. */
   | { k: 'objs'; of: ObjectsOf; q?: QueryKind; min?: number; max?: number }
   /** You, an opponent, or the player the event is about: has the initiative, is the monarch, has completed a dungeon, or it is their turn. */
+  /** The source has done what `markOnce` marks this turn. */
+  | { k: 'onceDone'; key: string }
   | { k: 'status'; what: 'initiative' | 'monarch' | 'dungeon' | 'turn'; who: 'you' | 'opp' | 'them' }
   /** What the spell or ability that caused the trigger targets: something matching `q`, the source (`me`) or you; with `only` nothing else, and `one`: a single object. */
   | { k: 'aims'; q?: QueryKind; me?: boolean; you?: boolean; players?: boolean; only?: boolean }
@@ -521,6 +523,8 @@ export type R2TokenEffect =
   /** Run the effects once for each of these objects, which is then the subject. With `collect`, what each run made is remembered together. */
   | { kind: 'perObject'; of: ObjectsOf; q?: QueryKind; /** Only those of this player. */ whose?: EffectTarget; effects: Effect[]; collect?: boolean }
   | { kind: 'setSubject'; id?: string; gather?: 'start' | 'more' | 'end' }
+  /** "Do this only once each turn": remembers on the source that it was done (see the condition `onceDone`). */
+  | { kind: 'markOnce'; key: string }
   /** "When that creature dies this turn, ...", "when that token leaves the battlefield, ...": a delayed trigger about these objects. */
   | { kind: 'whenLater'; of: ObjectsOf; ev: 'dies' | 'leaves'; thisTurn?: boolean; text: string; targets?: TargetKind[]; upTo?: boolean; effects: Effect[] }
   /** Copy a spell or ability once for each other thing it could target (matching `among`; players too with `players`), each copy with that target. */
