@@ -1,7 +1,7 @@
 // Look-ahead for the computer opponent: try an option on a copy of the game, let everything resolve,
 // and compare the boards. Used for cards whose text the hand-written heuristics do not know.
 import {
-  applyAction, defOf, effectivePower, effectiveToughness, keywordsOf, opponentOf,
+  applyAction, completeBlocks, defOf, effectivePower, effectiveToughness, keywordsOf, opponentOf,
   type Action, type CardDef, type GameState, type PendingChoice, type Permanent, type PlayerId,
 } from '@magic-tcg/engine';
 
@@ -74,7 +74,9 @@ export function playOut(state: GameState, combat: boolean, answer: Answer, depth
       action = { type: 'pass' };
     }
     budget--;
-    const r = applyAction(s, who, action);
+    let r = applyAction(s, who, action);
+    // Passing is refused when a creature must block.
+    if (!r.ok && s.step === 'declareBlockers' && !s.pending) r = applyAction(s, who, { type: 'declareBlockers', blocks: completeBlocks(s, who, {}) });
     if (!r.ok) break;
     s = r.state;
   }

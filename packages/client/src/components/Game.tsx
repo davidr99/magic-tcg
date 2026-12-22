@@ -17,6 +17,8 @@ const KW_SHORT: Record<string, string> = {
   indestructible: 'Ind', prowess: 'Prow', unblockable: 'Unblk', cantBlock: "Can't block",
   cantAttack: "Can't attack", mustAttack: 'Must attack', doesntUntap: "Won't untap", blocksOnlyFlying: 'Blocks fliers', uncounterable: 'Uncounterable',
   fear: 'Fear', intimidate: 'Intim', shadow: 'Shadow', horsemanship: 'Horse', skulk: 'Skulk', changeling: 'Changeling', infect: 'Infect', wither: 'Wither',
+  noCombatDamage: 'No combat dmg', mustBlock: 'Must block', mustBeBlocked: 'Must be blocked', lure: 'Lure', flanking: 'Flank',
+  cantAttackAlone: 'No lone attack', cantBlockAlone: 'No lone block',
   proW: 'Pro W', proU: 'Pro U', proB: 'Pro B', proR: 'Pro R', proG: 'Pro G',
 };
 

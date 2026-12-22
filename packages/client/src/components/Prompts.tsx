@@ -58,6 +58,9 @@ const PURPOSE_TITLE: Record<string, string> = {
   triggerMode: 'Choose one',
   payCost: 'Pay the cost',
   sacrifice: 'Sacrifice',
+  pick: 'Choose your permanents',
+  unless: 'Will you pay?',
+  choose: 'Choose one',
   dig: 'Look at the top of your library',
   handPick: "Your opponent's hand",
 };

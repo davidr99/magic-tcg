@@ -20,4 +20,5 @@ export {
   possibleAttackers, requiredAttackers, evasionReason, hasPossibleBlockers, castVariants, spellParts, abilityCosts, costChoices, isManaAbility, castableCards, abilitySources, blockerBlockReason, validateDeclareAttackers as checkDeclareAttackers,
   validateDeclareBlockers as checkDeclareBlockers,
 } from './legal.js';
+export { completeBlocks, requiredBlocks } from './block-rules.js';
 export { nextRandom, seedToRng } from './rng.js';

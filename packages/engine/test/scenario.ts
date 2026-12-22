@@ -14,6 +14,8 @@ export function cardId(nameOrId: string): string {
 }
 
 export interface ScenarioOptions {
+  /** Cards the game knows from the start (all of them unless given); others are added as they are put somewhere. */
+  cards?: typeof ALL_CARDS;
   p1Hand?: string[];
   p2Hand?: string[];
   p1Board?: string[];
@@ -58,7 +60,7 @@ export function addPermanent(state: GameState, player: PlayerId, nameOrId: strin
 
 export function freshGame(opts: ScenarioOptions = {}, seed = 12345): GameState {
   const mountains = Array(60).fill(CURATED_IDS['Mountain']!);
-  const { state } = createGame({ cards: ALL_CARDS, skipDeckValidation: true, skipMulligans: true, firstPlayer: opts.active ?? 'p1', turnLimit: 80 }, [mountains, mountains], seed);
+  const { state } = createGame({ cards: opts.cards ?? ALL_CARDS, skipDeckValidation: true, skipMulligans: true, firstPlayer: opts.active ?? 'p1', turnLimit: 80 }, [mountains, mountains], seed);
   // Reset to a controlled main phase.
   const active = opts.active ?? 'p1';
   state.phase = 'play';

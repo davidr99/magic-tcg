@@ -3,6 +3,7 @@
 import {
   applyAction, canAttackNow, canBlockNow, defOf, effectivePower, effectiveToughness, findPermanent, getLegalActions, hasKeyword,
   keywordsOf, manaSources, opponentOf, blockerBlockReason, checkDeclareAttackers, checkDeclareBlockers, evasionReason, isManaAbility, requiredAttackers,
+  completeBlocks, requiredBlocks,
   type Action, type CardDef, type GameState, type Permanent, type PlayerId, type PendingChoice,
 } from '@magic-tcg/engine';
 
@@ -49,13 +50,28 @@ function answerChoice(state: GameState, player: PlayerId, pending: PendingChoice
     if (depth >= 2) return respond({ yes: true });
     return bestOf(state, player, [respond({ yes: true }), respond({ yes: false })], answer, depth + 1, !!state.combat)?.action ?? respond({ yes: false });
   }
-  if (eff.kind === 'triggerTarget' || eff.kind === 'triggerMode') {
+  if (eff.kind === 'unless') {
+    // Compare paying (with the least valuable things) with declining.
+    const n = pending.max ?? 1;
+    const ids = (pending.candidates ?? []).map((c) => c.instanceId).sort((a, b) => keepValue(state, a) - keepValue(state, b));
+    const pay = pending.kind === 'cards' ? respond({ selected: ids.slice(0, n) }) : respond({ yes: true });
+    const decline = pending.kind === 'cards' ? respond({ selected: [] }) : respond({ yes: false });
+    if (depth >= 2) return decline;
+    return bestOf(state, player, [decline, pay], answer, depth + 1, !!state.combat)?.action ?? decline;
+  }
+  if (eff.kind === 'triggerTarget' || eff.kind === 'triggerMode' || eff.kind === 'choose') {
     const all = (pending.options ?? []).map((_, option) => respond({ option }));
     if (depth >= 2) return all[0]!;
     return bestOf(state, player, thin(all, depth === 0 ? 20 : 6), answer, depth + 1, !!state.combat)?.action ?? all[0]!;
   }
   if (eff.kind === 'payCost' || eff.kind === 'edict' || eff.kind === 'search' || eff.kind === 'dig' || eff.kind === 'handPick') {
     const ids = (pending.candidates ?? []).map((c) => c.instanceId).sort((a, b) => keepValue(state, a) - keepValue(state, b));
+    if (eff.kind === 'edict' && (eff.act === 'untap' || eff.act === 'counter')) {
+      const mine = state.players[player].battlefield;
+      const good = ids.filter((id) => mine.some((x) => x.id === id && (eff.act === 'counter' || x.tapped))).reverse();
+      const rest = (pending.min ?? 0) > good.length ? ids.filter((id) => !good.includes(id)).slice(0, (pending.min ?? 0) - good.length) : [];
+      return respond({ selected: [...good, ...rest].slice(0, pending.max ?? 1) });
+    }
     if (eff.kind === 'edict') return respond({ selected: ids.slice(0, pending.min ?? 1) });
     if (eff.kind === 'payCost') {
       if (eff.count > 0) return respond({ selected: ids.slice(0, eff.count) });
@@ -274,6 +290,10 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
         blocks[pick.b.id] = attackerId;
         used.add(pick.b.id);
       }
+    }
+    if (requiredBlocks(state, player, blocks)) {
+      const all = completeBlocks(state, player, blocks);
+      return { type: 'declareBlockers', blocks: checkDeclareBlockers(state, player, all) === null ? all : completeBlocks(state, player, {}) };
     }
     if (Object.keys(blocks).length === 0 || checkDeclareBlockers(state, player, blocks) !== null) return pass;
     return { type: 'declareBlockers', blocks };

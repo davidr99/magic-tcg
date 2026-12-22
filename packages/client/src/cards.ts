@@ -157,10 +157,13 @@ export const KEYWORD_LABELS: Record<string, string> = {
   changeling: 'Changeling', infect: 'Infect', wither: 'Wither', plainswalk: 'Plainswalk', islandwalk: 'Islandwalk', swampwalk: 'Swampwalk',
   mountainwalk: 'Mountainwalk', forestwalk: 'Forestwalk', proW: 'Protection from white', proU: 'Protection from blue',
   proB: 'Protection from black', proR: 'Protection from red', proG: 'Protection from green',
+  noCombatDamage: 'Deals no combat damage', mustBlock: 'Blocks if able', mustBeBlocked: 'Must be blocked if able', lure: 'All creatures able to block it do so',
+  flanking: 'Flanking', cantAttackAlone: "Can't attack alone", cantBlockAlone: "Can't block alone",
 };
 
 export const STEP_LABELS: Record<string, string> = {
   upkeep: 'Upkeep',
+  draw: 'Draw step',
   main1: 'First main phase',
   beginCombat: 'Beginning of combat',
   declareAttackers: 'Declare attackers',

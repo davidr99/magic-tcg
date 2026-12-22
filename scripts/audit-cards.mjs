@@ -6,7 +6,12 @@ const issues = [];
 /** One spell, mode, trigger or ability: its targets and the effects that use them. */
 function check(label, targets, effects, aura = false) {
   const n = (targets ?? []).length;
-  const text = JSON.stringify(effects ?? []);
+  // A "when you do" part has targets of its own.
+  const text = JSON.stringify(effects ?? [], (_, v) => {
+    if (v?.kind !== 'reflex') return v;
+    check(`${label} (when you do)`, v.targets, v.effects);
+    return undefined;
+  });
   const used = new Set([...text.matchAll(/"(?:chosen|controllerOf|ownerOf)(\d)"/g)].map((m) => Number(m[1])));
   // These effects always act on their targets by position.
   if (/"kind":"fight"/.test(text) && !/"a":"self"/.test(text)) { used.add(0); used.add(1); }
