@@ -6,6 +6,7 @@ import { makeR2Words } from './parser-r2-words.mjs';
 import { makeR2Rules } from './parser-r2-rules.mjs';
 import { makeR2Spent } from './parser-r2-spent.mjs';
 import { makeR2More } from './parser-r2-more.mjs';
+import { makeR2Gear } from './parser-r2-gear.mjs';
 
 const COLORS = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
 const FIVE = ['W', 'U', 'B', 'R', 'G'];
@@ -416,6 +417,7 @@ export function makeR2Mana(t) {
   const words = makeR2Words(t);
   const spent = makeR2Spent(t);
   const extra = makeR2More({ ...t, rules });
+  const gear = makeR2Gear({ ...t, rules });
   /** Lines the older rules could not read. */
   function line(text, bullets, def, base) {
     if (bullets.length || base.spell) return false;
@@ -423,5 +425,5 @@ export function makeR2Mana(t) {
     if (st) { if (st.length) (def.static ??= []).push(...st); return true; }
     return false;
   }
-  return { mana, words: { each: (x, env) => spent.each(x, env) ?? words.each(x, env), condition: (x, env) => spent.condition(x, env) ?? words.condition(x, env) ?? rules.condition(x, env) ?? extra.condition(x, env), amount: (x, env) => spent.amount(x, env) ?? words.amount(x, env) ?? rules.amount(x, env) ?? extra.amount(x, env) }, line, castLine: (l, def, base) => spent.line(l, def, base) || costs.own(l, def, base) || rules.line(l, def, base) || extra.line(l, def, base), cost: extra.cost, keyword: rules.keyword, noun: rules.noun, event: rules.event, effects: (x, env) => spent.effects(x, env) ?? rules.effects(x, env) ?? extra.effects(x, env), abilityPrice: costs.abilityPrice, clause: (text, env) => addClause(text, env) ?? costs.clause(text, env) ?? rules.clause(text, env) ?? extra.clause(text, env), sets, addClause, follow, joinInto, wrap, purposes, castPurpose, limit, plain, COST };
+  return { union: gear.union, verbs: gear.verbs, obj: gear.obj, mana, words: { each: (x, env) => spent.each(x, env) ?? words.each(x, env), condition: (x, env) => spent.condition(x, env) ?? words.condition(x, env) ?? rules.condition(x, env) ?? extra.condition(x, env), amount: (x, env) => spent.amount(x, env) ?? words.amount(x, env) ?? rules.amount(x, env) ?? extra.amount(x, env) }, line, castLine: (l, def, base) => spent.line(l, def, base) || costs.own(l, def, base) || rules.line(l, def, base) || extra.line(l, def, base), cost: extra.cost, keyword: rules.keyword, noun: rules.noun, event: rules.event, effects: (x, env) => spent.effects(x, env) ?? rules.effects(x, env) ?? extra.effects(x, env), abilityPrice: costs.abilityPrice, clause: (text, env) => addClause(text, env) ?? costs.clause(text, env) ?? rules.clause(text, env) ?? extra.clause(text, env), sets, addClause, follow, joinInto, wrap, purposes, castPurpose, limit, plain, COST };
 }

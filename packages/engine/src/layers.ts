@@ -62,7 +62,7 @@ function inStage(st: ChangeStatic, stage: Stage): boolean {
   switch (stage) {
     case 'types': return !!(st.types || st.addTypes || st.notTypes || st.subs || st.addSubs || st.addSups || st.everyCreatureType);
     case 'colors': return !!(st.colors || st.addColors);
-    case 'abilities': return !!(st.lose || st.mana || st.activated || st.triggers || st.statics);
+    case 'abilities': return !!(st.lose || st.mana || st.activated || st.triggers || st.statics || st.addToxic);
     case 'size': return st.power !== undefined || st.toughness !== undefined;
   }
 }
@@ -110,7 +110,7 @@ export function refreshDerived(state: GameState): void {
         now[perm.id] = { ...defOf(state, perm.id) };
       }
       const size = stage === 'size' && st.per ? evalAmt(state, st.per, perContext(st.to, st.per, { controller: src.controller, sourceId: src.id }, perm), true) : 1;
-      keys.set(perm.id, `${key}|${op.key ?? opId(st)}${stage[0]}${stage === 'size' ? size : ''}${st.lose ? `@${op.stamp}` : ''}`);
+      keys.set(perm.id, `${key}|${op.key ?? opId(st)}${stage[0]}${stage === 'size' ? size : ''}${st.named ? `#${src.id}` : ''}${st.lose ? `@${op.stamp}` : ''}`);
       applyStage(now[perm.id]!, op, stage, perm, size);
     }
   }
@@ -127,7 +127,8 @@ export function refreshDerived(state: GameState): void {
 const cap = (t: string): string => t[0]!.toUpperCase() + t.slice(1);
 const union = <T>(a: readonly T[], b: readonly T[] | undefined): T[] => (b ? [...new Set([...a, ...b])] : [...a]);
 
-function applyStage(def: CardDef, { st, stamp }: Op, stage: Stage, perm: Permanent, size: number): void {
+function applyStage(def: CardDef, { st: plain, stamp, src }: Op, stage: Stage, perm: Permanent, size: number): void {
+  const st = plain.named && stage === 'abilities' ? JSON.parse(JSON.stringify(plain).replaceAll('$by', src.id)) as ChangeStatic : plain;
   if (stage === 'types') {
     if (st.types) def.cardTypes = [...st.types];
     def.cardTypes = union(def.cardTypes, st.addTypes).filter((t) => !st.notTypes?.includes(t)) as CardType[];
@@ -173,6 +174,7 @@ function applyStage(def: CardDef, { st, stamp }: Op, stage: Stage, perm: Permane
     if (st.activated) def.activated = [...(def.activated ?? []), ...st.activated];
     if (st.triggers) def.triggers = [...(def.triggers ?? []), ...st.triggers];
     if (st.statics) def.static = [...(def.static ?? []), ...st.statics];
+    if (st.addToxic) def.toxic = (def.toxic ?? 0) + st.addToxic;
     if (st.text) def.oracleText = `${def.oracleText}${def.oracleText ? '\n' : ''}${st.text}`;
   } else {
     // A later "becomes a 4/4" wins over an older effect that sets the size.

@@ -145,7 +145,7 @@ export function makeTriggers(h) {
     let m;
     if (text === '~') return [{ who: 'self', it: 'self', mine: true }];
     if (/^(?:enchanted|equipped) (?:creature|permanent|land|artifact)$/.test(text)) return [{ who: 'attachedTo', it: 'subject', mine: text.startsWith('equipped') && 'equipped' }];
-    if ((m = text.match(/^~ or (another .+)$/))) { const o = subjectOf(m[1]); return o && [...subjectOf('~'), ...o]; }
+    if ((m = text.match(/^~ or ((?:another|enchanted|equipped) .+)$/))) { const o = subjectOf(m[1]); return o && [...subjectOf('~'), ...o]; }
     if ((m = text.match(/^(an? .+?) dealt damage by ~ this turn$/))) { const o = subjectOf(m[1]); return o && [{ ...o[0], def: { when: { k: 'hurtByMe' } } }]; }
     if ((m = text.match(/^(an?|another|one or more(?: other)?) (.+)$/))) {
       const q = h.noun((/other$/.test(m[1]) ? 'other ' : '') + m[2]);

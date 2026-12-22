@@ -364,7 +364,7 @@ export function makeStatics(c) {
         if (right) return [...left, ...right];
       }
     }
-    return null;
+    return c.verbsMore(s, said, base, had);
   }
 
   function withCond(list, cond) {

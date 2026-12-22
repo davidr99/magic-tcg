@@ -244,6 +244,11 @@ export function costBlockReason(state: GameState, player: PlayerId, cost: Abilit
   }
   if (cost?.counterX && countersOn(findPermanent(state, card)?.perm, cost.counterX) < 1) return 'Not enough counters';
   if (cost?.millCards && state.players[player].library.length < cost.millCards) return 'Not enough cards to mill';
+  if (cost?.granter) {
+    const by = findPermanent(state, cost.granter.id)?.perm;
+    const { act } = cost.granter;
+    if (!by || (act === 'sacrifice' && by.controller !== player) || (act === 'unattach' && by.attachedTo !== card) || (act === 'tap' && by.tapped)) return 'The cost cannot be paid';
+  }
   if (cost?.untapThis && !findPermanent(state, card)?.perm.tapped) return 'This permanent is not tapped';
   if (cost?.discardRandom && state.players[player].hand.filter((id) => id !== card).length < cost.discardRandom) return 'Not enough cards to discard';
   if (cost?.life && (state.players[player].life < cost.life || hasRule(state, player, 'lifeLocked'))) return 'Not enough life';

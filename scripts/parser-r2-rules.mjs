@@ -220,6 +220,7 @@ export function makeR2Rules(t) {
     take(/ ring-bearers?(?= )/, ' creature', () => { q.bearer = true; });
     take(/ that (?:saddled|crewed) (?:it|~) this turn(?= )/, '', () => { q.helped = true; });
     take(/ saddled(?= )/, '', () => { q.saddled = true; });
+    take(/ (?:that's|that are|that is) enchanted or equipped(?= )/, '', () => { q.dressed = true; });
     s = s.trim();
     return s !== text.trim() ? { text: s, q } : null;
   }
@@ -364,5 +365,5 @@ export function makeR2Rules(t) {
     return [...first, { kind: 'payX', prompt: 'Pay energy?', cost: '', energy: true, effects: then }];
   }
 
-  return { reword, speeding, finish, keyword, line: own, noun: nouns, condition: whether, amount: howMuch, event, clause, effects: wholes, trigger, title, abilitiesOf };
+  return { reword, speeding, finish, keyword, line: own, noun: nouns, condition: whether, amount: howMuch, event, clause, effects: wholes, trigger, title, abilitiesOf, equip };
 }

@@ -726,6 +726,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
         if (perm.tapped) throw new ActionError('This permanent is already tapped');
         tapPerm(state, perm, events);
       }
+      if (cost.granter) runEffects(state, { controller: player, sourceId: action.permanent, targets: [] }, [{ kind: cost.granter.act, target: `id:${cost.granter.id}` }], 'none', events, 'ability');
       if (cost.untapThis && perm) { perm.tapped = false; events.push({ type: 'untapped', player: perm.controller, permanentId: perm.id }); }
       if (cost.exertThis && perm) perm.stunned = true;
       if (cost.millCards) runEffects(state, { controller: player, sourceId: action.permanent, targets: [] }, [{ kind: 'mill', player: 'you', count: cost.millCards }], 'none', events, 'ability');

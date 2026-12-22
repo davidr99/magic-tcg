@@ -154,6 +154,10 @@ export interface Query {
   one?: boolean;
   /** Saddled now; its controller's Ring-bearer; crewed or saddled the source this turn. */
   saddled?: boolean; bearer?: boolean; helped?: boolean;
+  /** At least one of these describes the card ("artificer or artifact"); only printed characteristics. */
+  any?: Query[];
+  /** Enchanted or equipped. */
+  dressed?: boolean;
 }
 export type QueryKind = `q:${string}`;
 
@@ -343,11 +347,13 @@ export type PermanentEffectTarget =
   | 'allCreatures' | 'allOtherCreatures' | 'eachCreature' | 'opponentsCreatures' | 'creaturesYouControl' | 'otherCreaturesYouControl'
   | 'allArtifacts' | 'allEnchantments' | 'allNonlandPermanents' | 'subject' | 'attachedTo' | 'mem' | QueryKind
   /** The attachments of an object with these subtypes: "worn:chosen0:Equipment+Aura". */
-  | `worn:${string}:${string}`;
+  | `worn:${string}:${string}`
+  /** One particular permanent: "$by" in a granted ability is the permanent that grants it. */
+  | `id:${string}`;
 
 /** `per` multiplies the printed number by a value read from the game. */
 export type Effect =
-  | { kind: 'damage'; target: PermanentEffectTarget | 'opponent' | 'eachOpponent' | 'eachPlayer' | 'you' | 'triggerPlayer' | 'controllerOf0' | 'controllerOf1' | 'controllerOfSubject' | 'attacked' | 'subjectAttacked' | 'defender'; amount: number; per?: Amt; from?: 'chosen0' | 'chosen1' | 'subject'; exile?: boolean } & Side
+  | { kind: 'damage'; target: PermanentEffectTarget | 'opponent' | 'eachOpponent' | 'eachPlayer' | 'you' | 'triggerPlayer' | 'controllerOf0' | 'controllerOf1' | 'controllerOfSubject' | 'attacked' | 'subjectAttacked' | 'defender'; amount: number; per?: Amt; from?: 'chosen0' | 'chosen1' | 'subject' | `id:${string}`; exile?: boolean } & Side
   | { kind: 'destroy'; target: PermanentEffectTarget; noRegen?: boolean } & Side
   | { kind: 'exile'; target: PermanentEffectTarget; controllerGainsLife?: boolean; untilLeaves?: boolean } & Side
   | { kind: 'returnToHand'; target: PermanentEffectTarget } & Side
@@ -762,6 +768,10 @@ export interface ChangeStatic {
   power?: number; toughness?: number; per?: Amt;
   /** Abilities it gains, and their text. */
   mana?: ManaProduction; activated?: ActivatedAbility[]; triggers?: TriggerDef[]; statics?: StaticEffect[];
+  /** Toxic added to what it has. */
+  addToxic?: number;
+  /** Those abilities speak of the permanent that grants them ("$by"). */
+  named?: boolean;
   text?: string;
 }
 
@@ -864,6 +874,8 @@ export interface AbilityCost {
   /** Mill this many cards; exert this permanent; untap it ({Q}). */
   millCards?: number;
   exertThis?: boolean;
+  /** Something done to the permanent that grants this ability. */
+  granter?: { id: string; act: 'sacrifice' | 'unattach' | 'tap' };
   untapThis?: boolean;
 }
 

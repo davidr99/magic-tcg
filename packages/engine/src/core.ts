@@ -196,6 +196,7 @@ export function cardMatches(def: CardDef, q: Query): boolean {
   if (q.mono && def.colors.length !== 1) return false;
   if (q.hist && !(types.includes('artifact') || def.supertypes.includes('legendary') || hasSubtype(def, 'Saga'))) return false;
   if (q.name && !q.name.some((n) => n.toLowerCase() === def.name.replace(/ Token$/, '').toLowerCase())) return false;
+  if (q.any && !q.any.some((x) => cardMatches(def, x))) return false;
   if (q.mvmin !== undefined && def.manaValue < q.mvmin) return false;
   if (q.mvmax !== undefined && def.manaValue > q.mvmax) return false;
   return true;
@@ -240,7 +241,7 @@ export function permMatches(state: GameState, perm: Permanent, q: Query, player:
   if (!extraPermMatch(state, perm, q)) return false;
   if ((q.saddled !== undefined || q.bearer !== undefined || q.helped) && !mechanicMatches(state, perm, q, sourceId)) return false;
   if (q.att && perm.attachedTo !== sourceId) return false;
-  if ((q.ench !== undefined || q.eqp !== undefined || q.anyctr !== undefined || q.mod !== undefined) && !stateMatches(state, perm, q)) return false;
+  if ((q.ench !== undefined || q.eqp !== undefined || q.anyctr !== undefined || q.mod !== undefined || q.dressed !== undefined) && !stateMatches(state, perm, q)) return false;
   if (q.fd !== undefined && !!perm.faceDown !== q.fd) return false;
   if (q.unb && !(blocksDone(state, player) && state.combat!.attackers.includes(perm.id) && !Object.values(state.combat!.blocks).includes(perm.id))) return false;
   const atk = !!state.combat?.attackers.includes(perm.id);
@@ -266,6 +267,7 @@ function stateMatches(state: GameState, perm: Permanent, q: Query): boolean {
   if (q.ench !== undefined && aura !== q.ench) return false;
   if (q.eqp !== undefined && equipped !== q.eqp) return false;
   if (q.anyctr !== undefined && counters !== q.anyctr) return false;
+  if (q.dressed !== undefined && (aura || equipped) !== q.dressed) return false;
   return q.mod === undefined || q.mod === (counters || equipped || on.some((x) => hasSubtype(x.def, 'Aura') && x.by === perm.controller));
 }
 

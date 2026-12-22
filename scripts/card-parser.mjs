@@ -54,9 +54,10 @@ export function makeParser(subtypes) {
   };
 
   /** Parse a noun phrase such as "nonblack creature with power 3 or less an opponent controls". */
-  function noun(text, { zone } = {}) {
+  function noun(text, o = {}) { return plainNoun(text, o) ?? R2.union(text, o, plainNoun); }
+  function plainNoun(text, { zone } = {}) {
     const ex = A.noun(text) ?? R2.noun(text);
-    if (ex) { const plain = noun(ex.text, { zone }); return plain && { ...plain, ...ex.q }; }
+    if (ex) { const plain = plainNoun(ex.text, { zone }); return plain && { ...plain, ...ex.q }; }
     const start = fixed.noun(text.trim().replace(/\b(creatures?|artifacts?|lands?) and (?:each )?(planeswalkers?)\b/, '$1 or $2').replace(/^((?:[a-z]+s, )+)and ([a-z]+s)\b/, '$1or $2'));
     let s = ` ${start.text} `;
     const { q } = start;
@@ -219,7 +220,7 @@ export function makeParser(subtypes) {
     }
     if (group && (m = s.match(/^(?:each|all) (.+)$/))) { const q = noun(m[1]); return q ? query(q) : null; }
     if (group && /s( |$)/.test(s) && !/^(?:target|each|all|up to|a|an|one|two|three) /.test(s)) { const q = noun(s); return q ? query(q) : null; }
-    return null;
+    return R2.obj(s, env);
   }
 
   /** A player phrase; '' means the implied subject. */
@@ -1569,13 +1570,13 @@ export function makeParser(subtypes) {
   const A = amountsParser({ N, num, query, COLORS, COUNTERS, GRANTABLE, KEYWORDS, singular, nested, priorDid, keywordList, noun, amount, obj, player, clause, effects, condition, each, sentence, snapshot, restore });
   const walkers = makeWalkerRules({ noun, clause, parseSentence, effects, obj, player, statics, trigger, activated, condition, amount, token, addTarget, query, snapshot, restore, singular, pretty, sentence, keywordList, COUNTERS });
   const tx = makeTriggers({ amount, keywordList, query, num, N, singular, KEYWORDS, noun, obj, player, clause, condition, eventOf, effects, parseSentence, snapshot, restore, sentence, pretty });
-  const fixed = makeStatics({ noun, obj, amount, each, keywordList, condition, effects, trigger, activated, statics, typeWord, singular, query, num, COLORS, KEYWORDS, COUNTERS, N });
+  const fixed = makeStatics({ noun, obj, amount, each, keywordList, condition, effects, trigger, activated, statics, typeWord, singular, query, num, COLORS, KEYWORDS, COUNTERS, N, verbsMore: (...x) => R2.verbs(...x) });
   const scaled = (text, per, env) => {
     const e = clause(text, env);
     return e?.length === 1 && !e[0].per && ['damage', 'pump', 'addCounters', 'draw', 'gainLife', 'loseLife', 'mill', 'createTokens', 'namedToken', 'copyToken'].includes(e[0].kind) && !(e[0].kind === 'pump' && e[0].keywords) ? [{ ...e[0], per }] : null;
   };
   const zones = makeZones({ num, query, N, COUNTERS, COLORS, singular, noun, obj, player, addTarget, amount, each, clause, parseSentence, effects, condition, sentence, keywordList, scaled, selfName: () => parser.cardName });
-  const R2 = makeR2Mana({ noun, num, N, amount, each, condition, effects: (t, e) => effects(t, e), trigger, singular, A, keywordList, pretty, query, player, statics: (l, b) => statics(l, b), castLine: (l, d, b) => ways.line(l, d, b, {}, () => undefined), obj, costOf, eventOf, nested });
+  const R2 = makeR2Mana({ noun, num, N, amount, each, condition, effects: (t, e) => effects(t, e), trigger, singular, A, keywordList, pretty, query, player, statics: (l, b) => statics(l, b), castLine: (l, d, b) => ways.line(l, d, b, {}, () => undefined), obj, costOf, eventOf, nested, activated });
   const parser = { convert, noun, effects, statics, rejected: null, part: null, cardName: '' };
   parser.convert = R2.wrap(convert, parser);
   return parser;

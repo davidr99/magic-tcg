@@ -562,6 +562,7 @@ export function resolvePermanentTargets(state: GameState, ctx: EffectCtx, target
     case 'mem': for (const id of ctx.mem ?? []) add(id); break;
     case 'attachedTo': add(ctx.sourceId ? (findPermanent(state, ctx.sourceId)?.perm ?? state.left?.[ctx.sourceId]?.perm)?.attachedTo : undefined); break;
     default:
+      if (target.startsWith('id:')) { add(target.slice(3)); break; }
       if (target.startsWith('worn:')) {
         const [, on, kinds] = target.split(':') as [string, string, string];
         const hosts = resolvePermanentTargets(state, ctx, on);
@@ -611,7 +612,7 @@ function applyImmediateEffect(
   switch (e.kind) {
     case 'damage': {
       const amount = Math.max(0, times(state, ctx, e.amount, e.per));
-      const source = (e.from === 'subject' ? ctx.subject : e.from ? ctx.targets[Number(e.from.slice(6))] : ctx.sourceId) || null;
+      const source = (e.from === 'subject' ? ctx.subject : e.from?.startsWith('id:') ? e.from.slice(3) : e.from ? ctx.targets[Number(e.from.slice(6))] : ctx.sourceId) || null;
       const by = source ? lastDef(state, source) : ctx.card ? state.cardDefs[ctx.spellDef ?? ''] ?? defOf(state, ctx.card) : undefined;
       const toPerm = (p: Permanent): void => {
         const before = events.length;
