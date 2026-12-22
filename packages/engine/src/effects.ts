@@ -612,7 +612,7 @@ function applyImmediateEffect(
         const walker = at ? findPermanent(state, at)?.perm : undefined;
         if (at === 'p1' || at === 'p2') toPlayer(at);
         else if (walker) toPerm(walker);
-      } else if (t === 'opponent' || t === 'eachOpponent' || t === 'eachPlayer' || t === 'you' || t === 'triggerPlayer' || t === 'controllerOf0' || t === 'controllerOf1' || t === 'controllerOfSubject' || t === 'defender') {
+      } else if (t === 'opponent' || t === 'eachOpponent' || t === 'eachPlayer' || t === 'you' || t === 'triggerPlayer' || t === 'controllerOf0' || t === 'controllerOf1' || t === 'controllerOfSubject' || t === 'defender' || t === 'hostPlayer') {
         resolvePlayerTargets(state, ctx, t).forEach(toPlayer);
       } else {
         resolvePermanentTargets(state, ctx, t === 'eachCreature' ? 'allCreatures' : t).forEach(toPerm);

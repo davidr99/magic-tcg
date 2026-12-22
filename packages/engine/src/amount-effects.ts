@@ -90,6 +90,7 @@ export function applyAmountEffect(state: GameState, ctx: EffectCtx, e: Effect, e
   switch (e.kind) {
     case 'takeControl': case 'ownersControl': case 'exchangeControl': case 'whileHeld': case 'goad': case 'phaseOut': case 'phaseSwap': case 'extraPhases':
     case 'skipNext': case 'winGame': case 'lifeSwap': case 'becomeBlocked': case 'moveAttachment': case 'mustBlockIt': case 'tapAnyNumber': case 'doubleSize': case 'changeWhile': case 'swapSizes': case 'tapSwap': case 'suspectIt':
+    case 'swapSides': case 'startingLife':
       applyRulesEffect(state, ctx, e, events, run);
       break;
     case 'doubleCounters':

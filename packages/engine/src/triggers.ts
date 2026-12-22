@@ -391,7 +391,7 @@ export function caresAbout(state: GameState, on: TriggerEvent, player: PlayerId)
   const cares = (t: TriggerDef, controller: PlayerId): boolean => {
     if (t.on !== on) return false;
     const want = t.player ?? 'you';
-    return !PLAYER_EVENTS.includes(on) || want === 'any' || want === 'host' || (player === controller) === (want === 'you');
+    return !PLAYER_EVENTS.includes(on) || want === 'any' || want === 'host' || want === 'rival' || (player === controller) === (want === 'you');
   };
   return (['p1', 'p2'] as const).some((p) => abilityHolders(state, p).some((x) => defOf(state, x.id).triggers?.some((t) => cares(t, x.controller)))
     || state.players[p].graveyard.some((id) => defOf(state, id).triggers?.some((t) => t.zone && cares(t, p))));
