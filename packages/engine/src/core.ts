@@ -11,6 +11,7 @@ import { checkMore, counterKeywords, evalMore, extraPermMatch, objectId } from '
 import { abilityFits, manaSwaps, r2PermMatch, swapMana } from './r2-amounts.js';
 import { keepsKeyword, lastDef } from './layers.js';
 import { hasRule, targetAllowed } from './rules.js';
+import { barredFromAttack, bindRefs, blockerOf, hostPlayer, playerProtected, rulesPermMatch } from './r2-rules.js';
 
 export const ENGINE_VERSION = '1.0.0';
 export const DECK_SIZE = 60;
@@ -206,6 +207,7 @@ export function cardInZoneMatches(def: CardDef, q: Query): boolean {
   if (q.any && !q.any.some((x) => cardInZoneMatches(def, x))) return false;
   if (q.kin) return false;
   if ((q.sizemin !== undefined || q.sizemax !== undefined) && !within((def.power ?? 0) + (def.toughness ?? 0), q.sizemin, q.sizemax)) return false;
+  if ((q.or && !q.or.some((x) => cardInZoneMatches(def, x))) || (q.not && cardInZoneMatches(def, q.not))) return false;
   if (limitsOff(def, q)) return true;
   if (q.k && !def.keywords.includes(q.k)) return false;
   if (q.nk && def.keywords.includes(q.nk)) return false;
@@ -235,12 +237,13 @@ export function permMatches(state: GameState, perm: Permanent, q: Query, player:
   if (q.cnt && perm.plus1Counters === 0 && !perm.stunned && !Object.values(perm.counters ?? {}).some((n) => n > 0)) return false;
   if (q.hurt && !state.turnFacts?.hurtBy?.[perm.id]) return false;
   if (q.ent && perm.enteredTurn !== state.turn) return false;
-  if (q.opposing && (!sourceId || !state.combat || (state.combat.blocks[perm.id] !== sourceId && state.combat.blocks[sourceId] !== perm.id))) return false;
+  if (q.opposing && (!sourceId || !state.combat || !Object.entries(state.combat.blocks).some(([b, a]) => (a === sourceId && blockerOf(b) === perm.id) || (a === perm.id && blockerOf(b) === sourceId)))) return false;
   if (!extraPermMatch(state, perm, q) || !r2PermMatch(state, perm, q, player, sourceId, printed)) return false;
+  if ((q.or || q.not || q.rel || q.auraBy || q.ptEq || q.tall || q.cmpA || q.extreme || q.atPl || q.lastAtk !== undefined || q.commonCol || q.sameHost || q.blkd !== undefined || q.solo !== undefined || q.goad || q.foughtNow || q.ctlHost !== undefined) && !rulesPermMatch(state, perm, q, player, sourceId, printed)) return false;
   if (q.att && perm.attachedTo !== sourceId) return false;
   if ((q.ench !== undefined || q.eqp !== undefined || q.anyctr !== undefined || q.mod !== undefined) && !stateMatches(state, perm, q)) return false;
   if (q.fd !== undefined && !!perm.faceDown !== q.fd) return false;
-  if (q.unb && !(blocksDone(state, player) && state.combat!.attackers.includes(perm.id) && !Object.values(state.combat!.blocks).includes(perm.id))) return false;
+  if (q.unb && !(blocksDone(state, player) && state.combat!.attackers.includes(perm.id) && !Object.values(state.combat!.blocks).includes(perm.id) && !state.combat!.forced?.includes(perm.id))) return false;
   const atk = !!state.combat?.attackers.includes(perm.id);
   const blk = !!state.combat && Object.prototype.hasOwnProperty.call(state.combat.blocks, perm.id);
   if ((q.atk === false && atk) || (q.blk === false && blk)) return false;
@@ -331,7 +334,7 @@ function sourcePerm(state: GameState, ctx: Partial<EffectCtx>): Permanent | unde
 export function evalAmt(state: GameState, a: Amt | undefined, ctx: Partial<EffectCtx> & { controller: PlayerId }, printed = false): number {
   if (!a) return 1;
   switch (a.n) {
-    case 'count': return countMatching(state, a.q, a.whose ? ctx.subjectPlayer ?? ctx.controller : ctx.controller, ctx.sourceId, printed, ctx.card);
+    case 'count': return countMatching(state, bindRefs(a.q, ctx), a.whose ? ctx.subjectPlayer ?? ctx.controller : ctx.controller, ctx.sourceId, printed, ctx.card);
     case 'named': { const src = sourcePerm(state, ctx); return src ? namedCounters(state, src, a.name) : 0; }
     case 'x': return ctx.x ?? sourcePerm(state, ctx)?.x ?? 0;
     case 'event': return ctx.amount ?? 0;
@@ -396,6 +399,7 @@ function playerOf(state: GameState, ctx: Partial<EffectCtx> & { controller: Play
     case 'controllerOf0': return infoAbout(state, ctx, ctx.targets?.[0])?.controller;
     case 'controllerOf1': return infoAbout(state, ctx, ctx.targets?.[1])?.controller;
     case 'controllerOfSubject': return infoAbout(state, ctx, ctx.subject)?.controller;
+    case 'hostPlayer': return hostPlayer(state, ctx.sourceId);
     default: return undefined;
   }
 }
@@ -493,12 +497,13 @@ export function perContext<T extends { sourceId?: string }>(to: string, per: Amt
 }
 
 // While something only reads the state, what each permanent gets from the others is worked out once.
-let read: { state: GameState; bonus: Map<Permanent, StaticBonus>; keywords: Map<Permanent, Set<Keyword>>; sources: { source: Permanent; list: StaticEffect[] }[] | null } | null = null;
+// Kept apart by how deep the reading is, as the printed values decide from the second level on.
+let read: { state: GameState; bonus: Map<Permanent, StaticBonus>[]; keywords: Map<Permanent, Set<Keyword>>[]; sources: { source: Permanent; list: StaticEffect[] }[] | null } | null = null;
 /** Runs `fn`, which must not change `state` in any way. */
 export function reading<T>(state: GameState, fn: () => T): T {
   if (read?.state === state) return fn();
   const outer = read;
-  read = { state, bonus: new Map(), keywords: new Map(), sources: null };
+  read = { state, bonus: [], keywords: [], sources: null };
   try { return fn(); } finally { read = outer; }
 }
 /** Everything on the battlefield (or in a command zone) with static abilities. */
@@ -516,15 +521,18 @@ function staticSources(state: GameState): { source: Permanent; list: StaticEffec
 
 /** Bonuses granted to `perm` by auras and anthem-style static abilities on the battlefield. */
 export function staticBonuses(state: GameState, perm: Permanent): StaticBonus {
-  if (read?.state !== state || nested) return freshBonuses(state, perm);
-  let out = read.bonus.get(perm);
-  if (!out) read.bonus.set(perm, out = freshBonuses(state, perm));
+  if (read?.state !== state) return freshBonuses(state, perm);
+  const kept = read.bonus[nested] ??= new Map();
+  let out = kept.get(perm);
+  if (!out) kept.set(perm, out = freshBonuses(state, perm));
   return out;
 }
 function freshBonuses(state: GameState, perm: Permanent): StaticBonus {
   const out: StaticBonus = { power: 0, toughness: 0, keywords: [], cantAttackOrBlock: false };
   const def = defOf(state, perm.id);
   const add = (keywords: Keyword[], source: Permanent): void => {
+    // "Goaded" is about the player whose permanent says so.
+    if (keywords.includes('goaded:you')) keywords = keywords.map((k) => (k === 'goaded:you' ? (`goaded:${source.controller}` as Keyword) : k));
     if (def.lostAt === undefined && !def.lost) out.keywords.push(...keywords);
     else for (const k of keywords) if (keepsKeyword(def, k, source.stamp ?? 0)) out.keywords.push(k);
   };
@@ -594,9 +602,10 @@ function rawToughness(state: GameState, perm: Permanent, def: CardDef): number {
 }
 
 export function keywordsOf(state: GameState, perm: Permanent): ReadonlySet<Keyword> {
-  if (read?.state !== state || nested) return freshKeywords(state, perm);
-  let out = read.keywords.get(perm);
-  if (!out) read.keywords.set(perm, out = freshKeywords(state, perm));
+  if (read?.state !== state) return freshKeywords(state, perm);
+  const kept = read.keywords[nested] ??= new Map();
+  let out = kept.get(perm);
+  if (!out) kept.set(perm, out = freshKeywords(state, perm));
   return out;
 }
 function freshKeywords(state: GameState, perm: Permanent): Set<Keyword> {
@@ -627,7 +636,7 @@ export function canAttackNow(state: GameState, perm: Permanent): boolean {
   const bonus = staticBonuses(state, perm);
   if (bonus.cantAttackOrBlock) return false;
   if (perm.summoningSick && !kws.has('haste')) return false;
-  return true;
+  return !barredFromAttack(state, perm);
 }
 
 export function canBlockNow(state: GameState, perm: Permanent): boolean {
@@ -867,11 +876,16 @@ export function permMatchesKind(state: GameState, perm: Permanent, kind: TargetK
 
 /** Legal targets for `kind` from `player`'s point of view, in deterministic order. */
 export function targetCandidates(state: GameState, player: PlayerId, kind: TargetKind, sourceId?: string, colors: readonly Color[] = [], from?: CardDef): string[] {
+  return reading(state, () => candidatesNow(state, player, kind, sourceId, colors, from));
+}
+function candidatesNow(state: GameState, player: PlayerId, kind: TargetKind, sourceId: string | undefined, colors: readonly Color[], from: CardDef | undefined): string[] {
   const opp = opponentOf(player);
   const out: string[] = [];
   const source = from ?? (sourceId && state.cardOf[sourceId] ? lastDef(state, sourceId) : undefined);
-  const canTargetPerm = (perm: Permanent): boolean => targetAllowed(keywordsOf(state, perm), perm.controller === player, colors, source);
-  const players = [player, opp].filter((p) => !hasRule(state, p, 'shroud') && (p === player || !hasRule(state, p, 'hexproof')));
+  // Spells are cast and checked without a source; what a permanent card aims at as it enters is an ability's target.
+  const spell = !sourceId && (!from || from.cardTypes.some((t) => t === 'instant' || t === 'sorcery' || t === 'enchantment'));
+  const canTargetPerm = (perm: Permanent): boolean => { const kws = keywordsOf(state, perm); return !(spell && kws.has('noSpells')) && targetAllowed(kws, perm.controller === player, colors, source); };
+  const players = [player, opp].filter((p) => !hasRule(state, p, 'shroud') && (p === player || !hasRule(state, p, 'hexproof')) && !playerProtected(state, p, source, player));
   const permKinds: TargetKind[] = [
     'anyTarget', 'creature', 'creatureYouControl', 'opponentCreature', 'otherCreature',
     'nonblackCreature', 'nonartifactCreature', 'nonartifactNonblackCreature',
@@ -892,7 +906,7 @@ export function targetCandidates(state: GameState, player: PlayerId, kind: Targe
     if (q.z === 'stack') {
       for (const item of state.stack) {
         if (q.ab && item.kind === 'ability') { if (abilityFits(state, item, q, player)) out.push(item.id); continue; }
-        if (item.kind !== 'spell' || (q.solo && item.targets.filter(Boolean).length !== 1) || (q.ab && q.ab !== 'also') || (q.ctl === 'you' && item.controller !== player) || (q.ctl === 'opp' && item.controller === player)) continue;
+        if (item.kind !== 'spell' || (q.single && item.targets.filter(Boolean).length !== 1) || (q.ab && q.ab !== 'also') || (q.ctl === 'you' && item.controller !== player) || (q.ctl === 'opp' && item.controller === player)) continue;
         if (cardInZoneMatches(defOf(state, item.card), q)) out.push(item.id);
       }
     } else if (q.z === 'gy') {

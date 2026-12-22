@@ -13,6 +13,7 @@ import { castWays, craftMaterials, faceDef, hasCastFaces, isSpecialAction, landF
 import { countersOn } from './amounts.js';
 import { bindX, slotOpen, splitSecond, tied } from './r2-amounts.js';
 import { blockCap, blockFloor, paramBlockReason } from './blocking.js';
+import { canSacrifice, looseKind, blockersError, bindRefs, attackersError, barredFromAttack, blockerOf, sameBlockerError, trimAttackers } from './r2-rules.js';
 import { attackTax, castForbidden, castWithFlash, hasRule, paramQuery, paramsOf } from './rules.js';
 
 /** All target kinds a card's cast action must satisfy (spell targets plus ETB targets, in order). */
@@ -33,16 +34,18 @@ export function targetCombos(
   state: GameState, player: PlayerId, asked: TargetKind[], sourceId?: string, optional?: readonly boolean[], colors: readonly Color[] = [], from?: CardDef, x?: number,
 ): string[][] {
   const kinds = bindX(asked, x);
-  return kinds ? reading(state, () => combosFor(state, player, kinds, sourceId, optional, colors, from)) : [];
+  return kinds ? reading(state, () => combosFor(state, player, kinds, sourceId, optional, colors, from, x)) : [];
 }
 
 function combosFor(
-  state: GameState, player: PlayerId, kinds: TargetKind[], sourceId?: string, optional?: readonly boolean[], colors: readonly Color[] = [], from?: CardDef,
+  state: GameState, player: PlayerId, kinds: TargetKind[], sourceId?: string, optional?: readonly boolean[], colors: readonly Color[] = [], from?: CardDef, x?: number,
 ): string[][] {
   if (kinds.length === 0) return [[]];
   // An optional slot (an enters-the-battlefield trigger's target) with no legal choice is left empty ('').
+  // A slot may depend on what an earlier one chose ("target creature that player controls").
+  const bound = kinds.map((k) => k.includes('"@chosen') || (x !== undefined && k.includes('"xv"')));
   const lists = kinds.map((k, i) => {
-    const l = slotOpen(state, player, k, sourceId) ? targetCandidates(state, player, k, sourceId, colors, from) : [];
+    const l = slotOpen(state, player, k, sourceId) ? targetCandidates(state, player, bound[i] ? looseKind(k) : k, sourceId, colors, from) : [];
     const q = isQuery(k) ? parseQuery(k) : null;
     if (q?.opt) return [...l, ''];
     return l.length === 0 && optional?.[i] ? [''] : l;
@@ -71,6 +74,7 @@ function combosFor(
       if (differ[i] && id !== '' && chosen.includes(id)) continue;
       if (ordered && same[i] && id !== '' && i > 0 && lists[i]!.indexOf(id) < lists[i - 1]!.indexOf(chosen[i - 1]!)) continue;
       if (ties[i] && i > 0 && !tied(state, kinds[i]!, chosen[0]!, id)) continue;
+      if (bound[i] && id !== '' && !targetCandidates(state, player, bindRefs(kinds[i]!, { targets: chosen, ...(x !== undefined ? { x } : {}) }), sourceId, colors, from).includes(id)) continue;
       if (single[i] && id !== '' && i > 0 && state.players.p1.graveyard.includes(id) !== state.players.p1.graveyard.includes(chosen[0]!)) continue;
       // Leaving out an earlier optional target instead of a later one is the same choice.
       if (differ[i] && id !== '' && i > 0 && chosen[i - 1] === '') continue;
@@ -201,7 +205,8 @@ export function costChoices(state: GameState, player: PlayerId, cost: AbilityCos
   }
   if (cost?.craft) return { ids: craftMaterials(state, player, cost.craft, card), count: 1, zone: 'battlefield', prompt: 'Exile one of these to craft (choose none to cancel).' };
   if (cost?.sac) {
-    const ids = permsMatching(state, cost.sac.q, player, card).filter((x) => x.controller === player).map((x) => x.id);
+    const { q } = cost.sac;
+    const ids = reading(state, () => permsMatching(state, q, player, card).filter((x) => x.controller === player && canSacrifice(state, x)).map((x) => x.id));
     return { ids, count: cost.sac.count, zone: 'battlefield', prompt: `Sacrifice ${cost.sac.count === 1 ? 'a permanent' : `${cost.sac.count} permanents`} to pay the cost (choose none to cancel).` };
   }
   if (cost?.tapOther) {
@@ -416,6 +421,8 @@ export function activationBlockReason(state: GameState, player: PlayerId, permId
   if (cost.mana && abilityCosts(state, player, permId, ability).length === 0) return `Not enough mana (needs ${cost.mana})`;
   const kinds = abilityTargetKinds(ability);
   if (kinds.length > 0 && targetCombos(state, player, kinds, permId, undefined, def.colors).length === 0) return 'No legal targets';
+  if (kinds.some((k) => k.includes('"xv"')) && !abilityCosts(state, player, permId, ability).some(({ x }) => targetCombos(state, player, kinds, permId, undefined, def.colors, undefined, x).length > 0)) return 'No legal targets';
+  if (cost.sacrifice && !cost.exileHere && canSacrifice(state, findPermanent(state, permId)?.perm ?? null) === false) return 'That permanent cannot be sacrificed';
   return null;
 }
 
@@ -515,6 +522,7 @@ export function possibleAttackers(state: GameState, player: PlayerId): string[] 
 export function blockerBlockReason(state: GameState, blockerId: string, attackerId: string): string | null {
   const combat = state.combat;
   if (!combat) return 'There is no combat';
+  blockerId = blockerOf(blockerId);
   const defender = opponentOf(state.activePlayer);
   const blockerFound = findPermanent(state, blockerId);
   if (!blockerFound || blockerFound.perm.controller !== defender) return 'You do not control that blocker';
@@ -563,6 +571,9 @@ export function evasionReason(state: GameState, attacker: Permanent, blocker: Pe
       return `That attacker has ${kw}`;
     }
   }
+  for (const q of paramsOf(a, 'walk')) {
+    if (state.players[blocker.controller].battlefield.some((x) => defOf(state, x.id).cardTypes.includes('land') && cardInZoneMatches(defOf(state, x.id), paramQuery(q)))) return 'That attacker has landwalk';
+  }
   return null;
 }
 
@@ -571,10 +582,12 @@ export function requiredAttackers(state: GameState, player: PlayerId): string[] 
   // Nobody has to pay to attack.
   if (attackTax(state, player, 1) > 0) return [];
   const able = possibleAttackers(state, player);
-  return able.filter((id) => {
+  const need = able.filter((id) => {
     const kws = keywordsOf(state, findPermanent(state, id)!.perm);
-    return kws.has('mustAttack') && !(kws.has('cantAttackAlone') && able.length === 1);
+    return kws.has('mustAttack') && !(kws.has('cantAttackAlone') && able.length === 1) && attackTax(state, player, 1, [id]) === 0 && attackTax(state, player, 1, [id], true) === 0 && !barredFromAttack(state, findPermanent(state, id)!.perm, null);
   });
+  // As many as may attack together.
+  return need.length > 1 ? trimAttackers(state, player, need, need) : need;
 }
 
 /** True if the defending player has any legal block available. */
@@ -591,6 +604,14 @@ export function hasPossibleBlockers(state: GameState, defender: PlayerId): boole
     if (eligible.length >= need) return true;
   }
   return false;
+}
+
+/** Does a creature that has to attack stay behind though it could join (or, when only some may attack, take the place of) the others? */
+function requiredUnmet(state: GameState, player: PlayerId, attacking: ReadonlySet<string>): boolean {
+  const need = requiredAttackers(state, player);
+  if (need.every((id) => attacking.has(id))) return false;
+  const must = (id: string): boolean => hasKeyword(state, findPermanent(state, id)!.perm, 'mustAttack');
+  return [...attacking].filter(must).length < need.length;
 }
 
 export function validateDeclareAttackers(state: GameState, player: PlayerId, attackers: string[], targets?: Record<string, string>): string | null {
@@ -613,9 +634,12 @@ export function validateDeclareAttackers(state: GameState, player: PlayerId, att
       return 'That creature cannot attack';
     }
   }
-  const tax = attackTax(state, player, attackers.length);
+  const together = attackersError(state, player, attackers, targets);
+  if (together) return together;
+  if (attackTax(state, player, attackers.length, attackers, true) > state.players[player].life) return 'You do not have enough life to attack with that many creatures';
+  const tax = attackTax(state, player, attackers.length, attackers);
   if (tax > 0 && !canPayMana(state, player, `{${tax}}`)) return `Attacking with these creatures costs {${tax}}`;
-  if (requiredAttackers(state, player).some((id) => !seen.has(id))) return 'A creature that attacks each combat if able must attack';
+  if (requiredUnmet(state, player, seen)) return 'A creature that attacks each combat if able must attack';
   if (attackers.length === 1 && hasKeyword(state, findPermanent(state, attackers[0]!)!.perm, 'cantAttackAlone')) return "That creature can't attack alone";
   return attackTargetsError(state, player, attackers, targets);
 }
@@ -646,8 +670,12 @@ export function validateDeclareBlockers(state: GameState, player: PlayerId, bloc
     const least = blockFloor(state, attacker);
     if (n > 0 && n < least) return hasKeyword(state, attacker, 'menace') && least === 2 ? 'A creature with menace can only be blocked by two or more creatures' : `That attacker can only be blocked by ${least} or more creatures`;
   }
-  const ids = Object.keys(blocks);
+  const twice = sameBlockerError(state, blocks);
+  if (twice) return twice;
+  const ids = [...new Set(Object.keys(blocks).map(blockerOf))];
   if (ids.length === 1 && hasKeyword(state, findPermanent(state, ids[0]!)!.perm, 'cantBlockAlone')) return "That creature can't block alone";
+  const together = blockersError(state, player, blocks, ids);
+  if (together) return together;
   if (requiredBlocks(state, player, blocks)) return 'A creature must block if able';
   return null;
 }

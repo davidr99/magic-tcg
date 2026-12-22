@@ -63,7 +63,7 @@ export function makeStatics(c) {
   function sourceList(prefix, s) {
     // "red spells or abilities from red sources", "abilities", "nongreen spells or abilities from nongreen sources".
     let m;
-    if (s === 'spells') return [param(prefix, {})].filter(() => false);
+    if (s === 'spells') return prefix === 'shroudfrom' ? ['noSpells'] : null;
     if ((m = s.match(/^(non)?(white|blue|black|red|green) spells(?: or abilities from (non)?(white|blue|black|red|green) sources)?$/)) && m[4] === m[2] && m[1] === m[3]) return [param(prefix, m[1] ? { nc: [COLORS[m[2]]] } : { c: [COLORS[m[2]]] })];
     if ((m = s.match(/^spells or abilities from (.+) sources$/))) { const q = COLORS[m[1]] ? { c: [COLORS[m[1]]] } : m[1] === 'artifact' ? { t: ['artifact'] } : null; return q && [param(prefix, q)]; }
     return null;
@@ -257,15 +257,15 @@ export function makeStatics(c) {
   function restriction(s) {
     let m;
     if (FLAGS[s]) return FLAGS[s];
-    if ((m = s.match(/^can't be blocked by (.+)$/))) { const q = c.noun(m[1]); return q ? [param('notBy', q)] : null; }
+    if ((m = s.match(/^can't be blocked by (.+)$/))) { const q = c.noun(m[1]); return q ? [param('notBy', q)] : c.rules.restriction(s); }
     if ((m = s.match(/^can't be blocked except by (.+)$/))) {
-      if (m[1] === 'creatures with flying or reach') return null;
-      const q = c.noun(m[1].replace(/^(?:creatures )?with /, 'creatures with ').replace(/ and\/or /, ' or ')); return q ? [param('onlyBy', q)] : null;
+      if (m[1] === 'creatures with flying or reach') return c.rules.restriction(s);
+      const q = c.noun(m[1].replace(/^(?:creatures )?with /, 'creatures with ').replace(/ and\/or /, ' or ')); return q ? [param('onlyBy', q)] : c.rules.restriction(s);
     }
     if ((m = s.match(/^can't block (.+)$/)) && !/ unless | if /.test(s)) { const q = c.noun(m[1]); return q ? [param('cantBlock', q)] : null; }
-    if ((m = s.match(/^can block only (.+)$/))) return null;
-    if ((m = s.match(/^can't be the target of (.+)$/))) return sourceList('shroudfrom', m[1]);
-    return null;
+    if ((m = s.match(/^can block only (.+)$/))) return c.rules.restriction(s);
+    if ((m = s.match(/^can't be the target of (.+)$/))) return sourceList('shroudfrom', m[1]) ?? c.rules.restriction(s);
+    return c.rules.restriction(s);
   }
 
   const ROLE = `(?:enchanted|equipped) (?:creature|permanent|land|artifact|equipment|vehicle|forest|plains|island|swamp|mountain)`;
@@ -356,6 +356,7 @@ export function makeStatics(c) {
     if ((m = s.match(/^can't have or gain (.+)$/))) { const keywords = c.keywordList(m[1]); if (keywords) return change({ lose: keywords, forever: true }); }
     if (/^(?:isn't|aren't) (?:a )?creatures?$/.test(s)) return change({ notTypes: ['creature'] });
     if ((m = s.match(/^(?:is|are) (.+)$/))) { const b = becoming(m[1]); if (b) return change(b); }
+    { const more = c.rules.verbs(s, base); if (more) return more; }
     for (const sep of [', and ', ' and ', ', ']) {
       for (let at = s.indexOf(sep); at > 0; at = s.indexOf(sep, at + 1)) {
         const left = verbs(s.slice(0, at), said, base, had);
@@ -380,6 +381,7 @@ export function makeStatics(c) {
     let cond;
     const also = (x) => { if (!x || DURATION.test(JSON.stringify(x))) return false; cond = cond ? { k: 'and', all: [cond, x] } : x; return true; };
     if ((m = s.match(/^during your turn, (.+)$/))) { also({ k: 'yourTurn' }); s = m[1]; } else if ((m = s.match(/^during turns other than yours, (.+)$/))) { also({ k: 'not', c: { k: 'yourTurn' } }); s = m[1]; }
+    const itsOwn = /^as long as it(?:'?s)?\b/.test(s);
     if ((m = s.match(/^as long as (.+)$/))) {
       let hit = false;
       for (let at = m[1].indexOf(', '); at > 0 && !hit; at = m[1].indexOf(', ', at + 1)) {
@@ -389,6 +391,8 @@ export function makeStatics(c) {
       if (!hit) return null;
     }
     const whole = body(s, said, base);
+    // "As long as it's legendary, it gets ...", said of the equipped creature.
+    if (whole && itsOwn && whole.every((x) => x.to === 'attached')) cond = JSON.parse(JSON.stringify(cond).replaceAll('"k":"self"', '"k":"host"'));
     if (whole) return withCond(whole, cond);
     for (const [re, neg] of [[/^(.+) as long as (.+)$/, false], [/^(.+) unless (.+)$/, true], [/^(.+? untap during .+?) if (.+)$/, false]]) {
       if (!(m = s.match(re))) continue;
@@ -396,7 +400,7 @@ export function makeStatics(c) {
       const x = c.condition(m[2], {});
       if (!x || !(/^(?:~|enchanted|equipped)/.test(m[1]) || !/^(?:it|~)\b/.test(m[2]))) return null;
       // "It" is the subject of the sentence, not always this permanent.
-      const cx = subj === 'attached' && /^it\b/.test(m[2]) ? JSON.parse(JSON.stringify(x).replaceAll('"k":"self"', '"k":"host"')) : x;
+      const cx = subj === 'attached' && /^its?\b/.test(m[2]) ? JSON.parse(JSON.stringify(x).replaceAll('"k":"self"', '"k":"host"')) : x;
       if (subj === 'attached' && /^it\b/.test(m[2]) && cx.k !== 'host') return null;
       if (!also(neg ? { k: 'not', c: cx } : cx)) return null;
       const b = body(m[1], said, base);
@@ -408,10 +412,13 @@ export function makeStatics(c) {
 
   /** Subject and verbs, a rule for players, or a replacement effect. */
   function body(s, said, base) {
-    const known = rule(s) ?? replacement(s, base);
+    const known = rule(s) ?? replacement(s, base) ?? c.rules.rule(s, base);
     if (known) return known;
     const pumped = c.statics(s, base);
-    if (pumped && !said.length) return pumped;
+    if (pumped && !said.length) {
+      if (pumped[0]?.to === 'attached' || pumped[0]?.to === 'self') base.last ??= pumped[0].to;
+      return pumped;
+    }
     // Try each point where the subject may end.
     for (const v of s.matchAll(/ (?=(?:gets?|has|have|loses?|is|are|isn't|aren't|can|can't|doesn't|don't|attacks?|blocks?|must|assigns?) )/g)) {
       const to = subject(s.slice(0, v.index), base);
@@ -760,5 +767,5 @@ export function makeStatics(c) {
     return (!text.includes('$color') || has('color')) && (!text.includes('$type') || has('type')) && (!text.includes('$land') || has('land'));
   }
 
-  return { quotes, noun, keyword, amount, each, condition, line, choice, temporary, follows, mana, sound, fixFrom, keywordAbility: (p) => keyword(p) ?? (/^~ can't /.test(p) ? null : null) };
+  return { quotes, noun, keyword, amount, each, condition, line, choice, temporary, follows, mana, sound, fixFrom, verbs, subject, sentences, becoming, being, victims, keywordAbility: (p) => keyword(p) ?? (/^~ can't /.test(p) ? null : null) };
 }

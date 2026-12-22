@@ -166,10 +166,22 @@ export function describeEvent(e: GameEvent, ctx: LogCtx): { text: string; kind: 
     case 'blocked': {
       const entries = Object.entries(e.blocks);
       if (entries.length === 0) return null;
-      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'block')}: ${entries.map(([b, a]) => `${permName(ctx, b)} blocks ${permName(ctx, a)}`).join('; ')}.`, kind: 'attack' };
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'block')}: ${entries.map(([b, a]) => `${permName(ctx, b.split('+')[0]!)} blocks ${permName(ctx, a)}`).join('; ')}.`, kind: 'attack' };
     }
     case 'transformed':
       return { text: `${ctx.permNames.get(e.permanentId) ?? 'A permanent'} transforms into ${cardName(e.card)}.`, kind: 'play' };
+    case 'permanentPhased':
+      return { text: `${ctx.permNames.get(e.permanentId) ?? 'A permanent'} phases ${e.out ? 'out' : 'in'}.`, kind: 'neutral' };
+    case 'becameBlocked':
+      return { text: `${permName(ctx, e.permanentId)} becomes blocked.`, kind: 'attack' };
+    case 'phaseSkipped':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'skip')} ${{ untap: 'an untap step', turn: 'a turn', combat: 'a combat phase', combats: 'the combat phases of a turn' }[e.what]}.`, kind: 'neutral' };
+    case 'goaded':
+      return { text: `${permName(ctx, e.permanentId)} is goaded.`, kind: 'neutral' };
+    case 'exerted':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'exert')} ${permName(ctx, e.permanentId)}.`, kind: 'attack' };
+    case 'lifeSwapped':
+      return { text: 'Life totals are exchanged.', kind: 'neutral' };
     case 'dayChanged':
       return { text: `It becomes ${e.to}.`, kind: 'neutral' };
     case 'countReached':

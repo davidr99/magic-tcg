@@ -477,7 +477,7 @@ export function makeMore(h, k) {
     // Spells and abilities on the stack.
     if ((m = s.match(/^(?:you may (choose new targets) for|change the target of) target (spell or ability|spell|activated ability|triggered ability|activated or triggered ability|instant or sorcery spell)( with a single target)?( an opponent controls| you control)?$/)) && !env.targets.length && (m[1] || m[3])) {
       const ab = /ability/.test(m[2]) ? (/spell/.test(m[2]) ? 'also' : / or /.test(m[2]) ? 'any' : m[2].split(' ')[0]) : null;
-      env.targets.push(query({ z: 'stack', ...(ab ? { ab } : {}), ...(/^instant/.test(m[2]) ? { t: ['instant', 'sorcery'] } : {}), ...(m[3] ? { solo: true } : {}), ...(m[4] ? { ctl: m[4] === ' you control' ? 'you' : 'opp' } : {}) }));
+      env.targets.push(query({ z: 'stack', ...(ab ? { ab } : {}), ...(/^instant/.test(m[2]) ? { t: ['instant', 'sorcery'] } : {}), ...(m[3] ? { single: true } : {}), ...(m[4] ? { ctl: m[4] === ' you control' ? 'you' : 'opp' } : {}) }));
       env.it = 'chosen0'; env.itKind = 'spell';
       return [{ kind: 'newTargets', target: 'chosen0', ...(m[1] ? {} : { must: true }) }];
     }

@@ -14,6 +14,7 @@ import { isCrime, momentOf, noteFacts } from './turn-facts.js';
 import { lastDef } from './layers.js';
 import { paramsOf } from './rules.js';
 import { dropWatchers, extraTimes, slotOpen, tied } from './r2-amounts.js';
+import { bindRefs, blockerOf, hostPlayer } from './r2-rules.js';
 
 /** How far each event list has been read. */
 const cursors = new WeakMap<GameEvent[], number>();
@@ -95,14 +96,16 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
       out.push({ on: 'youAttack', player: e.player, nth: e.attackers.length });
       return out;
     }
+    case 'exerted': return [{ on: 'exerts', subject: e.permanentId, player: e.player }];
     case 'blocked': {
-      const out: Occurrence[] = Object.keys(e.blocks).map((id) => ({ on: 'blocks', subject: id, player: e.player }));
+      const out: Occurrence[] = [...new Set(Object.keys(e.blocks).map(blockerOf))].map((id) => ({ on: 'blocks', subject: id, player: e.player }));
       for (const id of new Set(Object.values(e.blocks))) out.push({ on: 'becomesBlocked', subject: id, player: opponentOf(e.player) });
-      for (const [blocker, attacker] of Object.entries(e.blocks)) {
+      for (const [key, attacker] of Object.entries(e.blocks)) {
+        const blocker = blockerOf(key);
         out.push({ on: 'blocksCreature', subject: blocker, other: attacker, player: e.player });
         out.push({ on: 'blockedBy', subject: attacker, other: blocker, player: opponentOf(e.player) });
       }
-      for (const id of state.combat?.attackers ?? []) if (!Object.values(e.blocks).includes(id)) out.push({ on: 'unblocked', subject: id, player: opponentOf(e.player) });
+      for (const id of state.combat?.attackers ?? []) if (!Object.values(e.blocks).includes(id) && !state.combat?.forced?.includes(id)) out.push({ on: 'unblocked', subject: id, player: opponentOf(e.player) });
       if (out.length) out.push({ on: 'youBlocked', player: e.player });
       return out;
     }
@@ -200,6 +203,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
     case 'keywordAction': return [{ on: 'keywordAction', what: e.name, player: e.player, ...(e.permanentId ? { subject: e.permanentId } : {}), ...(e.other ? { other: e.other } : {}), ...(e.amount !== undefined ? { amount: e.amount } : {}) }];
     case 'coinFlipped': return e.won ? [{ on: 'coinWon', player: e.player }] : [];
     case 'spellCopied': return [{ on: 'cast', copied: true, subject: state.stack.find((x) => x.id === e.stackId)?.card, player: e.player, ...(state.cardDefs[e.card] ? { card: state.cardDefs[e.card]! } : {}) }];
+    case 'becameBlocked': return [{ on: 'becomesBlocked', subject: e.permanentId, player: e.player }];
     case 'turnedFaceUp': return [{ on: 'turnedUp', subject: e.permanentId, player: e.player }];
     default: return [];
   }
@@ -225,15 +229,16 @@ function matches(state: GameState, t: TriggerDef, source: Permanent, o: Occurren
   if (o.walker && !t.walkers) return false;
   if (o.copied && !t.copies) return false;
   if (t.atPlayer && o.subject && state.combat?.targets?.[o.subject]) return false;
+  if (t.atPlayer && t.on === 'youAttack' && state.combat && state.combat.attackers.every((id) => state.combat!.targets?.[id])) return false;
   if (t.attackers && ((o.nth ?? 0) < t.attackers.min || (o.nth ?? 0) > (t.attackers.max ?? Infinity))) return false;
   if (t.chapters && !t.chapters.includes(o.nth ?? 0)) return false;
   if (t.how && !o.how?.[t.how]) return false;
   if (t.on === 'playerDamaged' && ((t.noncombat && !o.noncombat) || (t.from && (o.by === source.controller) !== (t.from === 'you')))) return false;
   if (PLAYER_EVENTS.includes(t.on)) {
     const want = t.player ?? 'you';
-    if (want === 'host') {
-      const host = source.attachedTo ? findPermanent(state, source.attachedTo)?.perm : undefined;
-      if (host?.controller !== o.player) return false;
+    if (want === 'host' || want === 'rival') {
+      const host = hostPlayer(state, source.id);
+      if (!host || (host === o.player) !== (want === 'host')) return false;
     } else if (want !== 'any' && (o.player === source.controller) !== (want === 'you')) return false;
     if (CARD_EVENTS.includes(t.on) && t.who && isQuery(t.who)) return !!o.card && cardInZoneMatches(o.card, parseQuery(t.who));
     if (t.who === 'self') return false;
@@ -276,9 +281,9 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
     if (e.type === 'spellCast' || e.type === 'abilityActivated' || (e.type === 'stepChanged' && state.stack.length === 0)) delete state.chain;
     const occs = occurrences(state, events, i);
     if (occs.length === 0) continue;
-    if (e.type === 'stepChanged' && (e.step === 'end' || e.step === 'upkeep' || e.step === 'endCombat') && state.delayed?.length) {
+    if (e.type === 'stepChanged' && (e.step === 'end' || e.step === 'upkeep' || e.step === 'endCombat' || e.step === 'beginCombat') && state.delayed?.length) {
       const mine = (d: { controller: PlayerId }): boolean => d.controller === e.player;
-      const now = state.delayed.filter((d) => (e.step === 'upkeep' ? d.at === 'upkeep' || (d.at === 'yourUpkeep' && mine(d)) : e.step === 'endCombat' ? d.at === 'endCombat' : !d.at || (d.at === 'yourEnd' && mine(d))));
+      const now = state.delayed.filter((d) => (e.step === 'beginCombat' ? d.at === 'combat' : d.at === 'combat' ? false : e.step === 'upkeep' ? d.at === 'upkeep' || (d.at === 'yourUpkeep' && mine(d)) : e.step === 'endCombat' ? d.at === 'endCombat' : !d.at || (d.at === 'yourEnd' && mine(d)) || (d.at === 'nextTurnEnd' && mine(d) && state.turn > (d.turn ?? 0))));
       for (const d of now) queueDelayed(state, d);
       state.delayed = state.delayed.filter((d) => !now.includes(d));
     }
@@ -399,7 +404,7 @@ export function caresAbout(state: GameState, on: TriggerEvent, player: PlayerId)
   const cares = (t: TriggerDef, controller: PlayerId): boolean => {
     if (t.on !== on) return false;
     const want = t.player ?? 'you';
-    return !PLAYER_EVENTS.includes(on) || want === 'any' || want === 'host' || (player === controller) === (want === 'you');
+    return !PLAYER_EVENTS.includes(on) || want === 'any' || want === 'host' || want === 'rival' || (player === controller) === (want === 'you');
   };
   return (['p1', 'p2'] as const).some((p) => abilityHolders(state, p).some((x) => defOf(state, x.id).triggers?.some((t) => cares(t, x.controller)))
     || state.players[p].graveyard.some((id) => defOf(state, id).triggers?.some((t) => t.zone && cares(t, p))));
@@ -468,6 +473,7 @@ export function flushTriggers(state: GameState, events: GameEvent[]): boolean {
       return true;
     }
     if (t.chosen.length < t.targets.length) {
+      if (t.targets.some((k) => k.includes('"@'))) t.targets = t.targets.map((k, n) => (n === t.chosen.length ? bindRefs(k, { targets: t.chosen, subject: t.subject, subjectPlayer: t.subjectPlayer, mem: t.mem, paid: t.paid }) : k));
       const kind = t.targets[t.chosen.length]!;
       const ids = !slotOpen(state, t.controller, kind, t.source) ? [] : targetCandidates(state, t.controller, kind, t.source, colors).filter((id) => allowedNext(kind, t.chosen, id) && (!t.chosen[0] || tied(state, kind, t.chosen[0], id)));
       const upTo = t.upTo || (isQuery(kind) && parseQuery(kind).opt);

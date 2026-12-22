@@ -5,6 +5,7 @@ import { MARKERS, changeCounters, countersOn, putCounters } from './amounts.js';
 import { lastDef } from './layers.js';
 import { keywordEvent } from './r2-amounts.js';
 import { counterCount, graveyardOf } from './replace.js';
+import { applyRulesEffect, finishRulesChoice } from './r2-rules.js';
 import {
   copyToken, createToken, damagePermanent, damagePlayer, drawCards, moveSelectedFromHandToGraveyard, movePermToZone, payManaCost,
   putCardOntoBattlefield, refs, requestChoice, resolvePermanentTargets, resolvePlayerTargets,
@@ -88,6 +89,11 @@ export function applyAmountEffect(state: GameState, ctx: EffectCtx, e: Effect, e
     requestChoice(state, events, { ...opts, resume: { effect, ctx, remaining, after: run.after } });
   };
   switch (e.kind) {
+    case 'takeControl': case 'ownersControl': case 'exchangeControl': case 'whileHeld': case 'goad': case 'phaseOut': case 'phaseSwap': case 'extraPhases':
+    case 'skipNext': case 'winGame': case 'lifeSwap': case 'becomeBlocked': case 'moveAttachment': case 'mustBlockIt': case 'tapAnyNumber': case 'doubleSize': case 'changeWhile': case 'swapSizes': case 'tapSwap':
+    case 'swapSides': case 'startingLife':
+      applyRulesEffect(state, ctx, e, events, run);
+      break;
     case 'doubleCounters':
       for (const perm of targets(e.target)) {
         for (const [name, n] of e.name === 'any' ? bag(perm) : [[e.name ?? '+1', countersOn(perm, e.name ?? '+1')] as [string, number]]) putCounters(state, perm, name, n, events);
@@ -251,6 +257,7 @@ export function finishAmountChoice(state: GameState, pending: PendingChoice, ans
   const ctx = pending.resume.ctx;
   const chosen = answer.selected.map((id) => findPermanent(state, id)?.perm).filter((x): x is Permanent => !!x);
   switch (effect.kind) {
+    case 'rulesPick': finishRulesChoice(state, pending, answer.selected, events); break;
     case 'proliferate':
       for (const perm of chosen) for (const [name] of bag(perm)) putCounters(state, perm, name, 1, events);
       break;

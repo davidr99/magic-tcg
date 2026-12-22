@@ -20,9 +20,11 @@ export {
   possibleAttackers, requiredAttackers, evasionReason, hasPossibleBlockers, castVariants, spellParts, abilityCosts, costChoices, isManaAbility, leastUseful, castableCards, abilitySources, blockerBlockReason, validateDeclareAttackers as checkDeclareAttackers,
   validateDeclareBlockers as checkDeclareBlockers,
 } from './legal.js';
+export { someHaveToAttack } from './r2-rules.js';
 export { attackableWalkers, attackedBy, isWalker, loyaltyOf } from './walkers.js';
 export { castWays, faceDef, hasCastFaces, landFaces } from './multipart.js';
 export { completeBlocks, requiredBlocks } from './block-rules.js';
+export { blockerOf, blocksAllowed, sameBlockerError } from './r2-rules.js';
 export { nextRandom, seedToRng, shuffle } from './rng.js';
 export { blockCap, blockFloor, combatPower } from './blocking.js';
 export { CREATURE_TYPES } from './creature-types.js';

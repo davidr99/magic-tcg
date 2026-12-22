@@ -1,8 +1,10 @@
 // "Blocks if able", "must be blocked if able" and "all creatures able to block it do so".
-import type { GameState, PlayerId } from './types.js';
+import type { GameState, PlayerId, Query } from './types.js';
 import { blockCap, blockFloor } from './blocking.js';
-import { canBlockNow, findPermanent, keywordsOf } from './core.js';
+import { canBlockNow, findPermanent, keywordsOf, permMatches } from './core.js';
+import { paramsOf } from './rules.js';
 import { blockerBlockReason } from './legal.js';
+import { blockTaxOf, maxBlockers } from './r2-rules.js';
 
 type Blocks = Record<string, string>;
 
@@ -16,9 +18,11 @@ export function requiredBlocks(state: GameState, player: PlayerId, blocks: Block
     return perm ? [{ id, kws: keywordsOf(state, perm), least: blockFloor(state, perm), most: blockCap(state, perm) }] : [];
   });
   const mine = state.players[player].battlefield.filter((x) => canBlockNow(state, x)).map((perm) => ({ id: perm.id, kws: keywordsOf(state, perm), provokedBy: perm.provokedBy }));
-  const demands = attackers.some((a) => a.kws.has('lure') || a.kws.has('mustBeBlocked'))
+  // "All Walls able to block it do so" asks only some creatures.
+  const lures = (a: (typeof attackers)[number], b: string): boolean => a.kws.has('lure') || (paramsOf(a.kws, 'lureBy').length > 0 && paramsOf(a.kws, 'lureBy').some((p) => permMatches(state, findPermanent(state, b)!.perm, JSON.parse(p) as Query, player)));
+  const demands = attackers.some((a) => a.kws.has('lure') || paramsOf(a.kws, 'lureBy').length > 0 || a.kws.has('mustBeBlocked'))
     || mine.some((b) => b.kws.has('mustBlock') || (b.provokedBy && attackers.some((a) => a.id === b.provokedBy)));
-  if (!demands) return null;
+  if (!demands || Object.keys(blocks).length >= maxBlockers(state, player)) return null;
   const byId = new Map(attackers.map((a) => [a.id, a]));
   const count = (a: string): number => Object.values(blocks).filter((x) => x === a).length;
   const least = (a: (typeof attackers)[number]): number => a.least;
@@ -27,7 +31,7 @@ export function requiredBlocks(state: GameState, player: PlayerId, blocks: Block
   const busy = (b: (typeof mine)[number]): boolean => {
     const a = blocks[b.id] ? byId.get(blocks[b.id]!) : undefined;
     if (!a) return false;
-    return a.kws.has('lure') || b.provokedBy === a.id || b.kws.has('mustBlock') || (a.kws.has('mustBeBlocked') && count(a.id) <= least(a));
+    return lures(a, b.id) || b.provokedBy === a.id || b.kws.has('mustBlock') || (a.kws.has('mustBeBlocked') && count(a.id) <= least(a));
   };
   /** The extra blockers needed for `b` to block `a`, or null when that is impossible. */
   const join = (b: string, a: (typeof attackers)[number]): [string, string][] | null => {
@@ -43,9 +47,9 @@ export function requiredBlocks(state: GameState, player: PlayerId, blocks: Block
     return out;
   };
   for (const b of mine) {
-    if (busy(b)) continue;
+    if (busy(b) || blockTaxOf(state, player, { [b.id]: attackers[0]?.id ?? '' }, false) > 0 || blockTaxOf(state, player, { [b.id]: attackers[0]?.id ?? '' }, true) > 0) continue;
     const wanted = [
-      ...attackers.filter((a) => a.id === b.provokedBy), ...attackers.filter((a) => a.kws.has('lure')),
+      ...attackers.filter((a) => a.id === b.provokedBy), ...attackers.filter((a) => lures(a, b.id)),
       ...(b.kws.has('mustBlock') && !blocks[b.id] ? attackers : []),
       ...attackers.filter((a) => a.kws.has('mustBeBlocked') && count(a.id) === 0),
     ];

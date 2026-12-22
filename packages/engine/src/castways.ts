@@ -9,12 +9,13 @@ import {
   ALL_COLORS, addCosts, adjustCost, canPayMana, cardInZoneMatches, checkCond, costWithX, defOf, effectivePower, evalAmt, findPermanent, hasX, isInstantSpeed,
   manaSources, opponentOf, parseManaCost, parseQuery, permsMatching, planMana, reduceGeneric, targetCandidates,
 } from './core.js';
+import { canSacrifice } from './r2-rules.js';
 import { attachPermanent, loseLife, movePermToZone, payManaCost, putCardOntoBattlefield, requestChoice, sacrificePermanent, tapPerm } from './effects.js';
 import { putCounters } from './amounts.js';
 import { refreshDerived } from './layers.js';
 import { graveyardOf } from './replace.js';
 import { castForbidden, castWithFlash } from './rules.js';
-import { castVariants, inHandOrPlayable, modeSets, playSource, rebaseTargets, spellParts, targetCombos, type CastVariant, type PlaySource } from './legal.js';
+import { castVariants, hasPossibleBlockers, inHandOrPlayable, modeSets, playSource, rebaseTargets, spellParts, targetCombos, type CastVariant, type PlaySource } from './legal.js';
 import { shuffle } from './rng.js';
 import { collectTriggers, describeTarget, triggerWard } from './triggers.js';
 import { offeringLeft, splicedDef, splicedOn } from './r2-amounts.js';
@@ -95,7 +96,7 @@ function needsOf(state: GameState, player: PlayerId, card: string, costs: readon
   return merged.map((take): Need => {
     const inZone = (id: string): boolean => id !== card && [take.q, ...(take.or ? [take.or] : [])].some((q) => cardInZoneMatches(defOf(state, id), parseQuery(q)));
     const mine = (): string[] => [...new Set([take.q, ...(take.or ? [take.or] : [])].flatMap((q) => permsMatching(state, q, player, card)))]
-      .filter((p) => p.controller === player && !((take.do === 'tap' || take.do === 'harmonize') && p.tapped)).map((p) => p.id);
+      .filter((p) => p.controller === player && !((take.do === 'tap' || take.do === 'harmonize') && p.tapped) && !((take.do === 'sacrifice' || take.do === 'emerge') && !canSacrifice(state, p))).map((p) => p.id);
     const ids = take.from === 'hand' ? ps.hand.filter(inZone) : take.from === 'graveyard' ? ps.graveyard.filter(inZone)
       : take.from === 'battlefield' ? mine() : [...mine(), ...ps.hand.filter(inZone)];
     const open = take.power !== undefined || take.mv !== undefined;
@@ -823,8 +824,9 @@ export function wayCond(state: GameState, c: Extract<Cond, { k: 'used' | 'spent'
     case 'hitBy': { const hit = state.turnFacts?.hit?.[ctx.controller] ?? []; return hit.some((s) => s === '*' || c.st.includes(s)); }
     case 'during': {
       if (c.steps && !c.steps.includes(state.step)) return false;
-      const blocked = state.step === 'combatDamage' || state.step === 'endCombat' || (state.step === 'declareBlockers' && (!!state.combat?.blocksDeclared || state.priority === state.activePlayer));
-      return c.blocked === undefined || c.blocked === blocked;
+      if (c.blocked === undefined) return true;
+      const blocked = state.step === 'combatDamage' || state.step === 'endCombat' || (state.step === 'declareBlockers' && (!!state.combat?.blocksDeclared || state.priority === state.activePlayer || !hasPossibleBlockers(state, opponentOf(state.activePlayer))));
+      return c.blocked === blocked;
     }
     case 'attached': return !!src?.attachedTo;
     case 'blocksDone': return blocksDone(state, ctx.controller);

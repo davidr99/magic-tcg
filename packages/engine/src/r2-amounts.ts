@@ -20,7 +20,7 @@ import { hasRule, protectsFrom } from './rules.js';
 const PLAYERS = ['p1', 'p2'] as const;
 export const R2_EFFECTS = [
   'playMem', 'repeat', 'lifeBecomes', 'growOwn', 'attachTo', 'countUse', 'turnOver', 'chooseNumber',
-  'exploit', 'keywordDone', 'gainHonor', 'veil', 'pairUp', 'enlistTap', 'suspect', 'earthbend', 'empowerJace', 'combatMana', 'watchFor', 'airbend', 'phaseOut', 'dredgeDraw', 'endTurn', 'sacrificeAnyNumber',
+  'exploit', 'keywordDone', 'gainHonor', 'veil', 'pairUp', 'enlistTap', 'suspect', 'earthbend', 'empowerJace', 'combatMana', 'watchFor', 'airbend', 'dredgeDraw', 'endTurn', 'sacrificeAnyNumber',
   'chooseFromSide', 'keepSome',
   'asIf', 'setMe', 'encode', 'paradigm', 'castCopyOf', 'dropCopy', 'lookFaceDown', 'newTargets', 'timeTravel',
 ] as const;
@@ -352,9 +352,6 @@ export function runR2Effect(state: GameState, ctx: EffectCtx, e: R2Effect, remai
       if (any) keywordEvent(events, me, 'airbend');
       return [];
     }
-    case 'phaseOut':
-      for (const perm of targets(e.target)) phaseOut(state, perm);
-      return [];
     case 'dredgeDraw': {
       const p = e.id;
       const ways = dredgers(state, p);
@@ -728,61 +725,6 @@ export function dredgeDraws(state: GameState, p: PlayerId, count: number, step =
   return Array.from({ length: Math.min(count, 60) }, () => ({ kind: 'dredgeDraw', id: p, ...(step ? { step: true } : {}) }));
 }
 
-// ---------------------------------------------------------------------------
-// Phasing
-// ---------------------------------------------------------------------------
-
-/** Take a permanent (with everything attached to it) out of the game until its controller's next untap step. */
-export function phaseOut(state: GameState, perm: Permanent): void {
-  const group: Permanent[] = [];
-  const grab = (x: Permanent): void => {
-    if (group.includes(x)) return;
-    group.push(x);
-    for (const id of x.attachments) { const a = findPermanent(state, id)?.perm; if (a) grab(a); }
-  };
-  grab(perm);
-  const owner = perm.controller;
-  if (perm.attachedTo) {
-    // On its own it stays attached to the same object; that object no longer sees it.
-    const host = findPermanent(state, perm.attachedTo)?.perm;
-    if (host) host.attachments = host.attachments.filter((x) => x !== perm.id);
-  }
-  for (const x of group) {
-    const list = state.players[x.controller].battlefield;
-    list.splice(list.indexOf(x), 1);
-    if (state.combat) { state.combat.attackers = state.combat.attackers.filter((id) => id !== x.id); delete state.combat.blocks[x.id]; }
-  }
-  (state.players[owner].phased ??= []).push(...group.map((x) => ({ perm: x, with: perm.id })));
-  refreshDerived(state);
-}
-
-/** As the untap step begins: phased-out permanents return, and those with phasing phase out. */
-export function phasingStep(state: GameState, player: PlayerId): void {
-  const back = state.players[player].phased;
-  const leaving = state.players[player].battlefield.filter((x) => hasKeyword(state, x, 'phasing'));
-  if (!back && !leaving.length) return;
-  delete state.players[player].phased;
-  for (const x of leaving) if (findPermanent(state, x.id)) phaseOut(state, x);
-  for (const { perm } of back ?? []) {
-    if (perm.modifiers) { perm.modifiers = perm.modifiers.filter((m) => m.expires !== 'endOfTurn'); if (!perm.modifiers.length) delete perm.modifiers; }
-    delete perm.changes;
-    delete perm.regen;
-    delete perm.prevent;
-    perm.damage = 0;
-    delete perm.deathtouchDamage;
-    if (perm.controlReturnsTo) { perm.controller = perm.controlReturnsTo; delete perm.controlReturnsTo; }
-    if (perm.lasting?.until === 'endOfTurn') delete perm.lasting;
-    endAnimation(state, perm);
-    state.players[perm.controller].battlefield.push(perm);
-  }
-  for (const { perm } of back ?? []) if (perm.attachedTo) {
-    const host = findPermanent(state, perm.attachedTo)?.perm;
-    if (!host) delete perm.attachedTo;
-    else if (!host.attachments.includes(perm.id)) host.attachments.push(perm.id);
-  }
-  refreshDerived(state);
-}
-
 /** How much mana was spent on a spell, which may have left the stack. */
 export function manaOfSpell(state: GameState, card: string | undefined): number {
   const item = card ? state.stack.find((x) => x.kind === 'spell' && x.card === card) ?? state.goneSpells?.[card] : undefined;
@@ -924,7 +866,7 @@ export function abilityFits(state: GameState, item: StackItem, q: Query, player:
   if ((q.ctl === 'you' && item.controller !== player) || (q.ctl === 'opp' && item.controller === player)) return false;
   const activated = item.abilityIndex !== undefined;
   if (q.ab === 'loyalty') return activated && defOf(state, item.card).activated?.[item.abilityIndex!]?.cost.loyalty !== undefined;
-  if (q.solo && item.targets.filter(Boolean).length !== 1) return false;
+  if (q.single && item.targets.filter(Boolean).length !== 1) return false;
   if ((q.ab === 'activated' && !activated) || (q.ab === 'triggered' && activated)) return false;
   void state;
   return true;

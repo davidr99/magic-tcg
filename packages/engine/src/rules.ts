@@ -1,18 +1,21 @@
 // Static abilities that change what players may do, and the parameterised keywords for protection and blocking.
 import type { CardDef, Color, GameState, Keyword, ParamKeyword, Permanent, PlayerId, Query, RuleStatic } from './types.js';
-import { cardInZoneMatches, checkCond, defOf, evalAmt, parseQuery } from './core.js';
+import { cardInZoneMatches, checkCond, defOf, evalAmt, findPermanent, parseQuery, permMatches } from './core.js';
+import { abilityHolders } from './walkers.js';
+import { hostPlayer } from './r2-rules.js';
 import { factOf } from './turn-facts.js';
 
 /** Active rules of one kind that apply to `player`. */
 export function rulesOn(state: GameState, player: PlayerId, rule: RuleStatic['rule']): { st: RuleStatic; source: Permanent; controller: PlayerId }[] {
   const out: { st: RuleStatic; source: Permanent; controller: PlayerId }[] = [];
-  for (const p of ['p1', 'p2'] as const) for (const source of state.players[p].battlefield) {
+  for (const p of ['p1', 'p2'] as const) for (const source of abilityHolders(state, p)) {
     const statics = defOf(state, source.id).static;
     if (!statics) continue;
     for (const st of statics) {
       if (st.kind !== 'rule' || st.rule !== rule) continue;
       if (st.who !== 'any' && (st.who === 'you') !== (p === player)) continue;
       if (st.turn && (st.turn === 'own') !== (state.activePlayer === player)) continue;
+      if (st.host && hostPlayer(state, source.id) !== player) continue;
       if (checkCond(state, st.if, { controller: p, sourceId: source.id })) out.push({ st, source, controller: p });
     }
   }
@@ -37,10 +40,14 @@ export const castWithFlash = (state: GameState, player: PlayerId, def: CardDef):
 export const cantBeCountered = (state: GameState, player: PlayerId, def: CardDef): boolean => rulesOn(state, player, 'uncounterable').some(({ st }) => covers(st, def));
 
 /** What `attackers` attackers must pay to attack, in generic mana. */
-export function attackTax(state: GameState, attacker: PlayerId, attackers: number): number {
+export function attackTax(state: GameState, attacker: PlayerId, attackers: number, ids?: readonly string[], life = false): number {
   if (attackers === 0) return 0;
   let n = 0;
-  for (const { st, source, controller } of rulesOn(state, attacker, 'attackTax')) n += (st.n ?? 1) * evalAmt(state, st.per, { controller, sourceId: source.id }) * attackers;
+  for (const { st, source, controller } of rulesOn(state, attacker, 'attackTax')) if (!!st.life !== life) continue; else if (st.q) {
+    // Only matching creatures have to be paid for.
+    const q = parseQuery(st.q);
+    for (const id of ids ?? []) { const perm = findPermanent(state, id)?.perm; if (perm && permMatches(state, perm, q, controller, source.id)) n += (st.n ?? 1) * evalAmt(state, st.per, { controller, sourceId: source.id }); }
+  } else n += (st.n ?? 1) * evalAmt(state, st.per, { controller, sourceId: source.id }) * attackers;
   return n;
 }
 

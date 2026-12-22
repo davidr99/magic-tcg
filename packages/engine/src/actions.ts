@@ -8,7 +8,7 @@ import {
   costWithX, isBasicLand, isCreatureCard, isQuery, keywordsOf, opponentOf, parseManaCost, parseQuery, opponentOf as other, reading,
 } from './core.js';
 import {
-  beginNextTurn, doPass, finishCleanup, performDeclareAttackers, performDeclareBlockers, settle,
+  beginNextTurn, doPass, finishCleanup, finishUntap, performDeclareAttackers, performDeclareBlockers, settle,
 } from './flow.js';
 import {
   checkStateBasedActions, completePendingEffect, endGame, loseLife, movePermToZone, payManaCost,
@@ -25,6 +25,7 @@ import {
   playLandBlockReason, playSource, playableElsewhere, requiredAttackers, targetCombos, variantTargets,
   validateDeclareAttackers, validateDeclareBlockers,
 } from './legal.js';
+import { someHaveToAttack } from './r2-rules.js';
 import { baseDefOf, faceDef, isSpecialAction, landFaces, makePreparedCopy, setFace } from './multipart.js';
 import { nextRandom, seedToRng, shuffle } from './rng.js';
 import { payLoyalty } from './walkers.js';
@@ -48,8 +49,9 @@ const VALID_KEYWORDS = new Set([
   'proW', 'proU', 'proB', 'proR', 'proG',
   'noCombatDamage', 'mustBlock', 'mustBeBlocked', 'lure', 'cantAttackAlone', 'cantBlockAlone', 'flanking',
   'ignoresDefender', 'untapsEachTurn', 'noActivate', 'noActivateNonMana',
-  'ascend', 'storied', 'splitSecond', 'phasing',
+  'ascend', 'storied', 'splitSecond',
   'assignsToughness', 'umbraArmor', 'exileIfDies', 'pro$color',
+  'mayStayTapped', 'phasing', 'banding', 'attacksAlone', 'cantRegen', 'noSpells', 'attacksPlayer', 'cantSacrifice',
 ]);
 const VALID_STATICS = new Set([
   'anthem', 'attachedPump', 'attachedCantAttackOrBlock', 'bonus', 'costLess', 'extraLand', 'noMaxHand', 'control', 'change', 'rule', 'replace', 'abilityLess', 'playFrom', 'topCard', 'castSelf', 'openHand', 'extraTrigger',
@@ -57,10 +59,11 @@ const VALID_STATICS = new Set([
 
 function validKeyword(k: string): boolean {
   if (VALID_KEYWORDS.has(k)) return true;
-  const m = /^(pro|hexfrom|shroudfrom|cantBlock|notBy|onlyBy|minBlockers|maxBlockers|ward):(.+)$/.exec(k);
+  const m = /^(pro|hexfrom|shroudfrom|cantBlock|notBy|onlyBy|minBlockers|maxBlockers|ward|walk|moreBlocks|goaded|attackWith|blockWith|lureBy):(.+)$/.exec(k);
   if (!m) return false;
+  if (m[1] === 'goaded') return true;
   if (m[1] === 'ward') return parseManaCost(m[2]!).valid;
-  try { return typeof paramQuery(m[2]!) === (m[1]!.endsWith('Blockers') ? 'number' : 'object'); } catch { return false; }
+  try { return typeof paramQuery(m[2]!) === (m[1]!.endsWith('Blockers') || m[1] === 'moreBlocks' ? 'number' : 'object'); } catch { return false; }
 }
 
 /** Checks a list of static abilities, including the abilities they grant. */
@@ -93,6 +96,8 @@ const VALID_EFFECTS = new Set([
   'transform', 'flickerBack', 'setDay', 'mark', 'unlock',
   'unless', 'forPlayers', 'choose', 'reflex', 'removeFromCombat', 'skipUntap', 'provoke', 'cantBlockMe',
   'doubleCounters', 'moveCounters', 'removeCounters', 'playerCounters', 'proliferate', 'populate', 'amass', 'bolster', 'explore', 'connive', 'incubate', 'divide',
+  'takeControl', 'ownersControl', 'exchangeControl', 'whileHeld', 'goad', 'phaseOut', 'phaseSwap', 'extraPhases', 'skipNext', 'winGame', 'lifeSwap', 'becomeBlocked',
+  'moveAttachment', 'mustBlockIt', 'tapAnyNumber', 'doubleSize', 'changeWhile', 'swapSizes', 'tapSwap', 'swapSides', 'startingLife',
   'cumulative', 'become', 'switchPT', 'basePT', 'roleToken', 'payX', 'nameChoice',
   'gather', 'gatherUntil', 'take', 'place', 'moveAll', 'eachDoes', 'playerMay', 'flip', 'roll', 'vote', 'clash', 'copySpell', 'returnSpell',
   ...R2_EFFECTS,
@@ -106,7 +111,7 @@ const VALID_TRIGGERS = new Set([
   'main1', 'transforms', 'dayChanges', 'chapter', 'levels', 'unlocked',
   'castSelf', 'cycle', 'taps', 'untaps', 'targeted', 'countersPut', 'blocksCreature', 'blockedBy', 'damageCreature', 'combatDamageCreature',
   'dealsDamage', 'dealsCombatDamage', 'dealtCombatDamage', 'playerDamaged', 'loseLife', 'scry', 'surveil', 'gyLeave', 'crime', 'expend',
-  'unblocked', 'youBlocked', 'drawStep', 'main2', 'endCombat', 'state',
+  'unblocked', 'youBlocked', 'drawStep', 'main2', 'endCombat', 'state', 'exerts',
   'explored', 'coinWon', 'keywordAction',
   'turnedUp',
 ]);
@@ -374,6 +379,7 @@ export function createGame(config: GameConfig, decks: DeckInput, seed: number): 
     phase: 'setup',
     turn: 0,
     turnLimit: config.turnLimit ?? DEFAULT_TURN_LIMIT,
+    ...(config.life !== undefined && config.life !== STARTING_LIFE ? { startLife: config.life } : {}),
     activePlayer: config.firstPlayer ?? 'p1',
     firstPlayer: config.firstPlayer ?? 'p1',
     priority: null,
@@ -443,6 +449,9 @@ function handleAfterChoice(state: GameState, after: ReturnType<typeof completePe
   if (state.phase === 'ended') return;
   if (after === 'finishCleanup') {
     finishCleanup(state, events);
+    settle(state, events);
+  } else if (after === 'finishUntap') {
+    finishUntap(state, events);
     settle(state, events);
   } else if (after === 'finishMulligan') {
     continueMulligan(state, events);
@@ -585,6 +594,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       if (state.activePlayer === player && state.step === 'declareAttackers' && !state.combat && requiredAttackers(state, player).length > 0) {
         throw new ActionError('A creature that attacks each combat if able must attack');
       }
+      if (state.activePlayer === player && state.step === 'declareAttackers' && !state.combat && someHaveToAttack(state, player).length > 0) throw new ActionError('At least one creature has to attack');
       if (mustDeclareBlocks(state, player)) throw new ActionError('A creature that must block, or be blocked, has to be');
       doPass(state, player, events);
       settle(state, events);
@@ -799,11 +809,13 @@ export function triggerSpellCast(state: GameState, player: PlayerId, castDef: Ca
   if (state.phase !== 'play' || state.pending) return;
   const isCreatureSpell = castDef.cardTypes.includes('creature');
   const isInstantOrSorcery = castDef.cardTypes.includes('instant') || castDef.cardTypes.includes('sorcery');
+  // Looked up in one go, as working out keywords is slow; the bonus itself hands out no keywords.
+  const prowess = new Set(isCreatureSpell ? [] : reading(state, () => state.players[player].battlefield.filter((perm) => { const def = defOf(state, perm.id); return def.cardTypes.includes('creature') && (def.keywords.includes('prowess') || keywordsOf(state, perm).has('prowess')); }).map((perm) => perm.id)));
   for (const perm of [...state.players[player].battlefield]) {
     if (!findPermanent(state, perm.id)) continue;
     const def = defOf(state, perm.id);
     // Prowess is a keyword trigger on creatures.
-    if (!isCreatureSpell && def.cardTypes.includes('creature') && (def.keywords.includes('prowess') || keywordsOf(state, perm).has('prowess'))) {
+    if (prowess.has(perm.id)) {
       runEffects(state, { controller: player, sourceId: perm.id, targets: [] }, [{ kind: 'pump', target: 'self', power: 1, toughness: 1 }], 'none', events, 'ability');
     }
     const trig = def.spellCastTrigger;
@@ -902,7 +914,7 @@ function getLegalActionsNow(state: GameState, player: PlayerId): Action[] {
       if (activationBlockReason(state, player, id, i, true) !== null) continue;
       const ability = def.activated[i]!;
       const kinds = abilityTargetKinds(ability);
-      const byX = kinds.some((k) => usesX(k));
+      const byX = kinds.some((k) => usesX(k) || k.includes('"xv"'));
       const combos = byX ? [] : targetCombos(state, player, kinds, id, undefined, def.colors);
       for (const { x } of abilityCosts(state, player, id, ability)) for (const targets of byX ? targetCombos(state, player, kinds, id, undefined, def.colors, undefined, x) : combos) {
         out.push({ type: 'activateAbility', permanent: id, ability: i, ...(x !== undefined ? { x } : {}), ...(targets.length ? { targets } : {}) });

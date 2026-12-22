@@ -23,6 +23,7 @@ import { cantBeCountered, handLimit, hasRule, protectsFrom } from './rules.js';
 import { nextRandom, shuffle } from './rng.js';
 import { addNamedCounters, attackedBy, createEmblem, endAnimation, endEmblems, finishLegendRule, isWalker, loyaltyOf, markDamage, useShield } from './walkers.js';
 import { bump, markMoment, noteFacts } from './turn-facts.js';
+import { bindRefs, blockerOf, canSacrifice, endHeld, endTurnPhased, holdOver, hostPlayer, leaveCombat, playerProtected } from './r2-rules.js';
 import { addDone, noteDone, putCounters, spendCounter } from './amounts.js';
 import { rebaseTargets } from './legal.js';
 import { applyAmountEffect, cumulativeUpkeep, finishAmountChoice } from './amount-effects.js';
@@ -161,6 +162,7 @@ export function damagePermanent(
   if (src) {
     const kws = keywordsOf(state, src);
     if (kws.has('deathtouch')) perm.deathtouchDamage = true;
+    src.dealt = true;
   }
   emit(events, { type: 'damageDealt', target: perm.id, source: sourceId, ...(!sourceId && by ? { card: by.id } : {}), amount, kind, ...(controller ? { controller } : {}) });
   if (src && controller) {
@@ -183,9 +185,11 @@ export function damagePlayer(
     if (amount <= 0) return;
   }
   const origin = sourceId ? lastDef(state, sourceId) : by;
+  if (playerProtected(state, target, origin, controller) && !hasRule(state, target, 'noPrevent')) return;
   amount = damageAmount(state, target, amount, { ...(sourceId ? { id: sourceId } : {}), ...(origin ? { def: origin } : {}), ...(controller ? { controller } : {}) }, kind);
   if (amount <= 0) return;
   const src = sourceId ? findPermanent(state, sourceId)?.perm : undefined;
+  if (src) src.dealt = true;
   const hurt = ((state.turnFacts ??= {}).damaged ??= []);
   if (!hurt.includes(target)) hurt.push(target);
   const toxic = src && kind === 'combat' ? defOf(state, src.id).toxic : undefined;
@@ -194,7 +198,7 @@ export function damagePlayer(
   if (src && kind === 'combat' && state.monarch === target) { state.monarch = src.controller; keywordEvent(events, src.controller, 'monarch'); }
   if (src && kind === 'combat' && state.initiative === target && src.controller !== target) (state.triggerQueue ??= []).push({ controller: src.controller, source: src.id, text: 'Take the initiative', targets: [], chosen: [], effects: [{ kind: 'initiative' }] });
   if (src && hasKeyword(state, src, 'infect')) state.players[target].poison = (state.players[target].poison ?? 0) + amount;
-  else if (!hasRule(state, target, 'lifeLocked')) state.players[target].life -= lifeLossAmount(state, target, amount);
+  else if (!hasRule(state, target, 'lifeLocked') && !hasRule(state, target, 'damageNoLoss')) state.players[target].life -= lifeLossAmount(state, target, amount);
   emit(events, { type: 'damageDealt', target, source: sourceId, ...(!sourceId && by ? { card: by.id } : {}), amount, kind, ...(controller ? { controller } : {}), ...(src && hasKeyword(state, src, 'infect') ? { poison: true } : {}) });
   if (src && controller) {
     const kws = keywordsOf(state, src);
@@ -307,6 +311,7 @@ export function putCardOntoBattlefield(
 ): Permanent {
   chooseEnteringFace(state, instanceId);
   const def = defOf(state, instanceId);
+  if (def.entersOpp) { opts = { ...opts, owner: opts.owner ?? controller }; controller = opponentOf(controller); }
   const events = opts.events ?? [];
   const perm: Permanent = {
     id: instanceId,
@@ -341,7 +346,8 @@ export function putCardOntoBattlefield(
   if (def.loyalty !== undefined) perm.counters = { loyalty: counterCount(state, perm, def.loyalty, true), ...perm.counters };
   enterChanges(state, perm);
   for (const what of def.choose ?? []) (state.entering ??= []).push({ perm: perm.id, what });
-  if (opts.auraTarget) {
+  if (opts.auraTarget === 'p1' || opts.auraTarget === 'p2') perm.attachedTo = opts.auraTarget;
+  else if (opts.auraTarget) {
     const target = findPermanent(state, opts.auraTarget)?.perm;
     if (!target) return perm;
     perm.attachedTo = target.id;
@@ -479,6 +485,7 @@ export function resolvePlayerTargets(state: GameState, ctx: EffectCtx, target: E
       return [ctx.subjectPlayer ?? ctx.controller];
     case 'each':
       return ctx.each ? [ctx.each] : [];
+    case 'hostPlayer': { const p = hostPlayer(state, ctx.sourceId); return p ? [p] : []; }
     case 'controllerOf0':
     case 'controllerOf1':
     case 'controllerOfSubject': {
@@ -558,6 +565,7 @@ export function resolvePermanentTargets(state: GameState, ctx: EffectCtx, target
     case 'attachedTo': add(ctx.sourceId ? (findPermanent(state, ctx.sourceId)?.perm ?? state.left?.[ctx.sourceId]?.perm)?.attachedTo : undefined); break;
     default:
       if (isQuery(target)) {
+        target = bindRefs(target, ctx);
         // In a spell, "each other creature" is other than the ones it already spoke of.
         const from = ctx.sourceId ?? ctx.card;
         const spoken = parseQuery(target).oth && from && defOf(state, from).cardTypes.some((t) => t === 'instant' || t === 'sorcery') ? [...ctx.targets, ...(ctx.mem ?? [])] : [];
@@ -614,7 +622,7 @@ function applyImmediateEffect(
         const walker = at ? findPermanent(state, at)?.perm : undefined;
         if (at === 'p1' || at === 'p2') toPlayer(at);
         else if (walker) toPerm(walker);
-      } else if (t === 'opponent' || t === 'eachOpponent' || t === 'eachPlayer' || t === 'you' || t === 'triggerPlayer' || t === 'controllerOf0' || t === 'controllerOf1' || t === 'controllerOfSubject' || t === 'defender') {
+      } else if (t === 'opponent' || t === 'eachOpponent' || t === 'eachPlayer' || t === 'you' || t === 'triggerPlayer' || t === 'controllerOf0' || t === 'controllerOf1' || t === 'controllerOfSubject' || t === 'defender' || t === 'hostPlayer') {
         resolvePlayerTargets(state, ctx, t).forEach(toPlayer);
       } else {
         resolvePermanentTargets(state, ctx, t === 'eachCreature' ? 'allCreatures' : t).forEach(toPerm);
@@ -680,7 +688,7 @@ function applyImmediateEffect(
       break;
     }
     case 'fight': {
-      const a = findPermanent(state, (e.a === 'self' ? ctx.sourceId : e.a === 'subject' ? ctx.subject : targetAt(ctx, e.a === 'chosen0' ? 0 : 1)) ?? '')?.perm;
+      const a = findPermanent(state, (e.a === 'self' ? ctx.sourceId : e.a === 'subject' ? ctx.subject : e.a === 'attachedTo' ? resolvePermanentTargets(state, ctx, 'attachedTo')[0]?.id : targetAt(ctx, e.a === 'chosen0' ? 0 : 1)) ?? '')?.perm;
       const b = findPermanent(state, (e.b === 'subject' ? ctx.subject : targetAt(ctx, e.b === 'chosen0' ? 0 : 1)) ?? '')?.perm;
       if (!a || !b || a.id === b.id) break;
       const pa = effectivePower(state, a);
@@ -814,7 +822,10 @@ function applyImmediateEffect(
         const before = perm.controller;
         changeControl(state, perm, ctx.controller, events);
         if (e.untilEndOfTurn) perm.controlReturnsTo ??= before;
-        else delete perm.controlReturnsTo;
+        else {
+          delete perm.controlReturnsTo;
+          if (perm.heldBy?.hold) delete perm.heldBy;
+        }
       }
       break;
     }
@@ -848,13 +859,10 @@ function applyImmediateEffect(
         });
         break;
       }
-      (state.delayed ??= []).push({ controller: ctx.controller, source: ctx.sourceId ?? ctx.card ?? '', effects: e.effects, targets: [...ctx.targets], ...(e.at ? { at: e.at } : {}), ...(ctx.subject ? { subject: ctx.subject } : {}), ...(ctx.mem?.length ? { mem: [...ctx.mem] } : {}), ...(ctx.subjectPlayer ? { subjectPlayer: ctx.subjectPlayer } : {}) });
+      (state.delayed ??= []).push({ controller: ctx.controller, source: ctx.sourceId ?? ctx.card ?? '', effects: e.effects, targets: [...ctx.targets], ...(e.at ? { at: e.at } : {}), ...(e.at === 'nextTurnEnd' ? { turn: state.turn } : {}), ...(ctx.subject ? { subject: ctx.subject } : {}), ...(ctx.mem?.length ? { mem: [...ctx.mem] } : {}), ...(ctx.subjectPlayer ? { subjectPlayer: ctx.subjectPlayer } : {}) });
       break;
     case 'removeFromCombat':
-      if (state.combat) for (const perm of resolvePermanentTargets(state, ctx, e.target)) {
-        state.combat.attackers = state.combat.attackers.filter((x) => x !== perm.id);
-        delete state.combat.blocks[perm.id];
-      }
+      for (const perm of resolvePermanentTargets(state, ctx, e.target)) leaveCombat(state, perm.id);
       break;
     case 'skipUntap':
       for (const perm of resolvePermanentTargets(state, ctx, e.target)) perm.stunned = true;
@@ -911,7 +919,7 @@ function applyImmediateEffect(
       break;
     case 'emblem': {
       const from = ctx.sourceId ?? ctx.card;
-      for (const p of resolvePlayerTargets(state, ctx, e.player ?? 'you')) createEmblem(state, p, from ? defOf(state, from) : undefined, e, events);
+      for (const p of resolvePlayerTargets(state, ctx, e.player ?? 'you')) createEmblem(state, p, from ? defOf(state, from) : undefined, ctx.x === undefined ? e : JSON.parse(JSON.stringify(e).replaceAll('{"n":"x"}', `{"n":"const","v":${ctx.x}}`)) as typeof e, events);
       break;
     }
     case 'loseGame': {
@@ -991,6 +999,7 @@ export function shuffleLibrary(state: GameState, player: PlayerId, events: GameE
 }
 
 export function sacrificePermanent(state: GameState, perm: Permanent, events: GameEvent[]): void {
+  if (!canSacrifice(state, perm)) return;
   const def = defOf(state, perm.id);
   const moved = movePermToZone(state, perm.id, 'graveyard', events, { reason: 'sacrifice' });
   if (moved?.to === 'graveyard' && def.cardTypes.includes('creature')) runDiesTrigger(state, moved.controller, perm.id, def, events);
@@ -1006,12 +1015,11 @@ export function attachPermanent(state: GameState, perm: Permanent, to: Permanent
   emit(events, { type: 'permanentAttached', card: defOf(state, perm.id).id, permanentId: perm.id, target: to.id });
 }
 
-function changeControl(state: GameState, perm: Permanent, to: PlayerId, events: GameEvent[]): void {
+export function changeControl(state: GameState, perm: Permanent, to: PlayerId, events: GameEvent[]): void {
   const from = state.players[perm.controller].battlefield;
   from.splice(from.indexOf(perm), 1);
   if (state.combat) {
-    state.combat.attackers = state.combat.attackers.filter((x) => x !== perm.id);
-    delete state.combat.blocks[perm.id];
+    leaveCombat(state, perm.id);
   }
   perm.controller = to;
   perm.summoningSick = true;
@@ -1273,10 +1281,11 @@ export function runEffects(
       case 'asPlayer':
         ctx = { ...ctx };
         if (e.player) ctx.subjectPlayer = e.player; else delete ctx.subjectPlayer;
+        if (e.be) ctx.controller = e.be;
         break;
       case 'forPlayers': {
-        const list = resolvePlayerTargets(state, ctx, e.who).flatMap((p): Effect[] => [{ kind: 'asPlayer', player: p }, ...e.effects]);
-        return runEffects(state, ctx, [...list, { kind: 'asPlayer', ...(ctx.subjectPlayer ? { player: ctx.subjectPlayer } : {}) }, ...remaining], after, events, stackKind);
+        const list = resolvePlayerTargets(state, ctx, e.who).flatMap((p): Effect[] => [{ kind: 'asPlayer', player: p, ...(e.act ? { be: p } : {}) }, ...e.effects]);
+        return runEffects(state, ctx, [...list, { kind: 'asPlayer', ...(ctx.subjectPlayer ? { player: ctx.subjectPlayer } : {}), ...(e.act ? { be: ctx.controller } : {}) }, ...remaining], after, events, stackKind);
       }
       case 'choose': {
         const player = resolvePlayerTargets(state, ctx, e.who ?? 'you')[0];
@@ -1351,7 +1360,7 @@ export function runEffects(
         const player = players[0];
         if (!player) break;
         if (players.length > 1) remaining.unshift(...players.slice(1).map((p): Effect => ({ ...e, player: p === ctx.controller ? 'you' : 'opponent' })));
-        const mine = topOnly(state, permsMatching(state, e.q, player, ctx.sourceId).filter((x) => e.any || x.controller === player), e.top);
+        const mine = topOnly(state, permsMatching(state, bindRefs(e.q, ctx), player, ctx.sourceId).filter((x) => (e.any || x.controller === player) && (e.act || canSacrifice(state, x))), e.top);
         const n = Math.min(times(state, ctx, e.count, e.per), mine.length);
         if (!e.act && (player === ctx.controller || e.note)) ctx.paid = [];
         if (e.note) ctx.noteAll = true;
@@ -1393,7 +1402,7 @@ export function runEffects(
 }
 
 const PICK: Record<PickAct, [string, string]> = {
-  hand: ['Return', ' to hand'], tap: ['Tap', ''], untap: ['Untap', ''], exile: ['Exile', ''], counter: ['Put a +1/+1 counter on', ''], destroy: ['Destroy', ''],
+  hand: ['Return', ' to hand'], tap: ['Tap', ''], untap: ['Untap', ''], exile: ['Exile', ''], counter: ['Put a +1/+1 counter on', ''], destroy: ['Destroy', ''], bury: ['Destroy', ''], note: ['Choose', ''],
 };
 
 function pickPrompt(act: PickAct | undefined, n: number, upTo: boolean): string {
@@ -1413,7 +1422,9 @@ function actOnPick(state: GameState, ctx: EffectCtx, perm: Permanent, act: PickA
     case 'exile': movePermToZone(state, perm.id, 'exile', events, { reason: 'exile' }); break;
     case 'tap': tapPerm(state, perm, events); break;
     case 'untap': untapPerm(state, perm, events); break;
+    case 'note': ctx.mem = [perm.id]; break;
     case 'counter': putCounters(state, perm, '+1', 1, events); break;
+    case 'bury': applyImmediateEffect(state, { ...ctx, targets: [perm.id] }, { kind: 'destroy', target: 'chosen0', noRegen: true }, events, 'ability'); break;
     case 'destroy': applyImmediateEffect(state, { ...ctx, targets: [perm.id] }, { kind: 'destroy', target: 'chosen0' }, events, 'ability'); break;
   }
 }
@@ -1425,9 +1436,9 @@ function paymentChoice(state: GameState, ctx: EffectCtx, player: PlayerId, pay: 
   if (pay.mana !== undefined) return canPayMana(state, player, pay.mana, [], pay.waterbend ? 'waterbend' : undefined) ? { kind: 'yesNo' } : null;
   if (pay.life !== undefined) return ps.life >= pay.life ? { kind: 'yesNo' } : null;
   if (pay.energy !== undefined) return (ps.energy ?? 0) >= pay.energy ? { kind: 'yesNo' } : null;
-  if (pay.sacSelf) return findPermanent(state, ctx.sourceId ?? '')?.perm.controller === player ? { kind: 'yesNo' } : null;
+  if (pay.sacSelf) return findPermanent(state, ctx.sourceId ?? '')?.perm.controller === player && canSacrifice(state, findPermanent(state, ctx.sourceId!)!.perm) ? { kind: 'yesNo' } : null;
   const perms = pay.sac ?? pay.bounce ?? pay.tap;
-  if (perms) return pick(permsMatching(state, perms.q, player, ctx.sourceId).filter((x) => x.controller === player && !(pay.tap && x.tapped)).map((x) => x.id), perms.count, 'battlefield');
+  if (perms) return pick(permsMatching(state, perms.q, player, ctx.sourceId).filter((x) => x.controller === player && !(pay.tap && x.tapped) && (!pay.sac || canSacrifice(state, x))).map((x) => x.id), perms.count, 'battlefield');
   const cards = pay.discard ?? pay.gy;
   if (!cards) return null;
   const q = cards.q ? parseQuery(cards.q) : null;
@@ -1624,7 +1635,10 @@ export function completePendingEffect(state: GameState, action: Extract<Action, 
       const mode = next.modes[picked]!;
       if (next.exert) {
         const me = findPermanent(state, next.source)?.perm;
-        if (me && picked === 0) me.stunned = true;
+        if (me && picked === 0) {
+          me.stunned = true;
+          emit(events, { type: 'exerted', player: me.controller, permanentId: me.id, card: defOf(state, me.id).id });
+        }
         delete next.exert;
       }
       next.targets = mode.targets ?? [];
@@ -1718,17 +1732,28 @@ function updateHeldPermanents(state: GameState, events: GameEvent[]): void {
   const all = [...state.players.p1.battlefield, ...state.players.p2.battlefield];
   for (const perm of all) {
     if (!perm.heldBy) continue;
-    const aura = findPermanent(state, perm.heldBy.aura)?.perm;
-    if (aura?.attachedTo === perm.id) continue;
-    const { from } = perm.heldBy;
-    delete perm.heldBy;
-    if (perm.controller !== from) changeControl(state, perm, from, events);
+    // The reasons someone controls it, newest first; the ones that have ended are taken out.
+    for (let held: Permanent['heldBy'] | undefined = perm.heldBy, newer: Permanent['heldBy']; held; held = held.prev) {
+      if (!holdOver(state, perm, held)) { newer = held; continue; }
+      if (newer) {
+        newer.from = held.from;
+        if (held.prev) newer.prev = held.prev; else delete newer.prev;
+        continue;
+      }
+      const { from, prev } = held;
+      if (prev) perm.heldBy = prev; else delete perm.heldBy;
+      if (perm.controlReturnsTo) perm.controlReturnsTo = from;
+      else if (perm.controller !== from) changeControl(state, perm, from, events);
+    }
   }
   for (const aura of all) {
     if (!aura.attachedTo || !defOf(state, aura.id).static?.some((x) => x.kind === 'control')) continue;
     const host = findPermanent(state, aura.attachedTo)?.perm;
-    if (!host || host.heldBy || host.controller === aura.controller) continue;
-    host.heldBy = { aura: aura.id, from: host.controller };
+    if (!host || host.controller === aura.controller) continue;
+    let held = host.heldBy;
+    while (held && held.aura !== aura.id) held = held.prev;
+    if (held) continue;
+    host.heldBy = { aura: aura.id, from: host.controller, ...(host.heldBy ? { prev: host.heldBy } : {}) };
     changeControl(state, host, aura.controller, events);
   }
 }
@@ -1738,6 +1763,7 @@ export function checkStateBasedActions(state: GameState, events: GameEvent[]): v
   r2StateChecks(state);
   if (state.arriving && processEntering(state, events)) return;
   updateHeldPermanents(state, events);
+  endHeld(state, events);
   if (state.phase !== 'play') return;
   let guard = 0;
   while (guard++ < 60 && state.phase === 'play') {
@@ -1747,13 +1773,13 @@ export function checkStateBasedActions(state: GameState, events: GameEvent[]): v
     if (state.combat) {
       const fights = (id: string): boolean => { const perm = findPermanent(state, id)?.perm; return !perm || isCreaturePerm(state, perm); };
       if (!state.combat.attackers.every(fights)) state.combat.attackers = state.combat.attackers.filter(fights);
-      for (const id of Object.keys(state.combat.blocks)) if (!fights(id)) delete state.combat.blocks[id];
+      for (const id of Object.keys(state.combat.blocks)) if (!fights(blockerOf(id))) leaveCombat(state, blockerOf(id));
     }
     // Player loss conditions.
     const lost: PlayerId[] = [];
     for (const p of ['p1', 'p2'] as const) {
       if (hasRule(state, p, 'cantLose')) continue;
-      if (state.players[p].life <= 0 || state.players[p].deckOut || state.players[p].lost || (state.players[p].poison ?? 0) >= 10) lost.push(p);
+      if ((state.players[p].life <= 0 && !hasRule(state, p, 'zeroLife')) || state.players[p].deckOut || state.players[p].lost || (state.players[p].poison ?? 0) >= 10) lost.push(p);
     }
     if (lost.length > 0) {
       let winner: PlayerId;
@@ -1809,7 +1835,7 @@ export function checkStateBasedActions(state: GameState, events: GameEvent[]): v
           if (destroyed) perm.markedDestroyed = false;
           continue;
         }
-        if ((lethalDamage || destroyed) && tough > 0 && perm.regen) {
+        if ((lethalDamage || destroyed) && tough > 0 && perm.regen && !hasKeyword(state, perm, 'cantRegen')) {
           // A regeneration shield replaces the destruction: tap it, heal it, remove it from combat.
           perm.regen--;
           tapPerm(state, perm, events);
@@ -1817,8 +1843,7 @@ export function checkStateBasedActions(state: GameState, events: GameEvent[]): v
           perm.deathtouchDamage = false;
           perm.markedDestroyed = false;
           if (state.combat) {
-            state.combat.attackers = state.combat.attackers.filter((x) => x !== perm.id);
-            delete state.combat.blocks[perm.id];
+            leaveCombat(state, perm.id);
           }
           emit(events, { type: 'regenerated', permanentId: perm.id, card: def.id, player: perm.controller });
           changed = true;
@@ -1854,6 +1879,7 @@ export function checkStateBasedActions(state: GameState, events: GameEvent[]): v
         const isAura = def.subtypes.some((s) => s.toLowerCase() === 'aura') || (def.cardTypes.includes('enchantment') && def.static?.some((s) => s.kind === 'attachedPump' || s.kind === 'attachedCantAttackOrBlock'));
         if (!isAura) continue;
         const host = perm.attachedTo ? findPermanent(state, perm.attachedTo)?.perm : undefined;
+        if ((perm.attachedTo === 'p1' || perm.attachedTo === 'p2') && !playerProtected(state, perm.attachedTo, def, perm.controller)) continue;
         const valid = !!host && !protectedFromAura(state, host, perm, def);
         if (!valid) {
           if (host && perm.trueCard) host.attachments = host.attachments.filter((x) => x !== perm.id);
@@ -1928,6 +1954,7 @@ export function clearEndOfTurnEffects(state: GameState): void {
   delete state.goneSpells;
   delete state.turnFacts;
   endEmblems(state, 'endOfTurn');
+  endTurnPhased(state);
   for (const p of ['p1', 'p2'] as const) {
     delete state.players[p].mana;
     delete state.players[p].prevent;
@@ -1955,7 +1982,10 @@ export function clearEndOfTurnEffects(state: GameState): void {
         perm.modifiers = perm.modifiers.filter((m) => m.expires !== 'endOfTurn');
         if (perm.modifiers.length === 0) delete perm.modifiers;
       }
-      delete perm.changes;
+      if (perm.changes) {
+        perm.changes = perm.changes.filter((c) => c.stays || c.held);
+        if (!perm.changes.length) delete perm.changes;
+      }
       delete perm.abilityUses;
     }
   }

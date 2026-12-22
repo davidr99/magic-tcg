@@ -17,9 +17,11 @@ function check(label, targets, effects, aura = false) {
   });
   nested.forEach((x, i) => { for (const part of x.modes ?? [x]) check(`${label} nested ${i + 1}`, part.targets, part.effects); });
   // (A group can speak of a target too: "each other creature that shares a color with it".)
-  const used = new Set([...text.matchAll(/"(?:chosen|controllerOf|ownerOf)(\d)\\*"/g)].map((m) => Number(m[1])));
+  const used = new Set([...text.matchAll(/"@?(?:chosen|controllerOf|ownerOf)(\d)\\*"/g)].map((m) => Number(m[1])));
+  // A target may be described by an earlier one.
+  for (const m of JSON.stringify(targets ?? []).matchAll(/@chosen(\d)/g)) used.add(Number(m[1]));
   // These effects always act on their targets by position.
-  if (/"kind":"fight"/.test(text) && !/"a":"(?:self|subject)"/.test(text)) { used.add(0); used.add(1); }
+  if (/"kind":"fight"/.test(text) && !/"a":"(?:self|subject|attachedTo)"/.test(text)) { used.add(0); used.add(1); }
   if (/"kind":"counter(Spell|UnlessPay)"(?!,"target":"subject")/.test(text)) used.add(0);
   // "That player controls" after one targeted opponent: with two players that is the opponent.
   if (/ctl\\*":\\*"opp/.test(text)) for (let i = 0; i < n; i++) if ((targets[i].kind ?? targets[i]) === 'opponent') used.add(i);
