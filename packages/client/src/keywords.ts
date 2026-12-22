@@ -7,6 +7,8 @@ const EXTRA: Record<string, string> = {
   noActivateNonMana: "Non-mana abilities can't be activated", cantAttackAlone: "Can't attack alone", cantBlockAlone: "Can't block alone",
   mustBlock: 'Blocks each combat if able', mustBeBlocked: 'Must be blocked if able', lure: 'All creatures able to block it do so',
   assignsToughness: 'Assigns damage equal to its toughness', umbraArmor: 'Umbra armour', exileIfDies: 'Exiled if it would die',
+  mayStayTapped: 'May stay tapped', phasing: 'Phasing', banding: 'Banding', attacksAlone: 'Can only attack alone', cantRegen: "Can't be regenerated",
+  attacksPlayer: 'Attacks the player if able', cantSacrifice: "Can't be sacrificed",
 };
 
 interface Q { t?: string[]; nt?: string[]; all?: string[]; st?: string[]; nst?: string[]; c?: string[]; nc?: string[]; mc?: boolean; mono?: boolean; k?: string; nk?: string; [key: string]: unknown }
@@ -42,6 +44,12 @@ export function keywordLabel(k: string): string {
     case 'cantBlock': return `Can't block ${things(rest)}`;
     case 'notBy': return `Can't be blocked by ${things(rest)}`;
     case 'onlyBy': return `Blocked only by ${things(rest)}`;
+    case 'walk': return `Landwalk (${things(rest)})`;
+    case 'moreBlocks': return Number(rest) > 50 ? 'Can block any number of creatures' : `Can block ${rest} additional creature${rest === '1' ? '' : 's'}`;
+    case 'goaded': return 'Goaded';
+    case 'attackWith': return 'Attacks only together with others';
+    case 'blockWith': return 'Blocks only together with others';
+    case 'lureBy': return `Blocked by ${things(rest)} if able`;
     default: return k;
   }
 }

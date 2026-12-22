@@ -10,6 +10,7 @@ import { requiredBlockers } from './blocking.js';
 import { describeChosen } from './entry.js';
 import { blockerBlockReason } from './legal.js';
 import { loyaltyOf } from './walkers.js';
+import { blocksAllowed } from './r2-rules.js';
 import { DUNGEONS } from './dungeons.js';
 
 export interface PermanentView {
@@ -52,6 +53,8 @@ export interface PlayerSideView {
   exile: CardRef[];
   battlefield: PermanentView[];
   emblems?: { id: string; cardId: string; text: string }[];
+  /** Permanents that are phased out. */
+  phased?: CardRef[];
   landsPlayedThisTurn: number;
   /** Unspent mana. */
   mana?: string[];
@@ -93,6 +96,8 @@ export interface CombatView {
   damageDone: boolean;
   /** While blockers are being declared: what each creature may block. */
   canBlock?: Record<string, string[]>;
+  /** Creatures that can block more than one attacker, and how many. */
+  blockLimits?: Record<string, number>;
   /** Blocks the defending player has to make, at least. */
   mustBlock?: Record<string, string>;
 }
@@ -169,6 +174,11 @@ function legalBlocks(state: GameState): Record<string, string[]> {
   return out;
 }
 
+function blockLimits(state: GameState): { blockLimits?: Record<string, number> } {
+  const many = state.players[opponentOf(state.activePlayer)].battlefield.map((b) => [b.id, blocksAllowed(state, b)] as const).filter(([, n]) => n > 1);
+  return many.length ? { blockLimits: Object.fromEntries(many) } : {};
+}
+
 export function getPlayerView(state: GameState, viewer: PlayerId | null): PlayerView {
   const changed: Record<string, CardDef> = {};
   const sideFor = (p: PlayerId): PlayerSideView => {
@@ -200,6 +210,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
         };
       }),
       ...(ps.emblems?.length ? { emblems: ps.emblems.map((x) => ({ id: x.id, cardId: state.cardOf[x.id] ?? '', text: defOf(state, x.id).oracleText })) } : {}),
+      ...(ps.phased?.length ? { phased: ps.phased.map((x) => cardRef(state, x.id)) } : {}),
       landsPlayedThisTurn: ps.landsPlayedThisTurn,
       ...(ps.mana?.length ? { mana: [...ps.mana] } : {}), ...(ps.poison ? { poison: ps.poison } : {}), ...(ps.energy ? { energy: ps.energy } : {}),
       ...(ps.experience ? { experience: ps.experience } : {}),
@@ -237,14 +248,14 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
   const combat: CombatView | null = state.combat ? {
     attackers: [...state.combat.attackers], ...(state.combat.targets ? { targets: { ...state.combat.targets } } : {}), blocks: { ...state.combat.blocks },
     blocksDeclared: !!state.combat.blocksDeclared, damageDone: !!state.combat.damageDone,
-    ...(state.step === 'declareBlockers' && !state.combat.blocksDeclared ? { canBlock: legalBlocks(state), ...requiredBlockers(state) } : {}),
+    ...(state.step === 'declareBlockers' && !state.combat.blocksDeclared ? { canBlock: legalBlocks(state), ...blockLimits(state), ...requiredBlockers(state) } : {}),
   } : null;
 
   // Only include definitions for cards visible to this viewer, plus token definitions.
   const visibleCardIds = new Set<string>();
   for (const p of ['p1', 'p2'] as const) {
     const side = players[p];
-    for (const c of [...side.battlefield.map((b) => b.cardId), ...side.graveyard.map((c) => c.cardId), ...side.exile.map((c) => c.cardId), ...(side.emblems ?? []).map((c) => c.cardId), ...(side.top ? [side.top.cardId] : [])]) visibleCardIds.add(c);
+    for (const c of [...side.battlefield.map((b) => b.cardId), ...(side.phased ?? []).map((c) => c.cardId), ...side.graveyard.map((c) => c.cardId), ...side.exile.map((c) => c.cardId), ...(side.emblems ?? []).map((c) => c.cardId), ...(side.top ? [side.top.cardId] : [])]) visibleCardIds.add(c);
   }
   for (const c of [...(players.p1.hand ?? []), ...(players.p2.hand ?? [])]) visibleCardIds.add(c.cardId);
   for (const s of stack) visibleCardIds.add(s.cardId);

@@ -40,6 +40,7 @@ function PlayerBar({ side, playerId, name, mine, active, away, targetable, onCli
         {!!side.experience && <span class="count" title="Experience counters">Experience <b>{side.experience}</b></span>}
         {side.monarch && <span class="count" title="The monarch draws an extra card each turn">♛ Monarch</span>}
         {(side.emblems ?? []).map((x) => <span key={x.id} class="count emblem" title={x.text}>✦ Emblem</span>)}
+        {!!side.phased?.length && <span class="count" title={side.phased.map((c) => cardName(c.cardId)).join(', ')}>Phased out <b>{side.phased.length}</b></span>}
         {side.initiative && <span class="count" title="Ventures into the Undercity each upkeep">Initiative</span>}
         {side.dungeon && <span class="count" title={side.dungeon.name}>Dungeon: {side.dungeon.room}</span>}
         {!!side.mana?.length && <span class="count" title="Unspent mana">Mana <ManaCost cost={side.mana.map((m) => `{${m}}`).join('')} size={14} /></span>}
@@ -211,12 +212,13 @@ export function Game({ s }: { s: AppState }) {
   // Blocker helpers.
   const attackingIds = new Set(combat?.attackers ?? []);
   const blockedBy = new Map<string, string[]>();
-  for (const [b, a] of Object.entries(combat?.blocks ?? {})) {
+  for (const [key, a] of Object.entries(combat?.blocks ?? {})) {
+    const b = key.split('+')[0]!;
     const arr = blockedBy.get(a) ?? [];
     arr.push(b);
     blockedBy.set(a, arr);
   }
-  const blockingIds = new Set(Object.keys(combat?.blocks ?? {}));
+  const blockingIds = new Set(Object.keys(combat?.blocks ?? {}).map((key) => key.split('+')[0]!));
   const selectedBlockPairs = Object.entries(blocks);
   const mustBlock = canDeclareBlockers ? combat?.mustBlock : undefined;
   const menaceOk = (() => {
@@ -285,7 +287,13 @@ export function Game({ s }: { s: AppState }) {
       }
       if (selBlocker && attackingIds.has(perm.id)) {
         if (combat?.canBlock?.[selBlocker]?.includes(perm.id)) {
-          setBlocks((cur) => ({ ...cur, [selBlocker]: perm.id }));
+          // A creature that can block several attackers has a key for each: "c5", "c5+2"...
+          setBlocks((cur) => {
+            const limit = combat.blockLimits?.[selBlocker] ?? 1;
+            const keys = [selBlocker, ...Array.from({ length: Math.min(limit, 60) - 1 }, (_, i) => `${selBlocker}+${i + 2}`)];
+            if (keys.some((k) => cur[k] === perm.id)) return cur;
+            return { ...cur, [keys.find((k) => !cur[k]) ?? selBlocker]: perm.id };
+          });
           setSelBlocker(null);
           return;
         }
@@ -511,12 +519,12 @@ export function Game({ s }: { s: AppState }) {
           <div class="block-planner">
             {selBlocker && <span class="muted small">Selected blocker: <b>{getDef(mine.battlefield.find((b) => b.id === selBlocker)?.cardId ?? '', v.defs)?.name}</b> — click an attacker</span>}
             {selectedBlockPairs.map(([b, a]) => {
-              const bd = mine.battlefield.find((x) => x.id === b);
+              const bd = mine.battlefield.find((x) => x.id === b.split('+')[0]);
               const ad = theirs.battlefield.find((x) => x.id === a);
               return (
                 <span class="block-pair" key={b}>
                   {getDef(bd?.cardId ?? '', v.defs)?.name ?? 'Blocker'} → {getDef(ad?.cardId ?? '', v.defs)?.name ?? 'Attacker'}
-                  <button type="button" class="icon-btn" onClick={() => setBlocks((cur) => { const n = { ...cur }; delete n[b]; return n; })} aria-label="Remove block">×</button>
+                  <button type="button" class="icon-btn" onClick={() => setBlocks((cur) => { const n = { ...cur }; delete n[b]; const id = b.split('+')[0]!; const more = Object.keys(n).find((k) => k.startsWith(`${id}+`)); if (b === id && more) { n[id] = n[more]!; delete n[more]; } return n; })} aria-label="Remove block">×</button>
                 </span>
               );
             })}
@@ -644,7 +652,7 @@ function PermanentPanel({ perm, defs, legal, v, busy, onClose, onInspect, onWay 
           {perm.chosen && <span>Chosen: <b>{perm.chosen.join(', ')}</b></span>}
           <span>Status: <b>{perm.tapped ? 'Tapped' : 'Untapped'}</b>{perm.summoningSick && def?.cardTypes.includes('creature') ? ' · summoning sick' : ''}</span>
           <span class="muted small">{def?.typeLine}</span>
-          {perm.attachedTo && <span class="muted small">Attached to: {getDef(v.players.p1.battlefield.concat(v.players.p2.battlefield).find((x) => x.id === perm.attachedTo)?.cardId ?? '', defs)?.name ?? 'a permanent'}</span>}
+          {perm.attachedTo && <span class="muted small">Attached to: {perm.attachedTo === 'p1' || perm.attachedTo === 'p2' ? v.players[perm.attachedTo] === v.players[perm.controller] ? 'the player who controls it' : 'the opponent of the player who controls it' : getDef(v.players.p1.battlefield.concat(v.players.p2.battlefield).find((x) => x.id === perm.attachedTo)?.cardId ?? '', defs)?.name ?? 'a permanent'}</span>}
         </div>
         {def?.oracleText && <p class="pp-rules">{def.oracleText}</p>}
         <OtherParts def={def} extraDefs={defs} textClass="pp-rules" />
