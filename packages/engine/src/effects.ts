@@ -52,7 +52,7 @@ export function payManaCost(state: GameState, player: PlayerId, cost: string, ev
   }
   setPool(state, player, plan.pool);
   setTied(state, player, plan.tied ?? []);
-  notePaid(plan.riders || plan.kinds ? { riders: plan.riders ?? [], kinds: plan.kinds ?? [] } : null);
+  notePaid({ riders: plan.riders ?? [], kinds: plan.kinds ?? [], spent: plan.spent ?? '' });
   if (watchesMana(state)) for (const id of sources) if (real.has(id)) emit(events, { type: 'tappedForMana', player, permanentId: id });
   const helped = sources.filter((id) => !real.has(id)).length;
   emit(events, { type: 'manaPaid', player, cost, sources, ...(helped ? { helped } : {}) });
@@ -308,7 +308,7 @@ export function movePermToZone(
 /** Put a card instance from a non-battlefield zone onto the battlefield. */
 export function putCardOntoBattlefield(
   state: GameState, instanceId: string, controller: PlayerId,
-  opts: { tapped?: boolean; isTokenDef?: boolean; auraTarget?: string; events?: GameEvent[]; reason?: string; runEtb?: boolean; owner?: PlayerId; x?: number; kicked?: boolean; wasCast?: 'hand' | 'other'; decided?: boolean; used?: string[]; spent?: string; from?: Permanent['from']; item?: StackItem; down?: { card: string } } = {},
+  opts: { tapped?: boolean; isTokenDef?: boolean; auraTarget?: string; events?: GameEvent[]; reason?: string; runEtb?: boolean; owner?: PlayerId; x?: number; kicked?: boolean; wasCast?: 'hand' | 'other'; decided?: boolean; used?: string[]; spent?: string; spentKinds?: string[]; from?: Permanent['from']; item?: StackItem; down?: { card: string } } = {},
 ): Permanent {
   chooseEnteringFace(state, instanceId);
   const def = defOf(state, instanceId);
@@ -327,10 +327,10 @@ export function putCardOntoBattlefield(
     ...(opts.wasCast ? { wasCast: opts.wasCast } : {}),
     stamp: nextStamp(state),
     ...(opts.kicked ? { kicked: true } : {}), ...(opts.x !== undefined ? { x: opts.x } : {}),
-    ...(opts.used ? { used: opts.used } : {}), ...(opts.spent ? { spent: opts.spent } : {}), ...(opts.from ? { from: opts.from } : {}),
+    ...(opts.used ? { used: opts.used } : {}), ...(opts.spent ? { spent: opts.spent } : {}), ...(opts.spentKinds ? { spentKinds: opts.spentKinds } : {}), ...(opts.from ? { from: opts.from } : {}),
     ...(opts.down ? { trueCard: opts.down.card, faceDown: 'manifest' as const } : {}),
   };
-  const how = { ...(opts.used ? { used: opts.used } : {}), ...(opts.spent ? { spent: opts.spent } : {}), ...(opts.from ? { from: opts.from } : {}) };
+  const how = { ...(opts.used ? { used: opts.used } : {}), ...(opts.spent ? { spent: opts.spent } : {}), ...(opts.spentKinds ? { spentKinds: opts.spentKinds } : {}), ...(opts.from ? { from: opts.from } : {}) };
   if (!opts.decided && !opts.auraTarget && needsEntryChoice(def)) {
     // What an Aura enchants or a Clone copies is decided first (see processEntering).
     const cast = { ...(opts.x !== undefined ? { x: opts.x } : {}), ...(opts.kicked ? { kicked: true } : {}), ...(opts.wasCast ? { wasCast: opts.wasCast } : {}), ...(opts.item ? { item: opts.item } : {}), ...how };
@@ -371,12 +371,12 @@ export function putCardOntoBattlefield(
 const tokenIds = (state: GameState): string[] => (['p1', 'p2'] as const).flatMap((p) => state.players[p].battlefield.filter((x) => x.isToken).map((x) => x.id));
 
 export function createToken(
-  state: GameState, controller: PlayerId, spec: { count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[]; artifact?: boolean; enchantment?: boolean; noncreature?: boolean; tapped?: boolean; attacking?: boolean; abilities?: TokenAbilities; text?: string; atEnd?: 'sacrifice' | 'exile'; endAt?: DelayedAt; legendary?: boolean },
+  state: GameState, controller: PlayerId, spec: { count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[]; artifact?: boolean; enchantment?: boolean; noncreature?: boolean; land?: boolean; snow?: boolean; tapped?: boolean; attacking?: boolean; abilities?: TokenAbilities; text?: string; atEnd?: 'sacrifice' | 'exile'; endAt?: DelayedAt; legendary?: boolean },
   events: GameEvent[],
 ): void {
   const subtypeLabel = spec.subtypes.length ? spec.subtypes.join(' ') : 'Creature';
   const artifact = !!spec.artifact;
-  const defId = `token:${artifact ? 'artifact:' : ''}${spec.enchantment ? 'enchantment:' : ''}${spec.noncreature ? 'noncreature:' : ''}${spec.name ?? subtypeLabel}:${spec.power}:${spec.toughness}:${spec.colors.join('')}:${(spec.keywords ?? []).join(',')}${spec.text ? `:${spec.text}` : ''}${spec.legendary ? ':legendary' : ''}${spec.abilities ? `:${spec.abilities.text}` : ''}`;
+  const defId = `token:${artifact ? 'artifact:' : ''}${spec.enchantment ? 'enchantment:' : ''}${spec.noncreature ? 'noncreature:' : ''}${spec.land ? 'land:' : ''}${spec.snow ? 'snow:' : ''}${spec.name ?? subtypeLabel}:${spec.power}:${spec.toughness}:${spec.colors.join('')}:${(spec.keywords ?? []).join(',')}${spec.text ? `:${spec.text}` : ''}${spec.legendary ? ':legendary' : ''}${spec.abilities ? `:${spec.abilities.text}` : ''}`;
   if (!state.cardDefs[defId]) {
     const def: CardDef = {
       id: defId,
@@ -388,9 +388,11 @@ export function createToken(
       keywords: spec.keywords ?? [], oracleText: spec.text ?? '', isToken: true, tokenColors: spec.colors,
     };
     if (spec.legendary) def.supertypes = ['legendary'];
+    if (spec.snow) def.supertypes = [...def.supertypes, 'snow'];
+    if (spec.land) def.cardTypes = [...def.cardTypes, 'land'];
     if (spec.noncreature) {
       def.cardTypes = def.cardTypes.filter((x) => x !== 'creature');
-      def.typeLine = `Token ${artifact ? 'Artifact ' : ''}- ${subtypeLabel}`;
+      def.typeLine = `Token ${artifact ? 'Artifact ' : ''}${spec.land ? 'Land ' : ''}- ${spec.subtypes.join(' ')}`.replace(/ - $/, '');
       if (!spec.subtypes.includes('Vehicle')) { delete def.power; delete def.toughness; }
     }
     if (spec.abilities) {
@@ -846,6 +848,19 @@ function applyImmediateEffect(
       }
       break;
     }
+    case 'emptyMana': for (const p of resolvePlayerTargets(state, ctx, e.player)) { delete state.players[p].mana; delete state.players[p].tiedMana; } break;
+    case 'spellEnters': {
+      const plus1 = (e.plus1 ?? 0) * (e.per ? evalAmt(state, e.per, ctx) : 1);
+      const item = state.stack.find((x) => x.kind === 'spell' && x.card === ctx.subject);
+      if (item) (item.entersWith ??= []).push({ ...(plus1 ? { plus1 } : {}), ...(e.keywords ? { keywords: e.keywords } : {}), ...(e.until ? { until: e.until } : {}) });
+      break;
+    }
+    case 'noteResolved': {
+      const tally = ((state.turnFacts ??= {}).tally ??= {});
+      const key = `#resolved:${ctx.sourceId ?? ''}:${e.key}`;
+      ctx.resolved = tally[key] = (tally[key] ?? 0) + 1;
+      break;
+    }
     case 'reflex':
       (state.triggerQueue ??= []).push({
         controller: ctx.controller, source: ctx.sourceId ?? ctx.card ?? '', text: e.text, targets: e.targets ?? [], chosen: [], effects: e.effects, ...(e.upTo ? { upTo: true } : {}),
@@ -861,7 +876,7 @@ function applyImmediateEffect(
         });
         break;
       }
-      (state.delayed ??= []).push({ controller: ctx.controller, source: ctx.sourceId ?? ctx.card ?? '', effects: e.effects, targets: [...ctx.targets], ...(e.at ? { at: e.at } : {}), ...(ctx.subject ? { subject: ctx.subject } : {}), ...(ctx.mem?.length ? { mem: [...ctx.mem] } : {}), ...(ctx.subjectPlayer ? { subjectPlayer: ctx.subjectPlayer } : {}) });
+      (state.delayed ??= []).push({ controller: ctx.controller, source: ctx.sourceId ?? ctx.card ?? '', effects: e.fix ? JSON.parse(JSON.stringify(e.effects).replaceAll('{"n":"x"}', JSON.stringify({ n: 'const', v: evalAmt(state, e.fix, ctx) }))) as Effect[] : e.effects, targets: [...ctx.targets], ...(e.at ? { at: e.at } : {}), ...(ctx.subject ? { subject: ctx.subject } : {}), ...(ctx.mem?.length ? { mem: [...ctx.mem] } : {}), ...(ctx.subjectPlayer ? { subjectPlayer: ctx.subjectPlayer } : {}) });
       break;
     case 'removeFromCombat':
       if (state.combat) for (const perm of resolvePermanentTargets(state, ctx, e.target)) {

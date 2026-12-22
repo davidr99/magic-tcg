@@ -364,5 +364,5 @@ export function makeR2Rules(t) {
     return [...first, { kind: 'payX', prompt: 'Pay energy?', cost: '', energy: true, effects: then }];
   }
 
-  return { reword, speeding, finish, keyword, line: own, noun: nouns, condition: whether, amount: howMuch, event, clause, effects: wholes, trigger };
+  return { reword, speeding, finish, keyword, line: own, noun: nouns, condition: whether, amount: howMuch, event, clause, effects: wholes, trigger, title, abilitiesOf };
 }

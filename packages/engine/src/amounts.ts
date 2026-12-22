@@ -104,6 +104,7 @@ export function evalMore(state: GameState, a: Amt, ctx: Ctx, printed: boolean): 
   switch (a.n) {
     case 'const': return a.v;
     case 'speed': return state.players[ctx.controller].speed ?? 0;
+    case 'unspent': { const ps = state.players[ctx.controller]; return [...(ps.mana ?? []), ...(ps.tiedMana ?? []).map((m) => m.c)].filter((c) => !a.c || c === a.c).length; }
     case 'ringTempted': return state.players[ctx.controller].ring ?? 0;
     case 'commonType': return commonType(state, a, ctx);
     case 'when': return whenAmount(state, a, ctx);
@@ -187,6 +188,8 @@ export function checkMore(state: GameState, c: Cond, ctx: Ctx, printed: boolean)
     case 'step': return c.at.includes(state.step);
     case 'beforeAttacks': return state.step === 'upkeep' || state.step === 'main1' || state.step === 'beginCombat' || (state.step === 'declareAttackers' && !state.combat);
     case 'never': return false;
+    case 'playedLand': return state.players[ctx.controller].landsPlayedThisTurn > 0;
+    case 'resolvedNth': { const n = ctx.resolved ?? 0; return c.orMore ? n >= c.n : n === c.n; }
     case 'mayAccelerate': return mayAccelerate(state, ctx.controller);
     case 'is': {
       const id = objectId(state, ctx, c.of);

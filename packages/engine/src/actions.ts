@@ -50,7 +50,7 @@ const VALID_KEYWORDS = new Set([
   'proW', 'proU', 'proB', 'proR', 'proG',
   'noCombatDamage', 'mustBlock', 'mustBeBlocked', 'lure', 'cantAttackAlone', 'cantBlockAlone', 'flanking',
   'startEngines',
-  'ignoresDefender', 'untapsEachTurn', 'noActivate', 'noActivateNonMana',
+  'ignoresDefender', 'untapsEachTurn', 'noActivate', 'noActivateNonMana', 'cantCrew',
   'assignsToughness', 'umbraArmor', 'exileIfDies', 'pro$color',
 ]);
 const VALID_STATICS = new Set([
@@ -96,6 +96,7 @@ const VALID_EFFECTS = new Set([
   'edict', 'attach', 'gainControl', 'regenerate', 'addMana', 'manaChoice', 'may', 'cond', 'delay', 'shuffle', 'fog', 'prevent', 'named', 'energy', 'monarch', 'impulse', 'animate', 'copyToken', 'handPick', 'extraTurn', 'emblem', 'loseGame', 'setLife',
   'transform', 'flickerBack', 'setDay', 'mark', 'unlock',
   'unless', 'forPlayers', 'choose', 'reflex', 'removeFromCombat', 'skipUntap', 'provoke', 'cantBlockMe',
+  'emptyMana', 'spellEnters', 'noteResolved',
   'speed', 'ringTempts', 'ringTempted', 'saddle', 'crewed', 'attachThese', 'unattach',
   'doubleCounters', 'moveCounters', 'removeCounters', 'playerCounters', 'proliferate', 'populate', 'amass', 'bolster', 'explore', 'connive', 'incubate', 'divide',
   'cumulative', 'become', 'switchPT', 'basePT', 'roleToken', 'payX', 'nameChoice',
@@ -725,6 +726,9 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
         if (perm.tapped) throw new ActionError('This permanent is already tapped');
         tapPerm(state, perm, events);
       }
+      if (cost.untapThis && perm) { perm.tapped = false; events.push({ type: 'untapped', player: perm.controller, permanentId: perm.id }); }
+      if (cost.exertThis && perm) perm.stunned = true;
+      if (cost.millCards) runEffects(state, { controller: player, sourceId: action.permanent, targets: [] }, [{ kind: 'mill', player: 'you', count: cost.millCards }], 'none', events, 'ability');
       if (cost.energy) state.players[player].energy = (state.players[player].energy ?? 0) - cost.energy;
       if (cost.counter && perm) {
         changeCounters(perm, cost.counter.name, -cost.counter.count);

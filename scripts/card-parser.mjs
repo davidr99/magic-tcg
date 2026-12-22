@@ -1011,7 +1011,7 @@ export function makeParser(subtypes) {
         const q = noun((m[1] === 'another' ? 'other ' : '') + m[3]);
         if (!q || cost.discard || cost.sac) return null;
         cost.sac = { q: query({ ...q, ctl: 'you' }), count: m[1] === 'another' ? 1 : num(m[2]) };
-      } else if (!A.cost(p, cost) && !zones.costPart(p, cost)) return null;
+      } else if (!A.cost(p, cost) && !zones.costPart(p, cost) && !R2.cost(p, cost)) return null;
     }
     if (['sac', 'discard', 'tapOther', 'bounce', 'exileGy', 'counterFrom', 'crew'].filter((k) => cost[k]).length > 1) return null;
     return { cost, zone };
@@ -1066,7 +1066,7 @@ export function makeParser(subtypes) {
     if (c.zone && (flags.once || flags.times || flags.onceEver || ['counter', 'counterX', 'addCounter', 'bounceSelf', 'exileHere', 'sacrifice'].some((k) => c.cost[k]))) return null;
     if (!c.zone && /^return ~ from your graveyard to /.test(body) && !c.cost.tap && !c.cost.sacrifice) c.zone = 'graveyard';
     if (price) Object.assign(flags, price.flags);
-    if (late && !price) return /^add /.test(body) ? R2.mana(body, c, flags, base) : null;
+    if (late && !price) return /^(?:add |choose a color\. add |for each color among )/.test(body) ? R2.mana(body, c, flags, base) : null;
     const mana = manaOf(body);
     if (/^add /.test(body) && !mana && !c.zone && !flags.sorcery && !flags.any) {
       const [first, ...tail] = body.split('. ');

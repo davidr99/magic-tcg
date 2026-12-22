@@ -4,6 +4,7 @@ import { KEYWORD_LABELS } from './cards';
 const COLOUR: Record<string, string> = { W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green' };
 const EXTRA: Record<string, string> = {
   ignoresDefender: 'Can attack despite defender', untapsEachTurn: 'Untaps in every untap step', noActivate: "Abilities can't be activated",
+  cantCrew: "Can't crew Vehicles",
   noActivateNonMana: "Non-mana abilities can't be activated", cantAttackAlone: "Can't attack alone", cantBlockAlone: "Can't block alone",
   mustBlock: 'Blocks each combat if able', mustBeBlocked: 'Must be blocked if able', lure: 'All creatures able to block it do so',
   assignsToughness: 'Assigns damage equal to its toughness', umbraArmor: 'Umbra armour', exileIfDies: 'Exiled if it would die',

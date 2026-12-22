@@ -760,10 +760,10 @@ export function queueOwnCast(state: GameState, item: StackItem, before: number):
 }
 
 /** How a spell was cast, for the permanent it becomes and for its effects. */
-export function castFacts(item: StackItem): { x?: number; kicked?: boolean; used?: string[]; paid?: string[]; spent?: string; from?: Zone } {
+export function castFacts(item: StackItem): { x?: number; kicked?: boolean; used?: string[]; paid?: string[]; spent?: string; spentKinds?: string[]; from?: Zone } {
   return {
     ...(item.x !== undefined ? { x: item.x } : {}), ...(item.kicked ? { kicked: true } : {}), ...(item.used ? { used: item.used } : {}), ...(item.paid ? { paid: item.paid } : {}),
-    ...(item.spent ? { spent: item.spent } : {}), ...(item.from ? { from: item.from } : {}),
+    ...(item.spent ? { spent: item.spent } : {}), ...(item.spentKinds ? { spentKinds: item.spentKinds } : {}), ...(item.from ? { from: item.from } : {}),
   };
 }
 
@@ -804,7 +804,12 @@ export function unattachedReturns(state: GameState, perm: Permanent): boolean {
 
 export function wayAmount(state: GameState, a: Extract<Amt, { n: 'used' | 'spent' }>, ctx: Partial<EffectCtx> & { controller: PlayerId }, src: Permanent | undefined): number {
   if (a.n === 'used') return (ctx.used ?? src?.used ?? []).filter((n) => n === a.name).length;
-  const s = ctx.spent ?? src?.spent ?? '';
+  const of = a.of && state.turnFacts?.paidWith?.[(a.of === 'subject' ? ctx.subject : ctx.targets?.[0]) ?? ''];
+  const s = a.of ? (of ? of.s : '') : ctx.spent ?? src?.spent ?? '';
+  if (a.from) return ((a.of ? of && of.kinds : ctx.spentKinds ?? src?.spentKinds) ?? []).filter((k) => k === a.from).length;
+  if (a.c === 'colored') return [...s].filter((c) => c !== 'C').length;
+  if (a.c === 'same') return Math.max(...ALL_COLORS.map((c) => [...s].filter((x) => x === c).length));
+  if (a.pairs) return Math.floor([...s].filter((c) => c === a.c).length / 2);
   if (a.c === 'colors') return ALL_COLORS.filter((c) => s.includes(c)).length;
   return a.c ? [...s].filter((c) => c === a.c).length : s.length;
 }

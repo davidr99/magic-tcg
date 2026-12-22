@@ -150,7 +150,7 @@ function couldProduce(state: GameState, player: PlayerId, m: NonNullable<ManaPro
 const tagged = (def: CardDef): string[] | undefined => {
   const out: string[] = [];
   if (def.supertypes.includes('snow')) out.push('snow');
-  for (const t of ['Treasure', 'Cave']) if (hasSubtype(def, t)) out.push(t);
+  for (const t of ['Treasure', 'Cave', 'Desert']) if (hasSubtype(def, t)) out.push(t);
   return out.length ? out : undefined;
 };
 export const manaTags = tagged;
@@ -170,6 +170,7 @@ export function sourceWays(state: GameState, player: PlayerId, perm: Permanent, 
     const n = way.per ? evalAmt(state, way.per, ctx) : 1;
     const colors = way.from ? couldProduce(state, player, way.from, perm.id) : way.colors;
     if (!colors.length && !way.units) continue;
+    if (way.from?.every) { ways.push(colors.map((c) => ({ colors: [c], ...(way.only ? { only: way.only } : {}), ...(kinds ? { kinds } : {}) }))); continue; }
     const one: ManaUnit = { colors: [...colors], ...(way.only ? { only: way.only } : {}), ...(way.rider ? { rider: [{ colors: [...colors], r: way.rider }] } : {}), ...(kinds ? { kinds } : {}) };
     const units: ManaUnit[] = [];
     for (let i = 0; i < n; i++) {
@@ -315,7 +316,7 @@ export function emptyPools(state: GameState, turnEnds = false): void {
 // ---------------------------------------------------------------------------
 
 /** What the last payment was made with, until the spell or ability it paid for is on the stack. */
-let lastPaid: { riders: { r: ManaRider; source: string }[]; kinds: string[] } | null = null;
+let lastPaid: { riders: { r: ManaRider; source: string }[]; kinds: string[]; spent: string } | null = null;
 export function notePaid(what: typeof lastPaid): void { lastPaid = what; }
 
 /** Tell a spell or ability what its mana was, and let that mana's "when you spend this mana" abilities trigger. */
@@ -323,6 +324,7 @@ export function settlePaid(state: GameState, item: StackItem, _events: GameEvent
   const paid = lastPaid;
   lastPaid = null;
   if (!paid) return;
+  if (paid.spent && item.kind === 'spell') item.spent ??= paid.spent;
   if (paid.kinds.length) item.spentKinds = paid.kinds;
   const seen = new Set<string>();
   for (const { r, source } of paid.riders) {
@@ -363,6 +365,7 @@ export function manaChoice(state: GameState, ctx: EffectCtx, e: Extract<Effect, 
   const colors = (all.includes('any') ? [...ALL, ...(all.includes('C') ? ['C' as const] : [])] : all) as Color2[];
   const n = (m.per ? evalAmt(state, m.per, ctx) : 1) * (m.count ?? 1);
   if (!colors.length || n <= 0) return [];
+  if (m.from?.every) return [{ kind: 'addMana', mana: colors, ...(m.only ? { only: m.only } : {}), ...(e.keep ? { keep: true } : {}) }];
   const add = (c: Color2, count: number): Effect[] => (count > 0 ? [{ kind: 'addMana', mana: Array<Color2>(count).fill(c), ...(m.only ? { only: m.only } : {}), ...(m.rider ? { rider: m.rider } : {}), ...(e.keep ? { keep: true } : {}), ...(e.player ? { player: e.player } : {}) }] : []);
   const [first, ...others] = colors;
   if (!others.length) return add(first!, n);

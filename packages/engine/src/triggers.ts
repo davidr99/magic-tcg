@@ -169,6 +169,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
     case 'spellCast': {
       const item = state.stack.find((x) => x.id === e.stackId);
       const n = (((state.turnFacts ??= {}).cast ??= {})[e.player] ?? 0) + 1;
+      if (item) { const paid = { s: item.spent ?? '', ...(item.spentKinds ? { kinds: item.spentKinds } : {}) }; Object.assign(state.turnFacts.paidWith ??= {}, { [item.card]: paid, [item.id]: paid }); }
       if (item) queueOwnCast(state, item, (state.turnFacts.cast!.p1 ?? 0) + (state.turnFacts.cast!.p2 ?? 0));
       state.turnFacts.cast![e.player] = n;
       const card = state.cardDefs[e.card];
@@ -271,9 +272,9 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
     if (e.type === 'spellCast' || e.type === 'abilityActivated' || (e.type === 'stepChanged' && state.stack.length === 0)) delete state.chain;
     const occs = occurrences(state, events, i);
     if (occs.length === 0) continue;
-    if (e.type === 'stepChanged' && (e.step === 'end' || e.step === 'upkeep' || e.step === 'endCombat') && state.delayed?.length) {
+    if (e.type === 'stepChanged' && (e.step === 'end' || e.step === 'upkeep' || e.step === 'endCombat' || e.step === 'main1' || e.step === 'main2') && state.delayed?.length) {
       const mine = (d: { controller: PlayerId }): boolean => d.controller === e.player;
-      const now = state.delayed.filter((d) => (e.step === 'upkeep' ? d.at === 'upkeep' || (d.at === 'yourUpkeep' && mine(d)) : e.step === 'endCombat' ? d.at === 'endCombat' : !d.at || (d.at === 'yourEnd' && mine(d))));
+      const now = state.delayed.filter((d) => (e.step === 'upkeep' ? d.at === 'upkeep' || (d.at === 'yourUpkeep' && mine(d)) : e.step === 'main1' || e.step === 'main2' ? mine(d) && (d.at === 'yourMain' || (d.at === 'yourFirstMain' && e.step === 'main1')) : e.step === 'endCombat' ? d.at === 'endCombat' : !d.at || (d.at === 'yourEnd' && mine(d))));
       for (const d of now) queueDelayed(state, d);
       state.delayed = state.delayed.filter((d) => !now.includes(d));
     }
@@ -332,6 +333,12 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
             const first = def.triggers!.findIndex((x) => x.once && x.text === t.text);
             if (uses[`t${first}`]) continue;
             uses[`t${first}`] = 1;
+          }
+          if (t.onlyNext) {
+            const ps = state.players[src.controller];
+            if (!ps.emblems?.includes(src)) continue;
+            ps.emblems = ps.emblems.filter((x) => x !== src);
+            if (!ps.emblems.length) delete ps.emblems;
           }
           queue(state, {
             controller: src.controller, source: src.id, text: t.text ?? `${def.name} trigger`, targets: t.targets ?? [], chosen: [], effects: t.effects,

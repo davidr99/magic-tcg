@@ -190,7 +190,7 @@ export function totalPower(state: GameState, ids: readonly string[], how: HelpKi
 /** What may be sacrificed or discarded for a cost, and how many are needed; null when the cost has no such choice. */
 export function costChoices(state: GameState, player: PlayerId, cost: AbilityCost | undefined, card: string): { ids: string[]; count: number; power?: number; zone: 'battlefield' | 'hand' | 'graveyard'; prompt: string; how?: 'tap' | 'bounce' | 'exile' | 'counter' } | null {
   if (cost?.crew !== undefined) {
-    const ids = state.players[player].battlefield.filter((x) => x.id !== card && !x.tapped && defOf(state, x.id).cardTypes.includes('creature')).map((x) => x.id);
+    const ids = state.players[player].battlefield.filter((x) => x.id !== card && !x.tapped && defOf(state, x.id).cardTypes.includes('creature') && (cost.saddle || !hasKeyword(state, x, 'cantCrew'))).map((x) => x.id);
     return { ids, count: 1, power: cost.crew, zone: 'battlefield', prompt: `${cost.saddle ? 'Saddle' : 'Crew'} ${cost.crew}: tap creatures with total power ${cost.crew} or more (choose none to cancel).` };
   }
   if (cost?.craft) return { ids: craftMaterials(state, player, cost.craft, card), count: 1, zone: 'battlefield', prompt: 'Exile one of these to craft (choose none to cancel).' };
@@ -243,6 +243,8 @@ export function costBlockReason(state: GameState, player: PlayerId, cost: Abilit
     if (have < cost.counter.count) return 'Not enough counters';
   }
   if (cost?.counterX && countersOn(findPermanent(state, card)?.perm, cost.counterX) < 1) return 'Not enough counters';
+  if (cost?.millCards && state.players[player].library.length < cost.millCards) return 'Not enough cards to mill';
+  if (cost?.untapThis && !findPermanent(state, card)?.perm.tapped) return 'This permanent is not tapped';
   if (cost?.discardRandom && state.players[player].hand.filter((id) => id !== card).length < cost.discardRandom) return 'Not enough cards to discard';
   if (cost?.life && (state.players[player].life < cost.life || hasRule(state, player, 'lifeLocked'))) return 'Not enough life';
   if (cost?.take) return abilityCostPayable(state, player, cost, card, '', 1) ? null : 'The cost cannot be paid';
@@ -393,6 +395,7 @@ export function activationBlockReason(state: GameState, player: PlayerId, permId
     if (state.stack.length > 0) return 'You can only activate this when the stack is empty';
   }
   const cost = ability.cost;
+  if (cost.untapThis && perm && isCreatureCard(def) && perm.summoningSick && !hasKeyword(state, perm, 'haste')) return 'This creature has summoning sickness';
   if (cost.tap && perm) {
     if (perm.tapped) return 'This permanent is already tapped';
     if (isCreatureCard(def) && perm.summoningSick && !hasKeyword(state, perm, 'haste')) return 'This creature has summoning sickness';

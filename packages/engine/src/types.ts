@@ -27,6 +27,8 @@ export type Keyword =
   | 'ignoresDefender' | 'untapsEachTurn'
   /** Its activated abilities can't be activated (at all / unless they are mana abilities). */
   | 'noActivate' | 'noActivateNonMana'
+  /** It can't crew Vehicles. */
+  | 'cantCrew'
   | 'assignsToughness' | 'umbraArmor' | 'exileIfDies'
   | ParamKeyword;
 
@@ -58,7 +60,7 @@ export interface ManaProduction {
   only?: ManaLimit;
   rider?: ManaRider;
   /** `colors` are the ones these permanents (lands by default) could produce, or with `ofColors` have. */
-  from?: { who: 'you' | 'opp' | 'any'; q?: QueryKind; attached?: boolean; colorsOnly?: boolean; ofColors?: boolean; /** Cards exiled with it, or in your graveyard. */ zone?: 'linked' | 'graveyard' };
+  from?: { who: 'you' | 'opp' | 'any'; q?: QueryKind; attached?: boolean; colorsOnly?: boolean; ofColors?: boolean; /** One mana of each of those colours instead of any one of them. */ every?: boolean; /** Cards exiled with it, or in your graveyard. */ zone?: 'linked' | 'graveyard' };
   /** Other mana abilities of the same permanent with a plain {T} cost. */
   more?: ManaProduction[];
 }
@@ -195,7 +197,9 @@ export type Amt =
   /** How many times an optional cost (by its name) was paid. */
   | { n: 'used'; name: string }
   /** Mana spent to cast it: all of it, of one colour, or the number of different colours. */
-  | { n: 'spent'; c?: Color | 'colors' }
+  | { n: 'spent'; of?: 'subject' | 'chosen0'; /** Also: mana of any colour, or the most of one colour. */ c?: Color2 | 'colors' | 'colored' | 'same'; /** Mana from such a source only. */ from?: string; /** Count two of them as one. */ pairs?: boolean }
+  /** Unspent mana you have. */
+  | { n: 'unspent'; c?: Color }
   /** Permanents sacrificed (or cards discarded...) to pay the cost. */
   | { n: 'paid'; of: 'power' | 'toughness' | 'mv' | 'count' }
   /** Named counters on an object, or on all matching ones ('any' = every kind). */
@@ -260,6 +264,8 @@ export type Cond =
   | { k: 'step'; at: Step[] }
   /** Before attackers are declared, on any turn. */
   | { k: 'beforeAttacks' }
+  /** You played a land this turn; this ability is resolving for the nth time this turn. */
+  | { k: 'playedLand' } | { k: 'resolvedNth'; n: number; orMore?: boolean }
   /** Your speed can still go up. */
   | { k: 'mayAccelerate' }
   /** You were not the starting player. */
@@ -358,7 +364,7 @@ export type Effect =
   | { kind: 'loseLife'; player: EffectTarget; amount: number; per?: Amt }
   | { kind: 'mill'; player: EffectTarget; count: number; per?: Amt; exile?: boolean }
   | { kind: 'scry'; player: EffectTarget; count: number; per?: Amt; surveil?: boolean }
-  | { kind: 'createTokens'; /** Later effects speak of these tokens ('mem'). */ note?: boolean; attachSource?: boolean; count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[]; artifact?: boolean; enchantment?: boolean; /** Equipment and Vehicles. */ noncreature?: boolean; tapped?: boolean; attacking?: boolean; per?: Amt; forPlayer?: EffectTarget; abilities?: TokenAbilities; text?: string; hasteNow?: boolean; atEnd?: 'sacrifice' | 'exile'; endAt?: DelayedAt; perPower?: Amt; legendary?: boolean }
+  | { kind: 'createTokens'; /** Later effects speak of these tokens ('mem'). */ note?: boolean; attachSource?: boolean; count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[]; artifact?: boolean; enchantment?: boolean; /** Equipment and Vehicles. */ noncreature?: boolean; /** Lands; snow ones. */ land?: boolean; snow?: boolean; tapped?: boolean; attacking?: boolean; per?: Amt; forPlayer?: EffectTarget; abilities?: TokenAbilities; text?: string; hasteNow?: boolean; atEnd?: 'sacrifice' | 'exile'; endAt?: DelayedAt; perPower?: Amt; legendary?: boolean }
   | { kind: 'namedToken'; name: 'Treasure' | 'Food' | 'Clue' | 'Blood' | 'Gold' | 'Map' | 'Lander' | 'Junk' | 'Mutagen'; count: number; note?: boolean; tapped?: boolean; per?: Amt; forPlayer?: EffectTarget }
   | { kind: 'searchLand'; count: number; tapped: boolean; oneToHand?: boolean }
   | { kind: 'search'; q: QueryKind; count: number; to: 'hand' | 'battlefield' | 'top'; tapped?: boolean; /** Another player searches their own library. */ who?: EffectTarget }
@@ -400,7 +406,13 @@ export type Effect =
   /** The target can't block the source this turn. */
   | { kind: 'cantBlockMe'; target: PermanentEffectTarget }
   | { kind: 'cond'; if: Cond; effects: Effect[]; otherwise?: Effect[] }
-  | { kind: 'delay'; effects: Effect[]; at?: DelayedAt }
+  | { kind: 'delay'; effects: Effect[]; at?: DelayedAt; /** X in those effects is this amount, read now. */ fix?: Amt }
+  /** They lose all unspent mana. */
+  | { kind: 'emptyMana'; player: EffectTarget }
+  /** The permanent the spell of this event becomes enters with more +1/+1 counters or gains keywords. */
+  | { kind: 'spellEnters'; plus1?: number; per?: Amt; keywords?: Keyword[]; until?: 'endOfTurn' | 'yourNextTurn' }
+  /** Counts resolutions of this ability for `resolvedNth`. */
+  | { kind: 'noteResolved'; key: string }
   | { kind: 'fog' }
   | { kind: 'prevent'; target: EffectTarget | QueryKind; amount: number; per?: Amt }
   /** Put named counters on the source, or on `target`. */
@@ -489,7 +501,9 @@ export type PickAct = 'hand' | 'tap' | 'untap' | 'exile' | 'counter' | 'destroy'
   | 'attach' | 'bearer' | 'note';
 
 /** When a delayed effect happens: the next end step (default), any upkeep, your next upkeep, the end of combat, your next end step. */
-export type DelayedAt = 'upkeep' | 'yourUpkeep' | 'endCombat' | 'yourEnd';
+export type DelayedAt = 'upkeep' | 'yourUpkeep' | 'endCombat' | 'yourEnd'
+  /** Your next main phase; your next first main phase. */
+  | 'yourMain' | 'yourFirstMain';
 
 /** Something a player may do or pay while an effect resolves. Exactly one field is set. */
 export interface Payment {
@@ -524,7 +538,7 @@ export interface EnterHow {
   /** The permanent `attach` stands for ('' when it is gone). Filled in by the engine. */
   host?: string;
   /** How the spell that becomes this was cast. Filled in by the engine. */
-  cast?: { x?: number; kicked?: boolean; wasCast?: 'hand' | 'other'; used?: string[]; spent?: string; from?: Zone; item?: StackItem };
+  cast?: { x?: number; kicked?: boolean; wasCast?: 'hand' | 'other'; used?: string[]; spent?: string; spentKinds?: string[]; from?: Zone; item?: StackItem };
 }
 /** Changes to a copy ("except it's a 1/1 and has flying"). */
 export interface CopyExcept {
@@ -654,6 +668,8 @@ export interface TriggerDef {
   /** How many modes to choose (default one); `fresh` modes can be chosen once per game. */
   choose?: { min: number; max: number; fresh?: boolean };
   once?: boolean;
+  /** "When you next ...": the emblem holding this ends as it triggers. */
+  onlyNext?: boolean;
   /** Only the nth time it happens each turn (draws and spells). */
   nth?: number;
   /** `youAttack`: how many creatures it takes, counted as attackers are declared. */
@@ -845,6 +861,10 @@ export interface AbilityCost {
   take?: CostTake[];
   /** Pay X life. */
   lifeX?: boolean;
+  /** Mill this many cards; exert this permanent; untap it ({Q}). */
+  millCards?: number;
+  exertThis?: boolean;
+  untapThis?: boolean;
 }
 
 /** Cards or permanents of yours that pay for something. `behold`: on the battlefield or in hand. */
@@ -1186,6 +1206,7 @@ export interface Permanent {
   /** Ways and optional costs used to cast it, mana spent (as "RRG"), and the zone it was cast from. */
   used?: string[];
   spent?: string;
+  spentKinds?: string[];
   from?: Zone;
   /** The card it really is while it is face down, bestowed or lastingly changed. */
   trueCard?: string;
@@ -1371,6 +1392,8 @@ export type AfterEffect = 'finishResolution' | 'finishCleanup' | 'finishMulligan
 
 export interface EffectCtx {
   controller: PlayerId;
+  /** How many times this ability has resolved this turn, once counted. */
+  resolved?: number;
   sourceId?: string;
   stackItemId?: string;
   targets: string[];
@@ -1400,6 +1423,7 @@ export interface EffectCtx {
   votes?: number[];
   used?: string[];
   spent?: string;
+  spentKinds?: string[];
   from?: Zone;
   spell?: StackItem;
   /** Information about targets as the spell or ability began to resolve. */
@@ -1489,7 +1513,7 @@ export interface GameState {
   /** Cards exiled with a permanent, for its abilities that refer to them. */
   linked?: Record<string, string[]>;
   /** Things that happened this turn. */
-  turnFacts?: { counts?: Record<string, number>; discarded?: string[]; hit?: Partial<Record<PlayerId, string[]>>; died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[]; tally?: Record<string, number>; hurtBy?: Record<string, string[]>; spells?: Partial<Record<PlayerId, string[]>>; playedFrom?: string[] };
+  turnFacts?: { counts?: Record<string, number>; discarded?: string[]; hit?: Partial<Record<PlayerId, string[]>>; died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[]; tally?: Record<string, number>; hurtBy?: Record<string, string[]>; spells?: Partial<Record<PlayerId, string[]>>; playedFrom?: string[]; /** What spells cast this turn were paid with, by card and by stack id. */ paidWith?: Record<string, { s: string; kinds?: string[] }> };
 }
 
 export interface GameConfig {

@@ -4,6 +4,8 @@
 import { makeR2Costs } from './parser-r2-costs.mjs';
 import { makeR2Words } from './parser-r2-words.mjs';
 import { makeR2Rules } from './parser-r2-rules.mjs';
+import { makeR2Spent } from './parser-r2-spent.mjs';
+import { makeR2More } from './parser-r2-more.mjs';
 
 const COLORS = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
 const FIVE = ['W', 'U', 'B', 'R', 'G'];
@@ -228,6 +230,8 @@ export function makeR2Mana(t) {
   const not = (c) => ({ k: 'not', c });
   /** Text of a mana ability that is about nothing but the mana: its productions and leftover sentences. */
   function production(body, env, base) {
+    const odd = extra.production(body);
+    if (odd) return { made: odd, rest: [] };
     const list = body.split(/\. /);
     const first = list.shift();
     let m;
@@ -391,15 +395,16 @@ export function makeR2Mana(t) {
       return out;
     };
     return (card, meta, text) => {
-      const odd = mask(text, ODD);
+      const odd = mask(spent.clear(text), ODD);
       const tries = odd === text ? [text] : [odd];
       const masked = odd.replace(KEYCOST, (x, k, cost) => k + mask(cost, HYBRID));
       if (masked !== odd) tries.push(masked);
       for (const t1 of [...tries]) { const w = rules.reword(t1, card, meta); if (w !== t1) tries.push(w); }
+      for (const t1 of [...tries]) { const w = extra.reword(t1); if (w !== t1) tries.push(w); }
       let first;
       for (const t1 of tries) {
         const def = t1 === text ? convert(card, meta, text) : again(card, meta, t1);
-        if (def) { if (!symbols(def, text)) { parser.rejected = '(Phyrexian mana)'; return null; } return rules.finish(def); }
+        if (def) { if (!symbols(def, text)) { parser.rejected = '(Phyrexian mana)'; return null; } return spent.finish(rules.finish(def)); }
         first ??= parser.rejected;
       }
       parser.rejected = tries.length > 1 && tries.at(-1) !== odd ? parser.rejected : first;
@@ -409,6 +414,8 @@ export function makeR2Mana(t) {
   const costs = makeR2Costs(t, { sets, purposes });
   const rules = makeR2Rules(t);
   const words = makeR2Words(t);
+  const spent = makeR2Spent(t);
+  const extra = makeR2More({ ...t, rules });
   /** Lines the older rules could not read. */
   function line(text, bullets, def, base) {
     if (bullets.length || base.spell) return false;
@@ -416,5 +423,5 @@ export function makeR2Mana(t) {
     if (st) { if (st.length) (def.static ??= []).push(...st); return true; }
     return false;
   }
-  return { mana, words: { each: words.each, condition: (x, env) => words.condition(x, env) ?? rules.condition(x, env), amount: (x, env) => words.amount(x, env) ?? rules.amount(x, env) }, line, castLine: (l, def, base) => costs.own(l, def, base) || rules.line(l, def, base), keyword: rules.keyword, noun: rules.noun, event: rules.event, effects: rules.effects, abilityPrice: costs.abilityPrice, clause: (text, env) => addClause(text, env) ?? costs.clause(text, env) ?? rules.clause(text, env), sets, addClause, follow, joinInto, wrap, purposes, castPurpose, limit, plain, COST };
+  return { mana, words: { each: (x, env) => spent.each(x, env) ?? words.each(x, env), condition: (x, env) => spent.condition(x, env) ?? words.condition(x, env) ?? rules.condition(x, env) ?? extra.condition(x, env), amount: (x, env) => spent.amount(x, env) ?? words.amount(x, env) ?? rules.amount(x, env) ?? extra.amount(x, env) }, line, castLine: (l, def, base) => spent.line(l, def, base) || costs.own(l, def, base) || rules.line(l, def, base) || extra.line(l, def, base), cost: extra.cost, keyword: rules.keyword, noun: rules.noun, event: rules.event, effects: (x, env) => spent.effects(x, env) ?? rules.effects(x, env) ?? extra.effects(x, env), abilityPrice: costs.abilityPrice, clause: (text, env) => addClause(text, env) ?? costs.clause(text, env) ?? rules.clause(text, env) ?? extra.clause(text, env), sets, addClause, follow, joinInto, wrap, purposes, castPurpose, limit, plain, COST };
 }
