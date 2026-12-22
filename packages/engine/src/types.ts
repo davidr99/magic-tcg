@@ -308,7 +308,7 @@ export type PermanentEffectTarget =
 
 /** `per` multiplies the printed number by a value read from the game. */
 export type Effect =
-  | { kind: 'damage'; target: PermanentEffectTarget | 'opponent' | 'eachOpponent' | 'eachPlayer' | 'you' | 'triggerPlayer' | 'controllerOf0' | 'controllerOf1' | 'controllerOfSubject' | 'attacked' | 'subjectAttacked' | 'defender'; amount: number; per?: Amt; from?: 'chosen0' | 'chosen1' | 'subject'; exile?: boolean } & Side
+  | { kind: 'damage'; target: PermanentEffectTarget | 'opponent' | 'hostPlayer' | 'eachOpponent' | 'eachPlayer' | 'you' | 'triggerPlayer' | 'controllerOf0' | 'controllerOf1' | 'controllerOfSubject' | 'attacked' | 'subjectAttacked' | 'defender'; amount: number; per?: Amt; from?: 'chosen0' | 'chosen1' | 'subject'; exile?: boolean } & Side
   | { kind: 'destroy'; target: PermanentEffectTarget; noRegen?: boolean } & Side
   | { kind: 'exile'; target: PermanentEffectTarget; controllerGainsLife?: boolean; untilLeaves?: boolean } & Side
   | { kind: 'returnToHand'; target: PermanentEffectTarget } & Side

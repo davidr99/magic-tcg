@@ -15,7 +15,7 @@ import { putCounters } from './amounts.js';
 import { refreshDerived } from './layers.js';
 import { graveyardOf } from './replace.js';
 import { castForbidden, castWithFlash } from './rules.js';
-import { castVariants, inHandOrPlayable, modeSets, playSource, rebaseTargets, spellParts, targetCombos, type CastVariant, type PlaySource } from './legal.js';
+import { castVariants, hasPossibleBlockers, inHandOrPlayable, modeSets, playSource, rebaseTargets, spellParts, targetCombos, type CastVariant, type PlaySource } from './legal.js';
 import { shuffle } from './rng.js';
 import { collectTriggers, describeTarget, triggerWard } from './triggers.js';
 
@@ -801,8 +801,9 @@ export function wayCond(state: GameState, c: Extract<Cond, { k: 'used' | 'spent'
     case 'hitBy': { const hit = state.turnFacts?.hit?.[ctx.controller] ?? []; return hit.some((s) => s === '*' || c.st.includes(s)); }
     case 'during': {
       if (c.steps && !c.steps.includes(state.step)) return false;
-      const blocked = state.step === 'combatDamage' || state.step === 'endCombat' || (state.step === 'declareBlockers' && (!!state.combat?.blocksDeclared || state.priority === state.activePlayer));
-      return c.blocked === undefined || c.blocked === blocked;
+      if (c.blocked === undefined) return true;
+      const blocked = state.step === 'combatDamage' || state.step === 'endCombat' || (state.step === 'declareBlockers' && (!!state.combat?.blocksDeclared || state.priority === state.activePlayer || !hasPossibleBlockers(state, opponentOf(state.activePlayer))));
+      return c.blocked === blocked;
     }
     case 'attached': return !!src?.attachedTo;
     case 'blocksDone': return blocksDone(state, ctx.controller);

@@ -290,7 +290,7 @@ describe('blocking', () => {
   });
   it('Curtain of Light: an unblocked attacker becomes blocked and deals no damage', () => {
     let s = game({ p1Board: ['Craw Wurm'], p2Hand: ['Curtain of Light'], p2Board: many(2, 'Plains') });
-    s = until(attack(toAttack(s), ['Craw Wurm']), (x) => x.step === 'declareBlockers' && !!x.combat?.blocksDeclared && x.priority === 'p2');
+    s = until(attack(toAttack(s), ['Craw Wurm']), (x) => x.step === 'declareBlockers' && x.priority === 'p2');
     s = cast(s, 'Curtain of Light', [boardCard(s, 'p1', 'Craw Wurm').id], undefined, 'p2');
     s = until(s, (x) => x.step === 'main2');
     expect(s.players.p2.life).toBe(20);
