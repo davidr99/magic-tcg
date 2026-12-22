@@ -1221,7 +1221,7 @@ export function makeRules(h) {
     // There is one opponent.
     if ((m = l.match(/^(.*?)for each opponent, (.*?\btarget (?:.+?)) that player controls\b(.*)$/)) && !/when you do/.test(l)) l = `${m[1]}${m[2]} an opponent controls${third(m[3])}`;
     l = l.replace(/\bthe player to your (?:left|right)\b/g, 'an opponent').replace(/\bif your team controls another\b/g, 'if you control another').replace(/\bchoose an opponent at random\. ~ attacks that player this combat if able/, '~ attacks the opponent this combat if able')
-      .replace(/\bthat attacking player\b/g, 'that player').replace(/\bat this turn's next end of combat\b/g, 'at end of combat').replace(/\bdestroy both creatures\b/g, 'destroy that creature and ~')
+      .replace(/\bthat attacking player\b/g, 'that player').replace(/\bat this turn's next end of combat\b/g, 'at end of combat').replace(/\bdestroy both creatures\b/g, `destroy that creature and ${/equipped creature/.test(l) ? 'equipped creature' : /enchanted creature/.test(l) ? 'enchanted creature' : '~'}`)
       .replace(/\battacks? target opponent this turn if able\b/g, 'attacks the opponent this turn if able')
       .replace(/ and attacks? a player other than you if able\b/g, '')
       .replace(/(\. )other (creatures (?:they|that player) controls? can't block this turn)/g, '$1the other $2').replace(/\btarget opponent chosen at random\b/g, 'target opponent').replace(/^simultaneously, all phased/, 'all phased').replace(/^creatures you control also (get|have) /, 'creatures you control $1 ')
