@@ -762,7 +762,10 @@ export function makeZones(p) {
     if (!under && !/~/.test(what)) return null;
     const how = { ...(tap1 || tap2 ? { tapped: true } : {}), ...(under === 'your' ? {} : { ownerControls: true }) };
     if (withs) { const w = words.withs(withs.trim(), e2); if (!w) return null; Object.assign(how, w); }
+    const before = [...env.targets];
     const target = p.obj(what, e2);
+    // Only trying: a player the words aim at must not stay behind as a target.
+    if (!commit) env.targets = before;
     if (!target || target === 'attachedTo') return null;
     let first;
     let what2;

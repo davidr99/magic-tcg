@@ -20,7 +20,7 @@ function check(label, targets, effects, aura = false) {
   // A target may be described by an earlier one.
   for (const m of JSON.stringify(targets ?? []).matchAll(/@chosen(\d)/g)) used.add(Number(m[1]));
   // These effects always act on their targets by position.
-  if (/"kind":"fight"/.test(text) && !/"a":"self"/.test(text)) { used.add(0); used.add(1); }
+  if (/"kind":"fight"/.test(text) && !/"a":"(self|attachedTo)"/.test(text)) { used.add(0); used.add(1); }
   if (/"kind":"counter(Spell|UnlessPay)"(?!,"target":"subject")/.test(text)) used.add(0);
   // "That player controls" after one targeted opponent: with two players that is the opponent.
   if (n === 1 && (targets[0].kind ?? targets[0]) === 'opponent' && /ctl\\*":\\*"opp/.test(text)) used.add(0);
