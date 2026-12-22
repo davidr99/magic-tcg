@@ -1292,7 +1292,10 @@ export function makeParser(subtypes) {
     if (quotes) base.quotes = quotes.map((raw) => ({ raw, low: raw.toLowerCase().replace(/−/g, '-').replace(/’/g, "'").replace(/\bthis (?:emblem|token|creature)\b/g, '~').replace(/\benters the battlefield\b/g, 'enters') }));
     if (spell) text = text.replace(/\bthis spell deals\b/g, '~ deals').replace(/\bthis spell was kicked\b/g, '~ was kicked');
     // "It" right after the card itself was named means the card.
-    text = text.replace(/\b(if (?:~|this spell) was (?:kicked|bargained)[^,.]*, )it deals\b/g, '$1~ deals').replace(/\b(if ~ isn't a creature, )it becomes\b/g, '$1~ becomes').replace(/\b(sacrifice ~ and )it deals\b/g, '$1~ deals');
+    text = text.replace(/\b(if (?:~|this spell) was (?:kicked|bargained)[^,.]*, )it deals\b/g, '$1~ deals').replace(/\b(if ~ isn't a creature, )it becomes\b/g, '$1~ becomes').replace(/\b(sacrifice ~ and )it deals\b/g, '$1~ deals')
+      .replace(/\b(if ~ isn't a creature, put an? [a-z]+ counter on )it\b/g, '$1~')
+      // The one time limit at the end covers both halves.
+      .replace(/(becomes? (?:an )?artifact creatures? with base power and toughness \d+\/\d+) and gains ([a-z ,]+?) until end of turn/g, '$1 until end of turn. it gains $2 until end of turn');
     parser.cardName = card.name.toLowerCase();
     failed.clear();
     let lines = zones.joinRows(text.split('\n').map((l) => l.trim().replace(new RegExp(`^(?:${ABILITY_WORDS}) — `), '')).map(tx.unword).map(A.words).filter((l) => l && l !== '.'));

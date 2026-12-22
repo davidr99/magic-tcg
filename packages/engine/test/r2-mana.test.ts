@@ -333,6 +333,21 @@ describe('Equipment', () => {
 });
 
 describe('Vehicles, Mounts and Spacecraft', () => {
+  it('Synthesizer Labship animates an artifact for one turn only', () => {
+    let s = freshGame({ ...base, p1Board: ['Synthesizer Labship', 'Millstone'] });
+    boardCard(s, 'p1', 'Synthesizer Labship').counters = { charge: 2 };
+    refreshDerived(s);
+    const stone = boardCard(s, 'p1', 'Millstone').id;
+    s = until(s, (x) => x.step === 'declareAttackers' || x.step === 'main2' || x.activePlayer === 'p2');
+    expect(defOf(s, stone).cardTypes).toContain('creature');
+    s = until(s, (x) => x.activePlayer === 'p2');
+    expect(defOf(s, stone).cardTypes).toEqual(['artifact']);
+  });
+  it('Sarcophagus counts deaths on itself', () => {
+    let s = freshGame({ ...base, p1Hand: ['Lightning Bolt'], p1Board: ['Mountain', 'Sarcophagus, Ship of the Dead'], p2Board: ['Grizzly Bears'] });
+    s = cast(s, 'Lightning Bolt', target(boardCard(s, 'p2', 'Grizzly Bears').id));
+    expect(boardCard(s, 'p1', 'Sarcophagus, Ship of the Dead').counters?.charge).toBe(1);
+  });
   it('Deathless Pilot crews with two more power', () => {
     let s = freshGame({ ...base, p1Board: ['Deathless Pilot', "Smuggler's Copter", 'Mobilizer Mech'] });
     // Mobilizer Mech needs crew 3; the Pilot has power 2 but counts as 4.
@@ -398,6 +413,22 @@ describe('speed, the Ring and energy', () => {
     s = attack(s, [bear]);
     expect(s.players.p1.hand).toHaveLength(hand);
     expect(s.players.p1.graveyard).toHaveLength(1);
+  });
+  it('a countered spell is still known: Glorious Gale looks at whether it was legendary', () => {
+    const go = (name: string): number | undefined => {
+      let s = freshGame({ ...base, p1Hand: [name], p1Board: n(4, 'Plains'), p2Hand: ['Glorious Gale'], p2Board: ['Island', 'Island', 'Hill Giant'] });
+      s = toOpponent(play(s, 'p1', castsOf(s, handCard(s, 'p1', name))[0]!).state);
+      s = settle(play(s, 'p2', castsOf(s, handCard(s, 'p2', 'Glorious Gale'), 'p2')[0]!).state);
+      expect(s.players.p1.graveyard).toHaveLength(1);
+      return s.players.p2.ring;
+    };
+    expect(go('Isamaru, Hound of Konda')).toBe(1);
+    expect(go('Savannah Lions')).toBeUndefined();
+  });
+  it('prowess printed twice works twice', () => {
+    let s = freshGame({ ...base, p1Hand: ['Lightning Bolt'], p1Board: ['Mountain', 'Reverend Mother Jessica'] });
+    s = cast(s, 'Lightning Bolt', target('p2'));
+    expect(size(s, boardCard(s, 'p1', 'Reverend Mother Jessica'))).toBe('4/4');
   });
   it('Call of the Ring pays life for a card when a Ring-bearer is chosen', () => {
     let s = freshGame({ ...base, p1Board: ['Call of the Ring', 'Grizzly Bears'], active: 'p2', turn: 2 });

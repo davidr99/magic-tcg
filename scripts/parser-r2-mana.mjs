@@ -405,6 +405,13 @@ export function makeR2Mana(t) {
 
   const KEYCOST = /((?:^|\n|, )(?:equip|cycling|kicker|flashback|multikicker|ward|echo|cumulative upkeep|bestow|evoke|dash|spectacle|blitz|buyback|crew|unearth|morph|megamorph|disguise|madness|suspend \d+—|foretell|plot|overload|entwine|escalate|replicate|ninjutsu|outlast|scavenge|embalm|eternalize|encore|adapt|reconfigure|prowl|surge|emerge|mutate|escape—|disturb|prototype|squad|offspring|warp|harmonize|mobilize|impending \d+—|level up|transmute|forecast|recover|reinforce \d+—|fortify|miracle|awaken \d+—|channel|craft|freerunning|sneak|mayhem|web-slinging|[a-z]+cycling|basic landcycling)[ —]?)((?:\{[^}]+\})+)/gi;
 
+  /** "Prowess, prowess": the keyword is known only once, so the others are written out. */
+  function sameTwice(def, text) {
+    const times = (text.match(/^(?=.*\bprowess, prowess\b)[a-z, ]+$/im)?.[0].match(/\bprowess\b/gi) ?? []).length;
+    for (let i = 1; i < times; i++) (def.triggers ??= []).push({ on: 'cast', player: 'you', who: 'q:{"nt":["creature"]}', text: 'Prowess', effects: [{ kind: 'pump', target: 'self', power: 1, toughness: 1 }] });
+    return def;
+  }
+
   /** Try again what the older rules could not read, with odd symbols and wordings put in terms they know. */
   function wrap(plainConvert, parser) {
     const convert = rules.speeding(plainConvert, joinInto);
@@ -429,7 +436,7 @@ export function makeR2Mana(t) {
       let first;
       for (const t1 of tries) {
         const def = t1 === text ? convert(card, meta, text) : again(card, meta, t1);
-        if (def) { if (!symbols(def, text)) { parser.rejected = '(Phyrexian mana)'; return null; } return spent.finish(rules.finish(def)); }
+        if (def) { if (!symbols(def, text)) { parser.rejected = '(Phyrexian mana)'; return null; } return spent.finish(rules.finish(sameTwice(def, text))); }
         first ??= parser.rejected;
       }
       parser.rejected = tries.length > 1 && tries.at(-1) !== odd ? parser.rejected : first;
