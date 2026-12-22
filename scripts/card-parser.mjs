@@ -916,7 +916,7 @@ export function makeParser(subtypes) {
       const q = noun(m[2].replace(/^an? /, ''), { zone: 'stack' });
       if (!q || !/^an? /.test(m[2])) return null;
       delete q.z;
-      return [{ on: 'cast', player: p, who: query(q), eventPlayer: 'triggerPlayer' }];
+      return [{ on: 'cast', player: p, who: query(q), eventPlayer: 'triggerPlayer', ...(q.xcost ? { env: { xSpell: true } } : {}) }];
     }
     if ((m = s.match(/^(?:a|one or more) (.+?) you control (?:die|enter)s?$/)) && /^one or more/.test(s)) return null;
     if (/^you gain life$/.test(s)) return [{ on: 'gainLife', eventAmount: true }];
