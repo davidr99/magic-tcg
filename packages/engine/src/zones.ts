@@ -777,9 +777,10 @@ export function answerZoneChoice(
     case 'castCard': {
       if (e.kind !== 'castFree' || !selected[0]) return [];
       const more = (e.count ?? 1) - 1;
+      const before = state.pending;
       if (more > 0) resume = { ...resume, remaining: [{ ...e, count: more }, ...resume.remaining] };
       castNext(state, ctx, e, selected[0], undefined, [], resume, events);
-      return more > 0 && !state.pending ? [{ ...e, count: more }] : [];
+      return more > 0 && state.pending === before ? [{ ...e, count: more }] : [];
     }
     case 'castModes':
       if (e.kind === 'castFree') castNext(state, ctx, e, op.card, op.sets[option], [], resume, events);

@@ -633,7 +633,7 @@ function applyImmediateEffect(
       for (const perm of resolvePermanentTargets(state, ctx, e.target)) {
         if (hasKeyword(state, perm, 'indestructible')) continue;
         if (useShield(state, perm)) continue;
-        if (!perm.regen || e.noRegen) addDone(ctx, 'destroyed', 1);
+        if (!perm.regen || e.noRegen) { addDone(ctx, 'destroyed', 1); (ctx.goneIds ??= []).push(perm.id); }
         perm.markedDestroyed = true;
         if (e.noRegen) delete perm.regen;
       }
@@ -1443,7 +1443,7 @@ function makePayment(state: GameState, ctx: EffectCtx, player: PlayerId, pay: Pa
   if (pay.blight) {
     const perm = selected[0] ? findPermanent(state, selected[0])?.perm : undefined;
     if (!perm) return false;
-    putCounters(state, perm, '+1', -pay.blight, events);
+    putCounters(state, perm, '+1', -pay.blight, events, true);
     ctx.paid = [perm.id];
     return true;
   }

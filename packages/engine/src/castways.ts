@@ -14,7 +14,7 @@ import { putCounters } from './amounts.js';
 import { refreshDerived } from './layers.js';
 import { graveyardOf } from './replace.js';
 import { castForbidden, castWithFlash } from './rules.js';
-import { castVariants, inHandOrPlayable, modeSets, playSource, rebaseTargets, spellParts, targetCombos, type CastVariant, type PlaySource } from './legal.js';
+import { castVariants, hasPossibleBlockers, inHandOrPlayable, modeSets, playSource, rebaseTargets, spellParts, targetCombos, type CastVariant, type PlaySource } from './legal.js';
 import { FACE_DOWN_SPELL, forSpell } from './r2-tokens.js';
 import { shuffle } from './rng.js';
 import { collectTriggers, describeTarget, triggerWard } from './triggers.js';
@@ -803,6 +803,8 @@ export function wayCond(state: GameState, c: Extract<Cond, { k: 'used' | 'spent'
     case 'during': {
       if (c.steps && !c.steps.includes(state.step)) return false;
       const blocked = state.step === 'combatDamage' || state.step === 'endCombat' || (state.step === 'declareBlockers' && (!!state.combat?.blocksDeclared || state.priority === state.activePlayer));
+      // A defending player without a possible blocker has nothing to declare, and may act right away.
+      if (c.blocked && !blocked && state.combat && state.step === 'declareBlockers') return !hasPossibleBlockers(state, opponentOf(state.activePlayer));
       return c.blocked === undefined || c.blocked === blocked;
     }
     case 'attached': return !!src?.attachedTo;

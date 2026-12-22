@@ -83,7 +83,7 @@ export function objectIds(state: GameState, ctx: Ctx, of: ObjectsOf): string[] {
   switch (of) {
     case 'mem': return ctx.mem ?? [];
     case 'pool': return ctx.pool ?? [];
-    case 'gone': return ctx.goneIds ?? [];
+    case 'gone': return [...new Set(ctx.goneIds ?? [])];
     case 'paid': return ctx.paid ?? [];
     case 'linked': return state.linked?.[ctx.sourceId ?? ''] ?? state.left?.[ctx.sourceId ?? '']?.linked ?? [];
     case 'targets': return (ctx.targets ?? []).filter((x) => x && !isPlayerId(x));
@@ -391,6 +391,11 @@ export function r2TokenEffect(state: GameState, ctx: EffectCtx, e: Effect, event
       const c = state.combat;
       if (!c || c.damageDone || !attacker || !c.attackers.includes(attacker)) return [];
       for (const id of ctx.mem ?? []) if (findPermanent(state, id) && findPermanent(state, id)!.perm.controller !== state.activePlayer) c.blocks[id] = attacker;
+      // Nobody else could block: the abilities that watch for blocks see it now.
+      if (!c.blocksDeclared) {
+        c.blocksDeclared = true;
+        events.push({ type: 'blocked', player: state.activePlayer === 'p1' ? 'p2' : 'p1', blocks: { ...c.blocks } });
+      }
       return [];
     }
     case 'ownersRegain':
