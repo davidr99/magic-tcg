@@ -195,6 +195,7 @@ export function checkMore(state: GameState, c: Cond, ctx: Ctx, printed: boolean)
     case 'never': return false;
     case 'isSource': return !!ctx.sourceId && objectId(state, ctx, c.of) === ctx.sourceId;
     case 'uses': case 'objFits': return r2Uses(state, c, ctx);
+    case 'chose': { const at = ctx.sourceId ? findPermanent(state, ctx.sourceId) : undefined; return !!at && Object.values(at.perm.chosen ?? {}).includes(c.v); }
     case 'honor': case 'paired': return r2Cond(state, c, ctx.controller, ctx.sourceId);
     case 'is': {
       const id = objectId(state, ctx, c.of);

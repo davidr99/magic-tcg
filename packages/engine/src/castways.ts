@@ -17,6 +17,7 @@ import { castForbidden, castWithFlash } from './rules.js';
 import { castVariants, inHandOrPlayable, modeSets, playSource, rebaseTargets, spellParts, targetCombos, type CastVariant, type PlaySource } from './legal.js';
 import { shuffle } from './rng.js';
 import { collectTriggers, describeTarget, triggerWard } from './triggers.js';
+import { splicedDef, splicedOn } from './r2-amounts.js';
 
 const EVERY = 'q:{}' as const;
 
@@ -442,16 +443,21 @@ export function wayParts(def: CardDef, v: Pick<CastVariant, 'way' | 'extra' | 'm
   const way = wayOf(def, v.way);
   if (way?.faceDown) return { kinds: [], optional: [], effects: [] };
   const other = way?.spell ?? (v.extra ?? []).map((n) => def.cast?.extras?.find((e) => e.name === n)?.spell).find(Boolean);
-  const specs = other ? other.targets ?? [] : way?.as?.targets;
+  const added = splicedOn(def, v.extra);
+  const specs = other ? other.targets ?? [] : way?.as?.targets ?? (added.length ? def.targets ?? [] : undefined);
   if (!specs) return null;
   const kinds = specs.map((t) => t.kind);
   const optional = specs.map((t) => t.for === 'etb');
-  const effects = [...(other?.effects ?? [])];
+  const effects = [...(other?.effects ?? (added.length ? def.spellEffects ?? [] : []))];
   for (const i of v.modes ?? []) {
     const mode = def.cast?.modes?.list[i];
     if (!mode) continue;
     effects.push(...rebaseTargets(mode.effects, kinds.length));
     for (const k of mode.targets ?? []) { kinds.push(k); optional.push(false); }
+  }
+  for (const s of added) {
+    effects.push(...rebaseTargets(s.effects, kinds.length));
+    for (const t of s.targets ?? []) { kinds.push(t.kind); optional.push(t.for === 'etb'); }
   }
   return { kinds, optional, effects };
 }
@@ -504,6 +510,15 @@ function castCard(state: GameState, player: PlayerId, id: string, v: CastVariant
     const as = changed(def, b.way);
     state.cardDefs[as.id] ??= as;
     state.cardOf[card] = as.id;
+  }
+  const added = splicedOn(def, v.extra);
+  if (added.length) {
+    trueCard ??= state.cardOf[id]!;
+    const as = splicedDef(def, wayParts(def, v)!, added);
+    state.cardDefs[as.id] ??= as;
+    state.cardOf[card] = as.id;
+    v = { ...v, modes: undefined };
+    events.push({ type: 'revealed', player, cards: added.map((s) => s.card) });
   }
   const used = [...paidNames(def, v), ...(forced?.cost !== undefined ? ['Madness'] : [])];
   const item: StackItem = {

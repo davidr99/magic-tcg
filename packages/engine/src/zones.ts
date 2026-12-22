@@ -512,7 +512,8 @@ export function runZoneEffect(state: GameState, ctx: EffectCtx, e: ZoneEffect, r
     case 'retarget': {
       const item = state.stack.find((x) => x.id === e.item);
       if (!item || e.slot >= item.targets.length) return undefined;
-      const next: Effect = { kind: 'retarget', item: e.item, slot: e.slot + 1 };
+      const next: Effect = { ...e, slot: e.slot + 1 };
+      const by = e.by ?? item.controller;
       const def = defOf(state, item.card);
       const kinds = item.kind === 'spell' ? spellParts(def, item.modes, splitPaid(def, item)).kinds : item.targetKinds ?? [];
       const now0 = bindX(kinds, item.x);
@@ -523,9 +524,10 @@ export function runZoneEffect(state: GameState, ctx: EffectCtx, e: ZoneEffect, r
       const differ = isQuery(kind) && parseQuery(kind).diff;
       const ids = targetCandidates(state, item.controller, kind, item.kind === 'spell' ? undefined : item.card, def.colors).filter((id) => id !== now && id !== item.id && !(differ && item.targets.includes(id))).slice(0, 49);
       if (ids.length === 0) return [next];
-      return ask(item.controller, { op: 'retarget', ids: [now, ...ids] }, {
-        kind: 'option', purpose: 'retarget', prompt: `Choose target${item.targets.length > 1 ? ` ${e.slot + 1}` : ''} for the copy of ${def.name}.`,
-        options: [`Keep ${describeObject(state, item.controller, now)}`, ...ids.map((id) => describeObject(state, item.controller, id))],
+      if (e.must) return ask(by, { op: 'retarget', ids }, { kind: 'option', purpose: 'retarget', prompt: `Choose the new target for ${def.name}.`, options: ids.map((id) => describeObject(state, by, id)) });
+      return ask(by, { op: 'retarget', ids: [now, ...ids] }, {
+        kind: 'option', purpose: 'retarget', prompt: `Choose target${item.targets.length > 1 ? ` ${e.slot + 1}` : ''} for ${e.by ? '' : 'the copy of '}${def.name}.`,
+        options: [`Keep ${describeObject(state, by, now)}`, ...ids.map((id) => describeObject(state, by, id))],
       });
     }
     case 'returnSpell': {
@@ -558,11 +560,11 @@ export function runZoneEffect(state: GameState, ctx: EffectCtx, e: ZoneEffect, r
       return ask(p, { op: 'castCard' }, { kind: 'cards', purpose: 'castFree', zone: whereIs(state, ok[0]!)!.zone, prompt: 'You may cast a spell without paying its mana cost.', ids: ok, min: 0, max: 1 });
     }
     case 'mayPlay': {
-      const until = e.until === 'always' ? 1e9 : state.turn + (e.until === 'next' ? (state.activePlayer === ctx.controller ? 2 : 1) : 0);
+      const until = e.until === 'always' ? 1e9 : e.until === 'endStep' ? state.turn + (state.activePlayer !== ctx.controller ? 1 : state.step === 'end' ? 2 : 0) : state.turn + (e.until === 'next' ? (state.activePlayer === ctx.controller ? 2 : 1) : 0);
       const ids = (e.what === 'chosen0' ? [ctx.targets[0] ?? ''] : ctx.mem ?? []).filter((id) => whereIs(state, id)?.zone === 'exile');
       if (ids.length) {
         (state.players[ctx.controller].playable ??= []).push(...ids.map((id) => ({
-          id, until, ...(e.free ? { free: true } : {}), ...(e.anyMana ? { anyMana: true } : {}), ...(e.exileAfter ? { exileAfter: true } : {}), ...(e.castOnly ? { castOnly: true } : {}),
+          id, until, ...(e.until === 'endStep' ? { tillEnd: true } : {}), ...(e.free ? { free: true } : {}), ...(e.anyMana ? { anyMana: true } : {}), ...(e.exileAfter ? { exileAfter: true } : {}), ...(e.castOnly ? { castOnly: true } : {}),
         })));
       }
       return undefined;
@@ -761,9 +763,9 @@ export function answerZoneChoice(
       const item = state.stack.find((x) => x.id === e.item);
       if (item && op.ids[option] !== undefined) {
         item.targets[e.slot] = op.ids[option]!;
-        if (option > 0) triggerWard(state, { ...item, targets: [op.ids[option]!] });
+        if (option > 0 || e.must) triggerWard(state, { ...item, targets: [op.ids[option]!] });
       }
-      return [{ kind: 'retarget', item: e.item, slot: e.slot + 1 }];
+      return [{ ...e, slot: e.slot + 1 }];
     }
     case 'castCard': {
       if (e.kind !== 'castFree' || !selected[0]) return [];

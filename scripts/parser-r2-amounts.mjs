@@ -81,7 +81,7 @@ export function makeR2(h) {
     }).reduce(spellJoin(meta), []).join('\n');
   }
   /** A spell's second paragraph that goes on about the first is part of it. */
-  const spellJoin = (meta) => (out, l, i, all) => (i ? out : meta.cardTypes.some((t) => t === 'instant' || t === 'sorcery') ? extra.join(all) : [...all]);
+  const spellJoin = (meta) => (out, l, i, all) => (i ? out : meta.cardTypes.some((t) => t === 'instant' || t === 'sorcery') ? extra.join(all) : extra.whole([...all]));
 
   // -------------------------------------------------------------------------
   // Keywords
@@ -529,6 +529,8 @@ export function makeR2(h) {
     let m;
     if (/^~ exploits a creature$/.test(s)) return [acting('exploit', 'self')];
     if ((m = s.match(/^(?:a|an) (.+? you control) exploits a creature$/))) { const q = noun(m[1]); return q && [acting('exploit', query(q))]; }
+    if ((m = s.match(/^(?:a|an) (.+? you control) exploits an? (.+)$/))) { const q = noun(m[1]), b = noun(m[2]); return q && b && !b.ctl && !b.z && [{ ...acting('exploit', query(q)), def: { action: 'exploit', other: query(b) } }]; }
+    if ((m = s.match(/^(?:a|an) (.+? you control) exploits an? (.+)$/))) { const q = noun(m[1]), b = noun(m[2]); return q && b && !b.ctl && !b.z && [{ ...acting('exploit', query(q)), def: { action: 'exploit', other: query(b) } }]; }
     if ((m = s.match(/^(?:a|an) (.+? you control) enlists a creature$/))) { const q = noun(m[1]); return q && [acting('enlist', query(q))]; }
     if (/^~ enlists a creature$/.test(s)) return [acting('enlist', 'self')];
     if (/^you empower jace$/.test(s)) return [{ on: 'keywordAction', player: 'you', def: { action: 'empower' } }];
@@ -695,12 +697,12 @@ export function makeR2(h) {
   /** Corrections once every line has been read. False: not playable. */
   function finish(def, base, spellEffects) {
     if (base.pre && spellEffects) spellEffects.unshift(...base.pre);
-    if (!extra.finish(def, base)) return false;
+    if (!extra.finish(def, base, spellEffects)) return false;
     void each; void effects; void eventOf; void addTarget; void COLORS;
     return true;
   }
 
-  const extra = makeMore({ ...h, sentenceOf: h.parseSentence }, { group, grant, attempt, seq, pickKeyword, kindOf, noteGroup });
+  const extra = makeMore({ ...h, sentenceOf: h.parseSentence }, { keyword: (p, def, base) => keyword(p, def, base), group, grant, attempt, seq, pickKeyword, kindOf, noteGroup });
   const either = (a, b) => (...x) => a(...x) ?? b(...x);
   const kept = (a, b) => (t, env, ...x) => { const before = snapshot(env); const out = a(t, env, ...x); if (out) return out; restore(env, before); const two = b(t, env, ...x); if (!two) restore(env, before); return two; };
   return { readsX: extra.readsX, whereX: extra.whereX, obj: either(objOf, extra.obj), cost: costPart, effects: kept(effectsOf, extra.effects), setCard, early, noun: nounOf, last: lastLine, keyword, line, condition: either(conditionOf, (s, env) => extra.condition(s, env ?? {})), amount: either(amountOf, (s, env) => extra.amount(s, env ?? {})), each: either(eachOf, (s, env) => extra.each(s, env ?? {})), event: either(event, extra.event), clause: kept(kept(clauseOf, several), extra.clause), statics: staticOf, finish, grant, attempt };

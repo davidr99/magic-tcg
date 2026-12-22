@@ -136,6 +136,8 @@ export interface Query {
   /** Dealt damage to by the source this turn. */
   byme?: boolean;
   /** On the stack: abilities instead of (or, with 'also', as well as) spells. */
+  /** On the stack: it has exactly one target. */
+  solo?: boolean;
   ab?: 'any' | 'activated' | 'triggered' | 'also';
   /** Exactly these permanents / none of these. */
   id?: string[]; nid?: string[];
@@ -214,7 +216,7 @@ export type TurnFact =
   | 'in' | 'inCreature' | 'inArtifact' | 'inEnchantment' | 'inLand' | 'inNonland' | 'leftNonland' | 'attackers';
 
 export type AmtObject = 'self' | 'subject' | 'attachedTo' | 'chosen0' | 'chosen1' | 'chosen2';
-export type DoneFact = 'lifeLost' | 'lifeGained' | 'damage' | 'discarded' | 'milled' | 'left' | 'destroyed' | 'counters' | 'drawn'
+export type DoneFact = 'destroyedYours' | 'destroyedTheirs' | 'lifeLost' | 'lifeGained' | 'damage' | 'discarded' | 'milled' | 'left' | 'destroyed' | 'counters' | 'drawn'
 
 export type Cond =
   | { k: 'kicked' } | { k: 'yourTurn' } | { k: 'died' } | { k: 'attacked' }
@@ -291,6 +293,8 @@ export type Cond =
   | { k: 'uses'; key: string; min?: number; max?: number }
   /** That permanent, still on the battlefield, matches when read with the source. */
   | { k: 'objFits'; of: AmtObject; q: QueryKind }
+  /** What was chosen as the source entered includes this. */
+  | { k: 'chose'; v: string }
   | { k: 'memIn'; zone: 'library' | 'exile' | 'hand' | 'graveyard' | 'aside' }
   /** A remembered card shares a creature type with the source. */
   | { k: 'sharesType' }
@@ -548,12 +552,12 @@ export type ZoneEffect =
   | { kind: 'clash' }
   /** Copy a spell on the stack: the target, the spell that caused the trigger, or this one. */
   | { kind: 'copySpell'; target: 'chosen0' | 'subject' | 'this'; count?: number; per?: Amt; retarget?: boolean; except?: CopyExcept; who?: EffectTarget }
-  | { kind: 'retarget'; item: string; slot: number }
+  | { kind: 'retarget'; item: string; slot: number; /** Who chooses, when not its controller; whether it has to change. */ by?: PlayerId; must?: boolean }
   | { kind: 'returnSpell'; target: 'chosen0' | 'subject'; to: Dest }
   /** Cast a card without paying its mana cost. */
   | { kind: 'castFree'; from: 'mem' | 'pool' | 'hand' | 'graveyard'; q?: QueryKind; mv?: MvRange; count?: number; exileAfter?: boolean }
   /** You may play the remembered cards from where they are: this turn, until your next turn ends, or as long as they stay exiled. */
-  | { kind: 'mayPlay'; until: 'turn' | 'next' | 'always'; free?: boolean; anyMana?: boolean; exileAfter?: boolean; castOnly?: boolean; what?: 'mem' | 'chosen0' }
+  | { kind: 'mayPlay'; until: 'turn' | 'next' | 'always' | 'endStep'; free?: boolean; anyMana?: boolean; exileAfter?: boolean; castOnly?: boolean; what?: 'mem' | 'chosen0' }
   /** Becomes a copy of something, until end of turn or for good. */
   | { kind: 'becomeCopy'; target: PermanentEffectTarget; of: PermanentEffectTarget; endOfTurn?: boolean; except?: CopyExcept }
   /** If it would die this turn, it is exiled instead. */
@@ -608,6 +612,22 @@ export type R2Effect =
   | { kind: 'attachTo'; what: PermanentEffectTarget; to: PermanentEffectTarget }
   /** Count one more use this turn of something named `key` (see the condition 'uses'). */
   | { kind: 'countUse'; key: string }
+  /** Each of those players does this as if it were their own effect ("you" is that player). */
+  | { kind: 'asIf'; player: EffectTarget; effects: Effect[] }
+  | { kind: 'setMe'; id: PlayerId; mem?: string[] }
+  /** Cipher: exile the resolved spell card encoded on the remembered creature. */
+  | { kind: 'encode' }
+  /** Paradigm: exile the resolved spell card; copies may be cast in later main phases. */
+  | { kind: 'paradigm' }
+  /** You may cast a copy of this exiled card without paying its mana cost; the copy is removed if it was not cast. */
+  | { kind: 'castCopyOf'; id: string }
+  | { kind: 'dropCopy'; id: string }
+  /** Choose new targets for a spell or ability on the stack. */
+  | { kind: 'newTargets'; target: 'chosen0' | 'subject'; must?: boolean }
+  /** Copy an activated or triggered ability on the stack; you may choose new targets for the copy. */
+  | { kind: 'copyAbility'; target: 'chosen0' | 'subject' }
+  /** For each permanent you control with a time counter and each suspended card you own, add or remove one. */
+  | { kind: 'timeTravel'; ids?: string[] }
   /** Turn a permanent face up or face down. */
   | { kind: 'turnOver'; target: PermanentEffectTarget; up: boolean }
   /** Choose a number; it is the amount of the effects ('event'). */
@@ -617,17 +637,18 @@ export type R2Effect =
   /** Choose permanents (this does not target); they are remembered. */
   | { kind: 'chooseFromSide'; q: QueryKind; who?: EffectTarget; side?: EffectTarget; min?: number; max?: number; random?: boolean; prompt: string }
   /** Each of those players keeps this many matching permanents and sacrifices the rest. */
-  | { kind: 'keepSome'; q: QueryKind; player: EffectTarget; count: number; per?: Amt };
+  | { kind: 'keepSome'; q: QueryKind; player: EffectTarget; count: number; per?: Amt; /** Any number instead, with at most this much total power. */ power?: number };
 
 export type R2Op =
   | { op: 'entry'; what: EntryChoice; perm: string }
   | { op: 'playLand'; id: string }
   | { op: 'number'; min: number; effects: Effect[] }
+  | { op: 'timeTravel'; ids: string[] }
   | { op: 'exploit' } | { op: 'pairUp' } | { op: 'enlist' } | { op: 'pickMem' }
   | { op: 'empower'; n: number }
   | { op: 'dredge'; ids: string[]; step?: boolean }
   | { op: 'sacMany'; then: Effect[]; otherwise: Effect[]; power?: number }
-  | { op: 'keep'; ids: string[] };
+  | { op: 'keep'; ids: string[]; power?: number };
 
 export type TriggerEvent =
   | 'enters' | 'dies' | 'leaves' | 'toGraveyard' | 'attacks' | 'attacksAlone' | 'youAttack' | 'blocks' | 'becomesBlocked'
@@ -760,8 +781,13 @@ export interface ChangeStatic {
 /** Things players can't do, or may do besides the usual. `who` is relative to the permanent's controller. */
 export interface RuleStatic {
   kind: 'rule';
+  /** 'manaInstead': what matching permanents produce when tapped for mana. */
+  mana?: { colors?: ManaColor[]; one?: boolean; times?: number; least?: number };
   rule: 'cantCast' | 'maxSpells' | 'cantPlayLand' | 'cantGain' | 'uncounterable' | 'flash' | 'hexproof' | 'shroud' | 'skipDraw' | 'lifeLocked'
     | 'noLegendRule'
+    | 'manaInstead'
+    /** Damage is not removed from matching permanents as turns end. */
+    | 'damageStays'
     | 'cantLose' | 'noPrevent' | 'attackTax' | 'handSize';
   who: 'you' | 'opp' | 'any';
   q?: QueryKind;
@@ -915,6 +941,8 @@ export interface CastExtra {
   many?: boolean;
   /** Targets and effects used instead of the printed ones when it is paid. */
   spell?: { targets?: TargetSpec[]; effects: Effect[] };
+  /** Splice: the text of a card in hand added to the spell, and that card. */
+  splice?: { card: string; targets?: TargetSpec[]; effects: Effect[] };
 }
 
 /** Why a card waits in exile. */
@@ -952,6 +980,8 @@ export interface CastOptions {
   /** One of the `ways` has to be used ("sacrifice a creature or pay {3}"). */
   mustWay?: boolean;
   extras?: CastExtra[];
+  /** While in hand it may be spliced onto a spell of this kind for this cost. */
+  splice?: { onto: 'Arcane' | 'spell'; cost?: string; pay?: AbilityCost };
   /** How to pay when it matters: as many colours as possible, or the first of these pips that can be spent. */
   spend?: 'colors' | string[];
   /** Exile it from hand with time counters instead of casting it. */
@@ -1226,7 +1256,7 @@ export interface PlayerState {
   experience?: number;
   prevent?: number;
   /** Exiled cards this player may play. */
-  playable?: { id: string; until: number; only?: number; free?: boolean; anyMana?: boolean; exileAfter?: boolean; castOnly?: boolean; /** Mana paid instead of the mana cost. */ cost?: string }[];
+  playable?: { id: string; until: number; only?: number; free?: boolean; anyMana?: boolean; exileAfter?: boolean; castOnly?: boolean; /** Mana paid instead of the mana cost. */ cost?: string; /** Only until the end step of the turn `until`. */ tillEnd?: boolean }[];
   /** The dungeon this player is in and the room reached. */
   dungeon?: { id: string; room: number };
   dungeonsDone?: number;

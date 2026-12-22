@@ -8,7 +8,7 @@ import { abilityHolders, namedCounters } from './walkers.js';
 import { multipartCond } from './multipart.js';
 import { factOf } from './turn-facts.js';
 import { checkMore, counterKeywords, evalMore, extraPermMatch, objectId } from './amounts.js';
-import { abilityFits, r2PermMatch } from './r2-amounts.js';
+import { abilityFits, manaSwaps, r2PermMatch, swapMana } from './r2-amounts.js';
 import { keepsKeyword, lastDef } from './layers.js';
 import { hasRule, targetAllowed } from './rules.js';
 
@@ -667,6 +667,7 @@ function stopsAbilities(state: GameState): boolean {
 export function manaSources(state: GameState, player: PlayerId, exclude: readonly string[] = []): ManaSourceInfo[] {
   const out: ManaSourceInfo[] = [];
   const locks = stopsAbilities(state);
+  const swaps = manaSwaps(state);
   for (const perm of state.players[player].battlefield) {
     if (perm.tapped || (locks && hasKeyword(state, perm, 'noActivate'))) continue;
     if (exclude.includes(perm.id)) continue;
@@ -675,8 +676,9 @@ export function manaSources(state: GameState, player: PlayerId, exclude: readonl
     const creature = def.cardTypes.includes('creature');
     // Creatures with summoning sickness cannot use {T} mana abilities.
     if (creature && perm.summoningSick && !hasKeyword(state, perm, 'haste')) continue;
+    const units = swaps.length ? swapMana(state, swaps, perm, def.mana.units ? def.mana.units.map((u) => [u]) : [def.mana.colors]) : undefined;
     out.push({
-      perm, colors: def.mana.colors, units: def.mana.units ? def.mana.units.map((u) => [u]) : [def.mana.colors],
+      perm, colors: units ? [...new Set(units.flat())] : def.mana.colors, units: units ?? (def.mana.units ? def.mana.units.map((u) => [u]) : [def.mana.colors]),
       rank: def.mana.sacrifice ? 3 : creature ? 2 : def.cardTypes.includes('land') ? 0 : 1,
     });
   }
@@ -890,7 +892,7 @@ export function targetCandidates(state: GameState, player: PlayerId, kind: Targe
     if (q.z === 'stack') {
       for (const item of state.stack) {
         if (q.ab && item.kind === 'ability') { if (abilityFits(state, item, q, player)) out.push(item.id); continue; }
-        if (item.kind !== 'spell' || (q.ab && q.ab !== 'also') || (q.ctl === 'you' && item.controller !== player) || (q.ctl === 'opp' && item.controller === player)) continue;
+        if (item.kind !== 'spell' || (q.solo && item.targets.filter(Boolean).length !== 1) || (q.ab && q.ab !== 'also') || (q.ctl === 'you' && item.controller !== player) || (q.ctl === 'opp' && item.controller === player)) continue;
         if (cardInZoneMatches(defOf(state, item.card), q)) out.push(item.id);
       }
     } else if (q.z === 'gy') {

@@ -1300,7 +1300,7 @@ export function makeParser(subtypes) {
     parser.rejected = null;
     failed.clear();
     A.setCard({ name: card.name, raw: rawText, type: meta.supertypes.join(' '), cost: meta.manaCost ?? '' });
-    if (creature && (meta.power === undefined || meta.toughness === undefined)) {
+    if (creature && (meta.power === undefined || meta.toughness === undefined) && !def.choose?.some((x) => x.c === 'word')) {
       const star = (v) => v === undefined || v === '*' || /^-?\d+$/.test(v) || /^\d+\+\*$/.test(v);
       if (!star(card.power) || !star(card.toughness)) return null;
     }
@@ -1460,9 +1460,10 @@ export function makeParser(subtypes) {
     if (base.hasX && !r2.readsX(all)) return null;
     if (def.cast?.kicker && !def.cast.buyback && !def.cast.modes?.kickedMax && !all.includes('{"k":"kicked"}')) return null;
     // A "*" size must be defined by the card's own text.
-    if (creature && (meta.power === undefined || meta.toughness === undefined)) {
-      const own = (def.static ?? []).find((x) => x.to === 'self' && x.per && !x.if && (x.power === 1 || x.toughness === 1));
-      if (!own || (meta.power === undefined) !== (own.power === 1) || (meta.toughness === undefined) !== (own.toughness === 1)) return null;
+    if (creature && (meta.power === undefined || meta.toughness === undefined) && !def.choose?.some((x) => x.c === 'word')) {
+      const sizes = (def.static ?? []).filter((x) => x.to === 'self' && x.per && !x.if && (x.power === 1 || x.toughness === 1));
+      const own = sizes.length && { power: sizes.some((x) => x.power === 1) ? 1 : 0, toughness: sizes.some((x) => x.toughness === 1) ? 1 : 0 };
+      if (!own || sizes.length > 2 || (meta.power === undefined) !== (own.power === 1) || (meta.toughness === undefined) !== (own.toughness === 1)) return null;
       def.power ??= 0;
       def.toughness ??= 0;
     }

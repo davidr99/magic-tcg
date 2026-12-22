@@ -4,6 +4,7 @@
 import type { CardDef, CardType, ChangeStatic, Color, GameState, Keyword, Permanent, StaticEffect } from './types.js';
 import { CREATURE_TYPES } from './creature-types.js';
 import { checkCond, defOf, evalAmt, findPermanent, parseQuery, perContext, permMatches } from './core.js';
+import { spliceHands } from './r2-amounts.js';
 
 const FOREVER = 1e15;
 const BASIC_MANA: Record<string, Color> = { Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G' };
@@ -74,11 +75,12 @@ export function refreshDerived(state: GameState): void {
     all.push(perm);
     if (perm.chosen || perm.changes || hasChanges(state.cardDefs[state.cardOf[perm.id]!]!)) any = true;
   }
+  const spliced = spliceHands(state);
   if (!any) {
-    if (state.derived) delete state.derived;
+    if (spliced) state.derived = spliced; else if (state.derived) delete state.derived;
     return;
   }
-  const now: Record<string, CardDef> = {};
+  const now: Record<string, CardDef> = spliced ?? {};
   state.derived = now;
   const ops: Op[] = [];
   for (const perm of all) {

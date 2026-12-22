@@ -2,7 +2,7 @@
 // ascend, suspect, earthbend, airbend, phasing, miracle, dredge, split second, abilities that watch one permanent, and
 // "triggers an additional time". Everything here is plain state; nothing is stored while no such card is in play.
 import type {
-  AfterEffect, CardDef, ChoiceEffect, Color2, Cond, StackItem, Effect, EffectCtx, EntryChoice, GameEvent, GameState, Permanent, PlayerId, Query, R2Effect, R2Op, TargetKind, TriggerDef, TriggerEvent,
+  AfterEffect, CardDef, CastExtra, ChoiceEffect, Color2, Cond, StackItem, Effect, EffectCtx, EntryChoice, GameEvent, GameState, ManaColor, Permanent, PlayerId, Query, RuleStatic, R2Effect, R2Op, TargetKind, TriggerDef, TriggerEvent,
 } from './types.js';
 import { checkCond, defOf, effectivePower, effectiveToughness, evalAmt, findPermanent, hasKeyword, isQuery, keywordsOf, permMatchesKind, opponentOf, parseQuery, permMatches, permsMatching, sumStatic } from './core.js';
 import { objectId, putCounters } from './amounts.js';
@@ -12,7 +12,7 @@ import {
 } from './effects.js';
 import { CREATURE_TYPES } from './creature-types.js';
 import { lastDef, refreshDerived } from './layers.js';
-import { endAnimation } from './walkers.js';
+import { addNamedCounters, endAnimation } from './walkers.js';
 import { graveyardOf } from './replace.js';
 import { nextRandom } from './rng.js';
 import { hasRule, protectsFrom } from './rules.js';
@@ -22,6 +22,7 @@ export const R2_EFFECTS = [
   'playMem', 'repeat', 'lifeBecomes', 'growOwn', 'attachTo', 'countUse', 'turnOver', 'chooseNumber',
   'exploit', 'keywordDone', 'gainHonor', 'pairUp', 'enlistTap', 'suspect', 'earthbend', 'empowerJace', 'combatMana', 'watchFor', 'airbend', 'phaseOut', 'dredgeDraw', 'endTurn', 'sacrificeAnyNumber',
   'chooseFromSide', 'keepSome',
+  'asIf', 'setMe', 'encode', 'paradigm', 'castCopyOf', 'dropCopy', 'newTargets', 'copyAbility', 'timeTravel',
 ] as const;
 export const isR2Effect = (e: Effect): e is R2Effect => (R2_EFFECTS as readonly string[]).includes(e.kind);
 
@@ -271,6 +272,68 @@ export function runR2Effect(state: GameState, ctx: EffectCtx, e: R2Effect, remai
       (ps.manaKept ??= []).push(...units.map((c) => ({ c, until: e.until })));
       return [];
     }
+    case 'asIf': {
+      const list = resolvePlayerTargets(state, ctx, e.player).sort((a, b) => Number(b === state.activePlayer) - Number(a === state.activePlayer));
+      if (!list.length) return [];
+      return [...list.flatMap((id): Effect[] => [{ kind: 'setMe', id }, ...e.effects]), { kind: 'setMe', id: me, ...(ctx.mem ? { mem: ctx.mem } : {}) }];
+    }
+    case 'setMe':
+      ctx.controller = e.id;
+      if (e.mem) ctx.mem = e.mem; else delete ctx.mem;
+      return [];
+    case 'encode': case 'paradigm': {
+      // The card has just gone to its owner's graveyard; a copy of the spell has none.
+      const id = ctx.card;
+      const p = id ? PLAYERS.find((x) => state.players[x].graveyard.includes(id)) : undefined;
+      const on = e.kind === 'encode' ? ctx.mem?.map((x) => findPermanent(state, x)?.perm).find(Boolean) : undefined;
+      if (!id || !p || (e.kind === 'encode' && !on)) return [];
+      const ps = state.players[p];
+      ps.graveyard.splice(ps.graveyard.lastIndexOf(id), 1);
+      ps.exile.push(id);
+      const card = state.cardOf[id]!;
+      const name = defOf(state, id).name;
+      events.push({ type: 'cardsMoved', player: p, cards: [card], from: 'graveyard', to: 'exile', count: 1 });
+      if (on) {
+        const text = `Whenever it deals combat damage to a player, you may cast a copy of ${name} without paying its mana cost.`;
+        watch(state, me, on, { kind: 'watchFor', target: 'mem', text, triggers: [{ on: 'combatDamagePlayer', text, effects: [{ kind: 'asIf', player: 'controllerOfSubject', effects: [{ kind: 'castCopyOf', id }] }] }] }, id);
+        return [];
+      }
+      const text = `At the beginning of each of your first main phases, you may cast a copy of ${name} without paying its mana cost.`;
+      if (state.players[me].emblems?.some((x) => defOf(state, x.id).oracleText === text)) return [];
+      return [{ kind: 'emblem', text, triggers: [{ on: 'main1', player: 'you', text, effects: [{ kind: 'castCopyOf', id }] }] }];
+    }
+    case 'castCopyOf': {
+      const real = PLAYERS.some((p) => state.players[p].exile.includes(e.id)) ? state.cardOf[e.id] : undefined;
+      if (!real) return [];
+      const id = `f${state.nextInstance++}`;
+      state.cardOf[id] = real;
+      state.players[me].exile.push(id);
+      return [{ kind: 'castNow', id, cost: '' }, { kind: 'dropCopy', id }];
+    }
+    case 'newTargets': case 'copyAbility': {
+      const id = e.target === 'subject' ? ctx.subject : ctx.targets[0];
+      const item = state.stack.find((x) => x.id === id);
+      if (!item) return [];
+      if (e.kind === 'newTargets') return item.targets.length ? [{ kind: 'retarget', item: item.id, slot: 0, by: me, ...(e.must ? { must: true } : {}) }] : [];
+      if (item.kind === 'spell') return [];
+      const copy: StackItem = { ...(JSON.parse(JSON.stringify(item)) as StackItem), id: `s${state.nextStackId++}`, controller: me };
+      state.stack.push(copy);
+      return copy.targets.length ? [{ kind: 'retarget', item: copy.id, slot: 0, by: me }] : [];
+    }
+    case 'timeTravel': {
+      const ps = state.players[me];
+      const ids = e.ids ?? [...ps.battlefield.filter((x) => (x.counters?.time ?? 0) > 0).map((x) => x.id), ...ps.exile.filter((x) => ps.aside?.[x]?.how === 'suspended')];
+      if (!ids[0]) return [];
+      const at = findPermanent(state, ids[0])?.perm;
+      return ask(me, { op: 'timeTravel', ids }, { kind: 'option', purpose: 'timeTravel', prompt: `Time travel: ${nameOf(state, ids[0])} has ${at ? at.counters?.time ?? 0 : ps.aside?.[ids[0]]?.time ?? 0} time counters.`, options: ['Leave it', 'Add a time counter', 'Remove a time counter'] });
+    }
+    case 'dropCopy': {
+      const at = state.players[me].exile.indexOf(e.id);
+      if (at >= 0) { state.players[me].exile.splice(at, 1); delete state.cardOf[e.id]; }
+      const item = state.stack.find((x) => x.kind === 'spell' && x.card === e.id);
+      if (item) item.copy = true;
+      return [];
+    }
     case 'watchFor':
       for (const perm of targets(e.target)) watch(state, me, perm, e, ctx.sourceId ?? ctx.card);
       return [];
@@ -378,6 +441,12 @@ export function runR2Effect(state: GameState, ctx: EffectCtx, e: R2Effect, remai
       if (!p) return [];
       const rest = resolvePlayerTargets(state, ctx, e.player).slice(1).map((x): Effect => ({ ...e, player: x === me ? 'you' : 'opponent' }));
       const ids = permsMatching(state, e.q, me, ctx.sourceId).filter((x) => x.controller === p).map((x) => x.id);
+      if (e.power !== undefined) {
+        const total = ids.reduce((sum, id) => sum + Math.max(0, effectivePower(state, findPermanent(state, id)!.perm)), 0);
+        if (total <= e.power) return rest;
+        remaining.unshift(...rest);
+        return ask(p, { op: 'keep', ids, power: e.power }, { kind: 'cards', purpose: 'keep', zone: 'battlefield', prompt: `Choose creatures to keep with total power ${e.power} or less; you sacrifice the rest.`, candidates: refs(state, ids), min: 0, max: ids.length });
+      }
       const n = Math.max(0, e.count * evalAmt(state, e.per, ctx));
       if (ids.length <= n) return rest;
       if (n === 0) { for (const id of ids) { const x = findPermanent(state, id)?.perm; if (x) sacrificePermanent(state, x, events); } return rest; }
@@ -467,7 +536,24 @@ export function answerR2Choice(state: GameState, ctx: EffectCtx, effect: ChoiceE
     case 'pickMem':
       ctx.mem = answer.selected;
       return [];
+    case 'timeTravel': {
+      const [id, ...more] = op.ids;
+      if (answer.option > 0) {
+        const x = perm(id);
+        const by = answer.option === 1 ? 1 : -1;
+        const aside = state.players[effect.player].aside?.[id!];
+        if (x) { if (by > 0) putCounters(state, x, 'time', 1, events); else addNamedCounters(state, x, 'time', -1); } else if (aside) {
+          aside.time = Math.max(0, (aside.time ?? 0) + by);
+          if (aside.time === 0) { delete state.players[effect.player].aside![id!]; return [{ kind: 'castNow', id: id!, haste: true }, { kind: 'timeTravel', ids: more }]; }
+        }
+      }
+      return [{ kind: 'timeTravel', ids: more }];
+    }
     case 'keep':
+      if (op.power !== undefined) {
+        let left = op.power;
+        answer.selected = answer.selected.filter((id) => { const x = perm(id); const v = x ? Math.max(0, effectivePower(state, x)) : 0; if (v > left) return false; left -= v; return true; });
+      }
       for (const id of op.ids) if (!answer.selected.includes(id)) { const x = perm(id); if (x) sacrificePermanent(state, x, events); }
       return [];
   }
@@ -506,6 +592,10 @@ export function r2StateChecks(state: GameState): boolean {
 
 /** Empty the mana pools as a step ends, except mana that lasts longer. `leaving`: the step that ends. */
 export function emptyPools(state: GameState, leaving: string): void {
+  if (leaving === 'main2' || leaving === 'endCombat') for (const p of PLAYERS) {
+    const ps = state.players[p];
+    if (ps.playable?.some((x) => x.tillEnd) && leaving === 'main2') ps.playable = ps.playable.filter((x) => !x.tillEnd || x.until > state.turn);
+  }
   for (const p of PLAYERS) {
     const ps = state.players[p];
     const pool = ps.mana ?? [];
@@ -522,6 +612,63 @@ export function emptyPools(state: GameState, leaving: string): void {
     }
     if (kept.length) { ps.mana = kept.map((m) => m.c); ps.manaKept = kept; } else delete ps.manaKept;
   }
+}
+
+/** Cards in hand that could have others from the same hand spliced onto them, with those as optional costs. */
+export function spliceHands(state: GameState): Record<string, CardDef> | undefined {
+  let out: Record<string, CardDef> | undefined;
+  const plain = (id: string): CardDef | undefined => state.cardDefs[state.cardOf[id] ?? ''];
+  for (const p of PLAYERS) {
+    const { hand } = state.players[p];
+    const with_ = hand.filter((id) => plain(id)?.cast?.splice);
+    if (!with_.length) continue;
+    for (const id of hand) {
+      const def = plain(id);
+      if (!def || !def.cardTypes.some((t) => t === 'instant' || t === 'sorcery')) continue;
+      const extras: CastExtra[] = [];
+      for (const other of with_) {
+        const from = plain(other)!;
+        const s = from.cast!.splice!;
+        if (other === id || (s.onto === 'Arcane' && !def.subtypes.includes('Arcane'))) continue;
+        const same = extras.filter((x) => x.splice!.card === from.id).length;
+        extras.push({ name: `Splice ${from.name}${same ? ` (${same + 1})` : ''}`, ...(s.cost ? { cost: s.cost } : {}), ...(s.pay ? { pay: s.pay } : {}), splice: { card: from.id, ...(from.targets ? { targets: from.targets } : {}), effects: from.spellEffects ?? [] } });
+        if (extras.length === 3) break;
+      }
+      if (extras.length) (out ??= {})[id] = { ...def, cast: { ...def.cast, extras: [...(def.cast?.extras ?? []), ...extras] } };
+    }
+  }
+  return out;
+}
+export const splicedOn = (def: CardDef, extra: readonly string[] | undefined): NonNullable<CastExtra['splice']>[] => (extra ?? []).flatMap((n) => def.cast?.extras?.find((x) => x.name === n)?.splice ?? []);
+/** The spell with the other cards' text added to its own. */
+export function splicedDef(def: CardDef, parts: { kinds: TargetKind[]; optional: boolean[]; effects: Effect[] }, added: NonNullable<CastExtra['splice']>[]): CardDef {
+  const { modes: _m, extras, ...cast } = def.cast ?? {};
+  void _m;
+  return {
+    ...def, id: `${def.id}+${added.map((s) => s.card).join('+')}`, art: def.art ?? def.id, targets: parts.kinds.map((kind, i) => ({ for: parts.optional[i] ? 'etb' as const : 'spell' as const, kind })), spellEffects: parts.effects,
+    cast: { ...cast, ...(extras ? { extras: extras.filter((x) => !x.splice) } : {}) },
+  };
+}
+
+/** Damage marked on it is not removed as the turn ends. */
+export const damageStays = (state: GameState, perm: Permanent): boolean => PLAYERS.some((p) => state.players[p].battlefield.some((x) => (defOf(state, x.id).static ?? []).some((st) => st.kind === 'rule' && st.rule === 'damageStays' && (!st.q || permMatches(state, perm, parseQuery(st.q), p, x.id)))));
+
+/** "If a land is tapped for mana, it produces ... instead": the rules in force. */
+export interface ManaSwap { q?: Query; mana: NonNullable<RuleStatic['mana']>; by: PlayerId; src: string; who: RuleStatic['who'] }
+export function manaSwaps(state: GameState): ManaSwap[] {
+  const out: ManaSwap[] = [];
+  for (const p of PLAYERS) for (const at of [...state.players[p].battlefield, ...(state.players[p].emblems ?? [])]) for (const st of defOf(state, at.id).static ?? []) {
+    if (st.kind === 'rule' && st.rule === 'manaInstead' && st.mana && checkCond(state, st.if, { controller: p, sourceId: at.id, targets: [] })) out.push({ ...(st.q ? { q: parseQuery(st.q) } : {}), mana: st.mana, by: p, src: at.id, who: st.who });
+  }
+  return out;
+}
+/** What a permanent tapped for these units of mana really produces. */
+export function swapMana(state: GameState, swaps: readonly ManaSwap[], perm: Permanent, units: readonly ManaColor[][]): ManaColor[][] {
+  let out = units.map((u) => [...u]);
+  const mine = swaps.filter((s) => (s.who === 'any' || (s.who === 'you') === (s.by === perm.controller)) && (!s.q || permMatches(state, perm, s.q, s.by, s.src)));
+  for (const { mana } of mine) if (mana.colors && out.length >= (mana.least ?? 1)) out = (mana.one ? out.slice(0, 1) : out).map(() => [...mana.colors!]);
+  for (const { mana } of mine) if (mana.times) out = out.flatMap((u) => Array.from({ length: mana.times! }, () => [...u]));
+  return out;
 }
 
 /** A spell with split second is waiting to resolve: nothing but mana abilities may be used. */
@@ -725,6 +872,7 @@ function landBlock(state: GameState, p: PlayerId): boolean {
 export function abilityFits(state: GameState, item: StackItem, q: Query, player: PlayerId): boolean {
   if ((q.ctl === 'you' && item.controller !== player) || (q.ctl === 'opp' && item.controller === player)) return false;
   const activated = item.abilityIndex !== undefined;
+  if (q.solo && item.targets.filter(Boolean).length !== 1) return false;
   if ((q.ab === 'activated' && !activated) || (q.ab === 'triggered' && activated)) return false;
   void state;
   return true;

@@ -1,5 +1,5 @@
 // Effect interpreter, pending choices, state-based actions and shared mutations.
-import { bindLimits, keywordEvent, topOnly, answerR2Choice, dredgeDraws, isR2Effect, noteFirstDraw, r2StateChecks, runR2Effect } from './r2-amounts.js';
+import { damageStays, bindLimits, manaSwaps, swapMana, keywordEvent, topOnly, answerR2Choice, dredgeDraws, isR2Effect, noteFirstDraw, r2StateChecks, runR2Effect } from './r2-amounts.js';
 import { answerWayChoice, discardCard, entered, isWayEffect, noteHit, restoreCard, runWayEffect, unattachedReturns } from './castways.js';
 import type {
   Action, AfterEffect, Amt, CardDef, CardRef, Color, Color2, DamageKind, DelayedAt, Effect, EffectCtx, EffectTarget, GameEvent,
@@ -624,7 +624,7 @@ function applyImmediateEffect(
       for (const perm of resolvePermanentTargets(state, ctx, e.target)) {
         if (hasKeyword(state, perm, 'indestructible')) continue;
         if (useShield(state, perm)) continue;
-        if (!perm.regen || e.noRegen) addDone(ctx, 'destroyed', 1);
+        if (!perm.regen || e.noRegen) { addDone(ctx, 'destroyed', 1); addDone(ctx, perm.controller === ctx.controller ? 'destroyedYours' : 'destroyedTheirs', 1); }
         perm.markedDestroyed = true;
         if (e.noRegen) delete perm.regen;
       }
@@ -796,6 +796,7 @@ function applyImmediateEffect(
         const moved = ps.graveyard.filter((id) => id !== ctx.card);
         ps.graveyard = ps.graveyard.filter((id) => id === ctx.card);
         ps.exile.push(...moved);
+        ctx.mem = [...moved];
         if (moved.length) emit(events, { type: 'cardsMoved', player: p, cards: moved.map((id) => state.cardOf[id] ?? id), from: 'graveyard', to: 'exile', count: moved.length });
       }
       break;
@@ -823,7 +824,11 @@ function applyImmediateEffect(
     case 'addMana': {
       const n = e.per ? evalAmt(state, e.per, ctx) : 1;
       const pool = [...(state.players[ctx.controller].mana ?? [])];
-      for (let i = 0; i < n; i++) pool.push(...e.mana);
+      const swaps = manaSwaps(state);
+      const tapped = swaps.length && ctx.sourceId ? findPermanent(state, ctx.sourceId)?.perm : undefined;
+      const made = Array.from({ length: n }, () => e.mana).flat();
+      if (tapped && defOf(state, tapped.id).activated?.some((a) => a.cost.tap && a.effects.some((x) => x.kind === 'addMana'))) pool.push(...swapMana(state, swaps, tapped, made.map((c) => [c])).map((u) => (u[0] === 'any' ? 'C' : u[0]!)));
+      else pool.push(...made);
       setPool(state, ctx.controller, pool);
       break;
     }
@@ -1942,7 +1947,7 @@ export function clearEndOfTurnEffects(state: GameState): void {
       delete perm.exileIfDies;
       delete perm.prevent;
       if (!perm.animatedForGood) endAnimation(state, perm);
-      perm.damage = 0;
+      if (!damageStays(state, perm)) perm.damage = 0;
       perm.deathtouchDamage = false;
       perm.markedDestroyed = false;
       if (perm.modifiers?.length) {
