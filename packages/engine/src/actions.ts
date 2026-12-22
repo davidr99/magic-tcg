@@ -804,11 +804,13 @@ export function triggerSpellCast(state: GameState, player: PlayerId, castDef: Ca
   if (state.phase !== 'play' || state.pending) return;
   const isCreatureSpell = castDef.cardTypes.includes('creature');
   const isInstantOrSorcery = castDef.cardTypes.includes('instant') || castDef.cardTypes.includes('sorcery');
+  // Looked up in one go, as working out keywords is slow; the bonus itself hands out no keywords.
+  const prowess = new Set(isCreatureSpell ? [] : reading(state, () => state.players[player].battlefield.filter((perm) => { const def = defOf(state, perm.id); return def.cardTypes.includes('creature') && (def.keywords.includes('prowess') || keywordsOf(state, perm).has('prowess')); }).map((perm) => perm.id)));
   for (const perm of [...state.players[player].battlefield]) {
     if (!findPermanent(state, perm.id)) continue;
     const def = defOf(state, perm.id);
     // Prowess is a keyword trigger on creatures.
-    if (!isCreatureSpell && def.cardTypes.includes('creature') && (def.keywords.includes('prowess') || keywordsOf(state, perm).has('prowess'))) {
+    if (prowess.has(perm.id)) {
       runEffects(state, { controller: player, sourceId: perm.id, targets: [] }, [{ kind: 'pump', target: 'self', power: 1, toughness: 1 }], 'none', events, 'ability');
     }
     const trig = def.spellCastTrigger;

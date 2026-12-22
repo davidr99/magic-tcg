@@ -6,7 +6,7 @@ import type {
 import { requiredBlocks } from './block-rules.js';
 import {
   addCosts, adjustCost, canAttackNow, canBlockNow, canPayMana, cardInZoneMatches, checkCond, evalAmt, reduceGeneric, costWithX, defOf, effectivePower, findPermanent, hasKeyword, hasSubtype, hasX, isCreatureCard,
-  isInstantSpeed, isQuery, keywordsOf, manaSources, opponentOf, parseQuery, permMatches, permsMatching, sumStatic, targetCandidates,
+  isInstantSpeed, isQuery, keywordsOf, manaSources, opponentOf, parseQuery, permMatches, permsMatching, reading, sumStatic, targetCandidates,
 } from './core.js';
 import { attackTargetsError, loyaltyBlockReason, loyaltyOf, sorceryOnly } from './walkers.js';
 import { castWays, craftMaterials, faceDef, hasCastFaces, isSpecialAction, landFaces, otherCastable, timingAllows, type CastWay } from './multipart.js';
@@ -180,7 +180,8 @@ export function costChoices(state: GameState, player: PlayerId, cost: AbilityCos
   }
   if (cost?.craft) return { ids: craftMaterials(state, player, cost.craft, card), count: 1, zone: 'battlefield', prompt: 'Exile one of these to craft (choose none to cancel).' };
   if (cost?.sac) {
-    const ids = permsMatching(state, cost.sac.q, player, card).filter((x) => x.controller === player && canSacrifice(state, x)).map((x) => x.id);
+    const { q } = cost.sac;
+    const ids = reading(state, () => permsMatching(state, q, player, card).filter((x) => x.controller === player && canSacrifice(state, x)).map((x) => x.id));
     return { ids, count: cost.sac.count, zone: 'battlefield', prompt: `Sacrifice ${cost.sac.count === 1 ? 'a permanent' : `${cost.sac.count} permanents`} to pay the cost (choose none to cancel).` };
   }
   if (cost?.tapOther) {
