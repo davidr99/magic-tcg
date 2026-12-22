@@ -266,6 +266,8 @@ export function exercise(def: CardDef): string[] {
       const id = put(m, def);
       m.players.p1[zone].push(id);
       m.turnFacts = { ...(JSON.parse(JSON.stringify(facts)) as GameState['turnFacts']), ...m.turnFacts, cast: { ...m.turnFacts?.cast, p1: 3 }, discarded: [id], tally: { ...m.turnFacts?.tally, ...tally } };
+      // "If a creature died this turn", asked of the creatures themselves.
+      for (const x of JSON.stringify(c).matchAll(/"n":"log","ev":"(\w+)"/g)) (m.turnFacts!.log ??= []).push({ ev: x[1] as 'died', p: 'p2', id: m.players.p2.battlefield[0]!.id });
       setup?.(m, id);
       const a = getLegalActions(m, 'p1').filter((x): x is Extract<Action, { type: 'castSpell' }> => x.type === 'castSpell' && x.card === id && pick(x));
       if (a.length) return { s: settleAll(apply(m, 'p1', a[Math.floor(a.length / 2)]!), true), id };
