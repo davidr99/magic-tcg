@@ -262,6 +262,6 @@ export function makeMultipart(parser, tools) {
     return def;
   }
 
-  const api = { convert: convertCard, rejected: null };
+  const api = { convert: (card) => parser.twice(() => convertCard(card)), rejected: null };
   return api;
 }

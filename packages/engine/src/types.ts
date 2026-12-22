@@ -60,6 +60,8 @@ export interface Query {
   diff?: boolean;
   /** Zone: battlefield (default), graveyard, or spells on the stack. */
   z?: 'gy' | 'stack';
+  /** On the stack: abilities (whose source matches) instead of spells, or both. */
+  abil?: 'activated' | 'triggered' | 'any' | 'spells';
   /** Any of these card types / all of these / none of these. */
   t?: string[]; all?: string[]; nt?: string[];
   /** Any of these subtypes / supertypes, or none of them. */
@@ -108,6 +110,10 @@ export interface Query {
   pcmp?: 'gt' | 'lt';
   /** Target slots only: from the same graveyard as the first target. */
   one?: boolean;
+  /** Matches at least one of these as well: "artifact or Vampire". */
+  any?: Query[];
+  /** Has {X} in its mana cost. */
+  xcost?: boolean;
 }
 export type QueryKind = `q:${string}`;
 
@@ -117,6 +123,12 @@ export type Amt =
   | { n: 'count'; q: QueryKind; whose?: 'them' }
   | { n: 'power' | 'toughness' | 'mv' | 'counters'; of: AmtObject }
   | { n: 'x' } | { n: 'named'; name: string } | { n: 'event' }
+  /** How many of these objects match, or a value of theirs added up / the greatest one / the number of card types among them. */
+  | { n: 'objs'; of: ObjectsOf; q?: QueryKind; sum?: 'power' | 'toughness' | 'mv' | 'counters'; best?: boolean; types?: boolean; /** Only those of this player. */ whose?: EffectTarget }
+  /** 1 if this holds, otherwise 0: "for each opponent who controls ...". */
+  | { n: 'truth'; if: Cond }
+  /** Permanents that died, entered, were sacrificed or put into a graveyard this turn under a player's control and match the query. */
+  | { n: 'log'; ev: 'died' | 'in' | 'sac' | 'toGy'; who: 'you' | 'opp' | 'any'; q?: QueryKind }
   | { n: 'hand'; who: 'you' | 'opponent' }
   /** A tally of this turn (see TurnFact). */
   | { n: 'turn'; f: TurnFact; who: 'you' | 'opp' | 'any' }
@@ -205,6 +217,12 @@ export type Cond =
   | { k: 'here' }
   /** A number read from the game, compared with fixed numbers or (with `cmp`) relative to another one. */
   | { k: 'amt'; a: Amt; min?: number; max?: number; cmp?: Amt }
+  /** At least one (or between `min` and `max`) of these objects match. */
+  | { k: 'objs'; of: ObjectsOf; q?: QueryKind; min?: number; max?: number }
+  /** You, an opponent, or the player the event is about: has the initiative, is the monarch, has completed a dungeon, or it is their turn. */
+  | { k: 'status'; what: 'initiative' | 'monarch' | 'dungeon' | 'turn'; who: 'you' | 'opp' | 'them' }
+  /** What the spell or ability that caused the trigger targets: something matching `q`, the source (`me`) or you; with `only` nothing else, and `one`: a single object. */
+  | { k: 'aims'; q?: QueryKind; me?: boolean; you?: boolean; players?: boolean; only?: boolean }
   | { k: 'step'; at: Step[] }
   /** Before attackers are declared, on any turn. */
   | { k: 'beforeAttacks' }
@@ -268,6 +286,7 @@ export type EffectTarget =
   | 'you' | 'chosen0' | 'chosen1' | 'chosen2' | 'chosen3' | 'chosen4' | 'chosen5' | 'self' | 'triggerCreature'
   | 'opponent' | 'eachOpponent' | 'eachPlayer' | 'triggerPlayer'
   | 'controllerOf0' | 'controllerOf1' | 'controllerOfSubject'
+  | 'ownerOf0' | 'ownerOf1' | 'ownerOfSubject'
   /** The defending player in this combat. */
   | 'defender'
   /** The player an `eachDoes` effect is currently about. */
@@ -390,7 +409,7 @@ export type Effect =
   /** Until end of turn it has another colour, base size or set of abilities; see layers.ts. */
   | { kind: 'change'; target: PermanentEffectTarget; change: Omit<ChangeStatic, 'kind' | 'to' | 'if' | 'per'> }
   | { kind: 'animate'; target: PermanentEffectTarget; power?: number; toughness?: number; keywords?: Keyword[]; subtypes?: string[]; colors?: Color[]; artifact?: boolean; duration?: 'yourNextTurn' | 'permanent'; lasting?: boolean }
-  | { kind: 'copyToken'; of: PermanentEffectTarget; count: number; haste?: boolean; exileAtEnd?: boolean; atEnd?: 'sacrifice'; tapped?: boolean; except?: CopyExcept; attacking?: boolean; per?: Amt }
+  | { kind: 'copyToken'; forPlayer?: EffectTarget; noteMore?: boolean; of: ObjectsOf; count: number; haste?: boolean; exileAtEnd?: boolean; atEnd?: 'sacrifice'; tapped?: boolean; except?: CopyExcept; attacking?: boolean; per?: Amt }
   /** You choose a matching card from that player's hand. */
   | { kind: 'handPick'; player: EffectTarget; q?: QueryKind; exile?: boolean }
   | { kind: 'extraTurn'; player?: EffectTarget }
@@ -409,6 +428,7 @@ export type Effect =
   /** Choose a colour, type...; "$color" and the like in the effects then stand for it. */
   | { kind: 'nameChoice'; what: EntryChoice; effects: Effect[] }
   | ZoneEffect
+  | R2TokenEffect
   /** Top cards of your library onto the battlefield face down (cloak: with ward {2}; dread: one of the top two). */
   | { kind: 'manifest'; count: number; cloak?: boolean; dread?: boolean; /** Attach the source to it. */ attach?: boolean; per?: Amt }
   /** Cast a card now: `id`, or the source card. Free without `cost`. If it is not cast it goes to `else`. */
@@ -435,6 +455,10 @@ export type DelayedAt = 'upkeep' | 'yourUpkeep' | 'endCombat' | 'yourEnd';
 
 /** Something a player may do or pay while an effect resolves. Exactly one field is set. */
 export interface Payment {
+  /** Mana, life or energy that must be paid as well as the rest. */
+  with?: Payment;
+  /** Put this many -1/-1 counters on a creature you control. */
+  blight?: number;
   mana?: string;
   life?: number;
   energy?: number;
@@ -478,7 +502,33 @@ export interface CopyExcept {
   nonlegendary?: boolean;
   /** Enters with this many +1/+1 counters. */
   counters?: number;
+  /** Another name; further supertypes; only these card types (with the subtypes that go with them); further colours. */
+  name?: string; addSupers?: string[]; onlyTypes?: CardType[]; addColors?: Color[];
+  /** Further abilities it has. */
+  abilities?: TokenAbilities;
+  /** "Except it has this ability": it keeps the abilities of the source marked with this word (see `kept`). */
+  keep?: string;
+  /** Power and toughness read from the game as the copy is made. */
+  sizes?: { power?: Amt; toughness?: Amt };
+  /** Counters it enters with; only if it has one of the card types in `t`, or only if the copied permanent is yours. */
+  enterCounters?: { name: string; count: number; t?: CardType[]; mine?: boolean }[];
 }
+/** Objects an ability knows about: what it targets or remembers, permanents that left because of it, what was paid, cards exiled with its source. */
+export type ObjectsOf = PermanentEffectTarget | 'gone' | 'paid' | 'pool' | 'linked' | 'targets'
+  /** Cards that because of this were put from a library into a graveyard, discarded, or exiled from a zone other than the battlefield. */
+  | 'milled' | 'discarded' | 'exiledCards';
+export type R2TokenEffect =
+  /** Run the effects once for each of these objects, which is then the subject. With `collect`, what each run made is remembered together. */
+  | { kind: 'perObject'; of: ObjectsOf; q?: QueryKind; /** Only those of this player. */ whose?: EffectTarget; effects: Effect[]; collect?: boolean }
+  | { kind: 'setSubject'; id?: string; gather?: 'start' | 'more' | 'end' }
+  /** "When that creature dies this turn, ...", "when that token leaves the battlefield, ...": a delayed trigger about these objects. */
+  | { kind: 'whenLater'; of: ObjectsOf; ev: 'dies' | 'leaves'; thisTurn?: boolean; text: string; targets?: TargetKind[]; upTo?: boolean; effects: Effect[] }
+  /** Copy a spell or ability once for each other thing it could target (matching `among`; players too with `players`), each copy with that target. */
+  | { kind: 'copyForEach'; target: 'chosen0' | 'subject' | 'mem'; among: QueryKind; players?: boolean; who?: EffectTarget }
+  /** Copy cards into exile, where the copies can be cast; those left over cease to exist with `copyCardEnd`. */
+  | { kind: 'copyCard'; of: ObjectsOf; q?: QueryKind; count?: number; per?: Amt }
+  | { kind: 'copyCardCast' }
+  | { kind: 'copyCardEnd' };
 /**
  * Moving cards between zones, copying and chance (see zones.ts). `gather` collects cards into a
  * pool, `take` lets a player choose from it, and `place` moves the pool, the chosen ("mem") cards,
@@ -503,7 +553,7 @@ export type ZoneEffect =
   | { kind: 'vote'; options: string[]; effects?: Effect[][] }
   | { kind: 'clash' }
   /** Copy a spell on the stack: the target, the spell that caused the trigger, or this one. */
-  | { kind: 'copySpell'; target: 'chosen0' | 'subject' | 'this'; count?: number; per?: Amt; retarget?: boolean; except?: CopyExcept; who?: EffectTarget }
+  | { kind: 'copySpell'; target: 'chosen0' | 'subject' | 'this' | 'mem'; count?: number; per?: Amt; retarget?: boolean; except?: CopyExcept; who?: EffectTarget }
   | { kind: 'retarget'; item: string; slot: number }
   | { kind: 'returnSpell'; target: 'chosen0' | 'subject'; to: Dest }
   /** Cast a card without paying its mana cost. */
@@ -511,7 +561,7 @@ export type ZoneEffect =
   /** You may play the remembered cards from where they are: this turn, until your next turn ends, or as long as they stay exiled. */
   | { kind: 'mayPlay'; until: 'turn' | 'next' | 'always'; free?: boolean; anyMana?: boolean; exileAfter?: boolean; castOnly?: boolean; what?: 'mem' | 'chosen0' }
   /** Becomes a copy of something, until end of turn or for good. */
-  | { kind: 'becomeCopy'; target: PermanentEffectTarget; of: PermanentEffectTarget; endOfTurn?: boolean; except?: CopyExcept }
+  | { kind: 'becomeCopy'; target: PermanentEffectTarget; of: ObjectsOf; endOfTurn?: boolean; /** Until your next turn. */ yourNextTurn?: boolean; except?: CopyExcept }
   /** If it would die this turn, it is exiled instead. */
   | { kind: 'exileIfDies'; damaged?: boolean; target: PermanentEffectTarget }
   | { kind: 'haste'; target: PermanentEffectTarget; keywords?: Keyword[] }
@@ -546,13 +596,23 @@ export type TriggerEvent =
   /** Goes off whenever `when` is true and it is not already waiting to resolve. */
   | 'state'
   | 'explored' | 'coinWon'
-  | 'turnedUp';
+  | 'turnedUp'
+  /** A token `who` was created under the player's control. */
+  | 'tokenMade'
+  /** The player activated an ability of `who` that isn't a mana ability. */
+  | 'activates'
+  /** Something (`other`) became attached to `who`. */
+  | 'attached'
+  /** A card matching `who` was put into the player's graveyard (from `fromZone`, or anywhere). */
+  | 'cardToGy';
 
 export interface AbilityMode { text: string; targets?: TargetKind[]; effects: Effect[] }
 
 /** A triggered ability. It uses the stack, and its targets are chosen as it is put there. */
 export interface TriggerDef {
   on: TriggerEvent;
+  /** "Except it has this ability": marks the ability for `CopyExcept.keep`. */
+  kept?: string;
   /** The object that must cause the event: this permanent, what it is attached to, or anything matching a query. */
   who?: 'self' | 'attachedTo' | QueryKind;
   /** Damage events: damage dealt to a planeswalker counts too. */
@@ -571,12 +631,16 @@ export interface TriggerDef {
   by?: 'spell';
   spell?: QueryKind;
   /** For `cast`: only spells cast this way. */
-  how?: 'kicked' | 'graveyard' | 'notHand';
+  how?: 'kicked' | 'graveyard' | 'notHand' | 'exile' | 'library';
   /** For `playerDamaged`: only damage other than combat damage; only from sources you (don't) control. */
   noncombat?: boolean;
   /** The text also says "or copy": copies of spells count as well. */
   copies?: boolean;
   from?: 'you' | 'opp';
+  /** `cardToGy`: only from this zone. */
+  fromZone?: 'library' | 'battlefield' | 'hand' | 'exile' | 'stack';
+  /** `activates`: only abilities whose name starts with this ("Exhaust"). */
+  named?: string;
   /** For `countersPut`: which counters (default '+1'). */
   counter?: string;
   /** Works while the card is in this zone instead of on the battlefield. */
@@ -851,6 +915,8 @@ export interface CastOptions {
 
 export interface ActivatedAbility {
   name?: string;
+  /** "Except it has this ability": marks the ability for `CopyExcept.keep`. */
+  kept?: string;
   cost: AbilityCost;
   targets?: TargetKind[];
   effects: Effect[];
@@ -971,7 +1037,7 @@ export interface CardDef {
   /** Further counters it enters with. */
   moreCounters?: { name?: string; count: number; per?: Amt; if?: Cond }[];
   /** May (or with `must` does) enter as a copy of a permanent matching the query. */
-  cloneOf?: { q: QueryKind; except?: CopyExcept; must?: boolean };
+  cloneOf?: { q: QueryKind; except?: CopyExcept; must?: boolean; /** It enters tapped if it is a copy. */ tapped?: boolean; if?: Cond };
 }
 
 export interface CardInstanceMap {
@@ -1269,6 +1335,12 @@ export interface EffectCtx {
   spell?: StackItem;
   /** Information about targets as the spell or ability began to resolve. */
   known?: Record<string, KnownInfo>;
+  /** Permanents that left the battlefield because of this; copies of cards it made; objects collected so far. */
+  goneIds?: string[];
+  /** Cards this moved without their being on the battlefield: which card, whose, how. */
+  movedCards?: { card: string; p: PlayerId; how: 'milled' | 'discarded' | 'exiledCards' }[];
+  copies?: string[];
+  kept?: string[];
   /** Whose permanents a group effect is limited to. */
   side?: PlayerId;
   /** Definition of the resolving spell, for its colours. */
@@ -1330,6 +1402,8 @@ export interface GameState {
   endReason: EndReason | null;
   triggerQueue?: QueuedTrigger[];
   /** "At the beginning of the next end step" effects. */
+  /** Triggers waiting for one of these permanents to die or leave (`whenLater`); `turn`: only during that turn. */
+  watched?: { ids: string[]; ev: 'dies' | 'leaves'; turn?: number; text: string; controller: PlayerId; source: string; targets?: TargetKind[]; upTo?: boolean; effects: Effect[]; mem?: string[] }[];
   delayed?: { controller: PlayerId; source: string; effects: Effect[]; targets: string[]; at?: DelayedAt; subject?: string; subjectPlayer?: PlayerId; mem?: string[] }[];
   /** Triggered abilities put on the stack since a player last did something; stops endless loops. */
   chain?: number;
@@ -1354,7 +1428,7 @@ export interface GameState {
   /** Cards exiled with a permanent, for its abilities that refer to them. */
   linked?: Record<string, string[]>;
   /** Things that happened this turn. */
-  turnFacts?: { counts?: Record<string, number>; discarded?: string[]; hit?: Partial<Record<PlayerId, string[]>>; died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[]; tally?: Record<string, number>; hurtBy?: Record<string, string[]>; spells?: Partial<Record<PlayerId, string[]>>; playedFrom?: string[] };
+  turnFacts?: { /** Permanents that died, entered, were sacrificed or put into a graveyard this turn. */ log?: { ev: 'died' | 'in' | 'sac' | 'toGy'; p: PlayerId; id: string }[]; counts?: Record<string, number>; discarded?: string[]; hit?: Partial<Record<PlayerId, string[]>>; died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[]; tally?: Record<string, number>; hurtBy?: Record<string, string[]>; spells?: Partial<Record<PlayerId, string[]>>; playedFrom?: string[] };
 }
 
 export interface GameConfig {
@@ -1411,7 +1485,7 @@ export type GameEvent =
   | { type: 'landPlayed'; player: PlayerId; card: string; permanentId: string }
   | { type: 'manaPaid'; player: PlayerId; cost: string; sources: string[]; helped?: number }
   | { type: 'spellCast'; player: PlayerId; card: string; stackId: string; targets: string[] }
-  | { type: 'abilityActivated'; player: PlayerId; permanent: string; card: string; ability: number; name: string; targets: string[]; loyalty?: boolean }
+  | { type: 'abilityActivated'; player: PlayerId; permanent: string; card: string; ability: number; name: string; targets: string[]; loyalty?: boolean; stackId?: string }
   | { type: 'spellCountered'; player: PlayerId; card: string; by: string }
   | { type: 'spellFizzled'; player: PlayerId; card: string }
   | { type: 'spellResolved'; player: PlayerId; card: string }

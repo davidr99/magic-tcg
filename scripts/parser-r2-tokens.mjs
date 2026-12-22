@@ -2,6 +2,10 @@
 // amounts and players worked out as they are made, tokens attached to things, and copies with exceptions.
 // card-parser.mjs asks these functions last; each returns null when it does not know the text.
 
+import { makeR2Copies } from './parser-r2-copies.mjs';
+import { makeR2Words } from './parser-r2-tokens-words.mjs';
+import { makeR2More } from './parser-r2-tokens-more.mjs';
+
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const COLOR_WORDS = 'white|blue|black|red|green';
 const COLOR_LIST = `(?:all colors|colorless|(?:${COLOR_WORDS})(?:(?:, and |, | and )(?:${COLOR_WORDS}))*)`;
@@ -221,10 +225,13 @@ export function makeR2Tokens(h) {
     return out;
   }
 
+  const copies = makeR2Copies(h, { title, words2keywords, typeOf, creators, WHO, join });
+
   // --- clauses -------------------------------------------------------------
   function clause(text, env) {
     const s = text.trim().replace(/^then /, '');
     let m;
+    { const before = h.snapshot(env); const c = copies.clause(s, env); if (c) return c; h.restore(env, before); }
     if (/\bcreates? /.test(s)) { const c = create(s, env); if (c) return c; }
     if ((m = s.match(/^attach (~|it) to (.+)$/)) && (m[1] === '~' || env.equipment)) {
       if (!env.permanent || env.selfGone || !(env.equipment || env.aura)) return null;
@@ -237,15 +244,16 @@ export function makeR2Tokens(h) {
   function effects() { return null; }
 
   /** A sentence about what the one before did. Returns how many sentences it took in (0: not known). */
-  function follow() { return 0; }
+  function follow(list, prev, out, env) { return copies.follow(list, out, env); }
 
-  const condition = () => null;
-  const amount = () => null;
-  const each = () => null;
-  const eventOf = () => null;
-  const line = () => false;
+  const words3 = makeR2Words(h, { typeOf, copies });
+  const { condition, amount, each, eventOf, noun, widen, isWide } = words3;
+  const more = makeR2More(h, { copies, words: words3, describe, list });
+  /** Sentences read before anything else, on the second try. */
+  const first = (l, out, env) => (isWide() ? more.first(l, out, env) : 0);
+  const line = (bare, def, base) => copies.line(bare, def, base);
   const cost = () => false;
   const words = (l) => l;
   void singular;
-  return { clause, effects, follow, condition, amount, each, eventOf, line, cost, words };
+  return { clause, effects, first, follow, condition, amount, each, eventOf, line, cost, words, noun, widen, isWide, finish: copies.finish };
 }

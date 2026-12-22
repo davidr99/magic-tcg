@@ -13,6 +13,7 @@ import { asItWas } from './multipart.js';
 import { isCrime, momentOf, noteFacts } from './turn-facts.js';
 import { lastDef } from './layers.js';
 import { paramsOf } from './rules.js';
+import { watchedLeft } from './r2-tokens.js';
 
 /** How far each event list has been read. */
 const cursors = new WeakMap<GameEvent[], number>();
@@ -37,10 +38,12 @@ interface Occurrence {
   /** What kind of object did the targeting, or which counters were put. */
   what?: string;
   /** How a spell was cast. */
-  how?: { kicked?: boolean; graveyard?: boolean; notHand?: boolean };
+  how?: { kicked?: boolean; graveyard?: boolean; notHand?: boolean; exile?: boolean; library?: boolean };
   /** Damage: noncombat, and who controls its source. */
   noncombat?: boolean;
   by?: PlayerId;
+  /** The ability on the stack that was activated. */
+  item?: string;
 }
 
 const isPlayer = (id: string): id is PlayerId => id === 'p1' || id === 'p2';
@@ -79,6 +82,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
     case 'permanentLeft': {
       const out: Occurrence[] = [{ on: 'leaves', subject: e.permanentId, player: e.controller }];
       if (e.to === 'graveyard') {
+        if (!e.token) out.push({ on: 'cardToGy', subject: e.permanentId, player: e.owner, card: defOf(state, e.permanentId), what: 'battlefield' });
         out.push({ on: 'toGraveyard', subject: e.permanentId, player: e.controller });
         if ((state.left?.[e.permanentId]?.creature ?? defOf(state, e.permanentId).cardTypes.includes('creature')) || defOf(state, e.permanentId).cardTypes.includes('planeswalker')) out.push({ on: 'dies', subject: e.permanentId, player: e.controller });
         if (e.reason === 'sacrifice') out.push({ on: 'sacrificed', subject: e.permanentId, player: e.controller });
@@ -153,7 +157,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
     case 'countersPut': return [{ on: 'countersPut', subject: e.permanentId, player: e.player, amount: e.count, what: e.name ?? '+1' }];
     case 'scryed': return [{ on: e.surveil ? 'surveil' : 'scry', player: e.player, amount: e.count }];
     case 'lifeLost': return [{ on: 'loseLife', player: e.player, amount: e.amount, nth: countUp(state, `loseLife:${e.player}`) }];
-    case 'cardsMoved': return e.from === 'graveyard' ? e.cards.flatMap((c) => (state.cardDefs[c] ? [{ on: 'gyLeave' as const, player: e.player, card: state.cardDefs[c]! }] : [])) : [];
+    case 'cardsMoved': return e.to === 'graveyard' ? cardsToGy(state, e.player, e.cards, e.from) : e.from === 'graveyard' ? e.cards.flatMap((c) => (state.cardDefs[c] ? [{ on: 'gyLeave' as const, player: e.player, card: state.cardDefs[c]! }] : [])) : [];
     case 'manaPaid': {
       const n = manaValueOfCost(e.cost) - (e.helped ?? 0);
       const now = n > 0 ? countUp(state, `mana:${e.player}`, n) : 0;
@@ -162,7 +166,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
     case 'abilityActivated': {
       const a = state.cardDefs[e.card]?.activated?.[e.ability];
       const cycled: Occurrence[] = a?.zone === 'hand' && a.cost.discardSelf && /cycling$/i.test(a.name ?? '') ? [{ on: 'cycle', subject: e.permanent, player: e.player, card: state.cardDefs[e.card]! }] : [];
-      return [...cycled, ...(e.loyalty ? [{ on: 'loyaltyAbility' as const, subject: e.permanent, player: e.player }] : []), ...targeting(state, e.player, e.targets, 'ability')];
+      return [...cycled, ...(e.loyalty ? [{ on: 'loyaltyAbility' as const, subject: e.permanent, player: e.player }] : []), { on: 'activates' as const, subject: e.permanent, player: e.player, what: e.name, ...(e.stackId ? { item: e.stackId } : {}) }, ...targeting(state, e.player, e.targets, 'ability')];
     }
     case 'abilityTriggered': return targeting(state, e.player, e.targets, 'ability');
     case 'spellCast': {
@@ -172,7 +176,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
       state.turnFacts.cast![e.player] = n;
       const card = state.cardDefs[e.card];
       return [
-        { on: 'cast', subject: item?.card, player: e.player, nth: n, ...(card ? { card } : {}), how: { kicked: !!item?.kicked, graveyard: item?.from === 'graveyard', notHand: !item?.fromHand } }, { on: 'castSelf', subject: item?.card, player: e.player },
+        { on: 'cast', subject: item?.card, player: e.player, nth: n, ...(card ? { card } : {}), how: { kicked: !!item?.kicked, graveyard: item?.from === 'graveyard', notHand: !item?.fromHand, exile: item?.from === 'exile', library: item?.from === 'library' } }, { on: 'castSelf', subject: item?.card, player: e.player },
         ...(item?.from === 'graveyard' && card ? [{ on: 'gyLeave' as const, player: e.player, card }] : []), ...targeting(state, e.player, e.targets, 'spell', card),
       ];
     }
@@ -182,7 +186,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
       state.turnFacts.drawn![e.player] = before + e.count;
       return Array.from({ length: e.count }, (_, i) => ({ on: 'draw' as const, player: e.player, nth: before + i + 1 }));
     }
-    case 'cardDiscarded': return [{ on: 'discard', player: e.player, ...(state.cardDefs[e.card] ? { card: state.cardDefs[e.card]! } : {}) }];
+    case 'cardDiscarded': return [{ on: 'discard', player: e.player, ...(state.cardDefs[e.card] ? { card: state.cardDefs[e.card]! } : {}) }, ...cardsToGy(state, e.player, [e.card], 'hand')];
     case 'transformed': return [{ on: 'transforms', subject: e.permanentId, player: e.player }];
     case 'dayChanged': return e.from ? [{ on: 'dayChanges', player: state.activePlayer }] : [];
     case 'countReached':
@@ -194,19 +198,32 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
     case 'explored': return [{ on: 'explored', subject: e.permanentId, player: e.player }];
     case 'coinFlipped': return e.won ? [{ on: 'coinWon', player: e.player }] : [];
     case 'spellCopied': return [{ on: 'cast', copied: true, subject: state.stack.find((x) => x.id === e.stackId)?.card, player: e.player, ...(state.cardDefs[e.card] ? { card: state.cardDefs[e.card]! } : {}) }];
+    case 'tokenCreated': return [{ on: 'tokenMade', subject: e.permanentId, player: e.player, nth: countUp(state, `tokenMade:${e.player}`) }];
+    case 'permanentAttached': return [{ on: 'attached', subject: e.target, other: e.permanentId, player: findPermanent(state, e.permanentId)?.perm.controller ?? 'p1' }];
+    case 'spellCountered': return cardsToGy(state, e.player, [e.card], 'stack');
     case 'turnedFaceUp': return [{ on: 'turnedUp', subject: e.permanentId, player: e.player }];
     default: return [];
   }
 }
 
+/** Cards (not tokens or copies) put into a graveyard; each one is counted for the turn, lands apart. */
+function cardsToGy(state: GameState, player: PlayerId, cards: readonly string[], what: string): Occurrence[] {
+  return cards.flatMap((c) => {
+    const card = state.cardDefs[c];
+    if (!card || card.isToken) return [];
+    return [{ on: 'cardToGy' as const, player, card, what, ...(card.cardTypes.includes('land') ? { nth: countUp(state, `landToGy:${player}`) } : {}) }];
+  });
+}
+
 const PLAYER_EVENTS: TriggerEvent[] = [
   'upkeep', 'endStep', 'beginCombat', 'cast', 'gainLife', 'draw', 'discard', 'youAttack', 'main1', 'dayChanges', 'playerDamaged', 'loseLife', 'scry', 'surveil', 'gyLeave',
   'crime', 'expend', 'youBlocked', 'drawStep', 'main2', 'endCombat', 'cycle', 'coinWon',
+  'cardToGy',
 ];
 /** Events about a permanent where `player` says who did it (or who was hit). */
-const ACTOR_EVENTS: TriggerEvent[] = ['combatDamagePlayer', 'damagePlayer', 'targeted'];
+const ACTOR_EVENTS: TriggerEvent[] = ['combatDamagePlayer', 'damagePlayer', 'targeted', 'tokenMade', 'activates'];
 /** Player events that may be about a card matching `who`. */
-const CARD_EVENTS: TriggerEvent[] = ['cast', 'discard', 'cycle', 'gyLeave'];
+const CARD_EVENTS: TriggerEvent[] = ['cast', 'discard', 'cycle', 'gyLeave', 'cardToGy'];
 
 function matches(state: GameState, t: TriggerDef, source: Permanent, o: Occurrence): boolean {
   if (t.on !== o.on || (t.nth !== undefined && t.nth !== o.nth)) return false;
@@ -216,6 +233,8 @@ function matches(state: GameState, t: TriggerDef, source: Permanent, o: Occurren
   if (t.attackers && ((o.nth ?? 0) < t.attackers.min || (o.nth ?? 0) > (t.attackers.max ?? Infinity))) return false;
   if (t.chapters && !t.chapters.includes(o.nth ?? 0)) return false;
   if (t.how && !o.how?.[t.how]) return false;
+  if (t.fromZone && t.fromZone !== o.what) return false;
+  if (t.named && !o.what?.startsWith(t.named)) return false;
   if (t.on === 'playerDamaged' && ((t.noncombat && !o.noncombat) || (t.from && (o.by === source.controller) !== (t.from === 'you')))) return false;
   if (PLAYER_EVENTS.includes(t.on)) {
     const want = t.player ?? 'you';
@@ -263,6 +282,7 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
     const e = events[i]!;
     if (e.type === 'spellCast' || e.type === 'abilityActivated' || (e.type === 'stepChanged' && state.stack.length === 0)) delete state.chain;
     const occs = occurrences(state, events, i);
+    if (e.type === 'permanentLeft' && state.watched) for (const w of watchedLeft(state, e)) queue(state, w);
     if (occs.length === 0) continue;
     if (e.type === 'stepChanged' && (e.step === 'end' || e.step === 'upkeep' || e.step === 'endCombat') && state.delayed?.length) {
       const mine = (d: { controller: PlayerId }): boolean => d.controller === e.player;
@@ -306,7 +326,7 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
           // With `other`, the effects are about the creature on the other side of the event.
           const subject = t.other ? o.other : o.subject;
           let amount = o.amount;
-          const ctx = { controller: src.controller, sourceId: src.id, targets: [], ...(subject ? { subject } : {}), subjectPlayer: o.player, amount };
+          const ctx = { controller: src.controller, sourceId: src.id, targets: [], ...(subject ? { subject } : {}), subjectPlayer: o.player, amount, ...(o.item ? { mem: [o.item] } : {}) };
           if (!checkCond(state, t.when, ctx) || !checkCond(state, t.if, ctx)) continue;
           if (t.batch) {
             const [from, to] = momentOf(events, i);
@@ -330,7 +350,7 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
             controller: src.controller, source: src.id, text: t.text ?? `${def.name} trigger`, targets: t.targets ?? [], chosen: [], effects: t.effects,
             ...(t.if ? { if: t.if } : {}), ...(t.upTo ? { upTo: true } : {}), ...(t.modes ? { modes: t.modes } : {}), ...(t.choose ? { choose: t.choose } : {}),
             ...(t.exert ? { exert: true, modes: [{ text: `Exert ${def.name}: ${t.text ?? ''}`, ...(t.targets ? { targets: t.targets } : {}), effects: t.effects }, { text: 'Do not exert it', effects: [] }] } : {}),
-            ...(subject ? { subject } : {}), subjectPlayer: o.player, ...(amount !== undefined ? { amount } : {}), ...(t.on === 'chapter' ? { chapter: true } : {}),
+            ...(subject ? { subject } : {}), subjectPlayer: o.player, ...(amount !== undefined ? { amount } : {}), ...(t.on === 'chapter' ? { chapter: true } : {}), ...(o.item ? { mem: [o.item] } : {}),
           });
         }
       });

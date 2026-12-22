@@ -25,6 +25,10 @@ export function bump(state: GameState, f: TurnFact, player: PlayerId, n = 1): vo
   tally[`${f}:${player}`] = (tally[`${f}:${player}`] ?? 0) + n;
 }
 
+function noteLog(state: GameState, ev: 'died' | 'in' | 'sac' | 'toGy', p: PlayerId, id: string): void {
+  ((state.turnFacts ??= {}).log ??= []).push({ ev, p, id });
+}
+
 export function factOf(state: GameState, f: TurnFact, who: 'you' | 'opp' | 'any', player: PlayerId): number {
   const tally = state.turnFacts?.tally;
   if (!tally) return 0;
@@ -48,6 +52,7 @@ export function noteFacts(state: GameState, events: GameEvent[]): void {
     switch (e.type) {
       case 'turnStarted':
         if (state.turnFacts?.tally) delete state.turnFacts.tally;
+        if (state.turnFacts?.log) delete state.turnFacts.log;
         break;
       case 'lifeGained': bump(state, 'gained', e.player, e.amount); break;
       case 'lifeLost': bump(state, 'lost', e.player, e.amount); break;
@@ -62,10 +67,11 @@ export function noteFacts(state: GameState, events: GameEvent[]): void {
       case 'permanentLeft': {
         bump(state, 'left', e.controller);
         const def = state.cardDefs[e.card];
-        if (e.reason === 'sacrifice') bump(state, 'sacrificed', e.controller);
+        if (e.to === 'graveyard') noteLog(state, 'toGy', e.owner, e.permanentId);
+        if (e.reason === 'sacrifice') { bump(state, 'sacrificed', e.controller); noteLog(state, 'sac', e.controller, e.permanentId); }
         if (!def?.cardTypes.includes('land')) bump(state, 'leftNonland', e.controller);
         if (e.to === 'graveyard') {
-          if (state.left?.[e.permanentId]?.creature ?? def?.cardTypes.includes('creature')) bump(state, 'died', e.controller);
+          if (state.left?.[e.permanentId]?.creature ?? def?.cardTypes.includes('creature')) { bump(state, 'died', e.controller); noteLog(state, 'died', e.controller, e.permanentId); }
           if (!e.token && lasting(def)) bump(state, 'descended', e.owner);
         }
         break;
@@ -80,6 +86,7 @@ export function noteFacts(state: GameState, events: GameEvent[]): void {
         break;
       case 'cardsDrawn': bump(state, 'drawn', e.player, e.count); break;
       case 'permanentEntered': {
+        noteLog(state, 'in', e.player, e.permanentId);
         const def = state.cardDefs[e.card];
         if (!def) break;
         const types = def.cardTypes;

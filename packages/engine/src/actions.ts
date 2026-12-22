@@ -96,6 +96,7 @@ const VALID_EFFECTS = new Set([
   'gather', 'gatherUntil', 'take', 'place', 'moveAll', 'eachDoes', 'playerMay', 'flip', 'roll', 'vote', 'clash', 'copySpell', 'returnSpell',
   'castFree', 'mayPlay', 'becomeCopy', 'exileIfDies', 'haste', 'untilNextTurn', 'drawReveal', 'link', 'recall', 'showMem', 'venture', 'initiative',
   ...WAY_KINDS,
+  'perObject', 'whenLater', 'copyForEach', 'copyCard', 'copyCardCast', 'copyCardEnd',
 ]);
 const VALID_TRIGGERS = new Set([
   'enters', 'dies', 'leaves', 'toGraveyard', 'attacks', 'attacksAlone', 'youAttack', 'blocks', 'becomesBlocked', 'combatDamagePlayer',
@@ -107,6 +108,7 @@ const VALID_TRIGGERS = new Set([
   'unblocked', 'youBlocked', 'drawStep', 'main2', 'endCombat', 'state',
   'explored', 'coinWon',
   'turnedUp',
+  'tokenMade', 'activates', 'attached', 'cardToGy',
 ]);
 
 function validTargetKind(kind: unknown): boolean {
@@ -758,7 +760,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       };
       state.stack.push(item);
       triggerWard(state, item);
-      events.push({ type: 'abilityActivated', player, permanent: action.permanent, card: def.id, ability: action.ability, name: abilityName, targets: [...targets], ...(ability.cost.loyalty !== undefined ? { loyalty: true } : {}) });
+      events.push({ type: 'abilityActivated', player, permanent: action.permanent, card: def.id, ability: action.ability, name: abilityName, targets: [...targets], stackId, ...(ability.cost.loyalty !== undefined ? { loyalty: true } : {}) });
       // A creature sacrificed as a cost dies: its "when this creature dies" trigger runs.
       if (sacrificed?.to === 'graveyard' && isCreatureCard(def)) runDiesTrigger(state, sacrificed.controller, action.permanent, def, events);
       state.priority = opponentOf(player);

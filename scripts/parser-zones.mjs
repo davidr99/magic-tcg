@@ -1185,14 +1185,14 @@ export function makeZones(p) {
 
   /** Lets the abilities that exile something remember it for the ones that speak of "the exiled card". */
   function linkUp(def, spell) {
-    if (!/"kind":"recall"/.test(JSON.stringify(def))) return true;
+    if (!/"kind":"recall"|"of":"linked"/.test(JSON.stringify(def))) return true;
     if (spell) return false;
     let found = 0;
     const walk = (list) => {
       for (let i = 0; i < list.length; i++) {
         const e = list[i];
         for (const k of ['effects', 'otherwise']) if (Array.isArray(e[k])) walk(e[k]);
-        if (list.some((x) => x.kind === 'recall')) continue;
+        if (list.some((x) => x.kind === 'recall' || x.of === 'linked')) continue;
         const of = e.kind === 'exile' && /^chosen/.test(e.target) ? e.target : e.kind === 'fromGraveyard' && e.to === 'exile' && /^chosen/.test(e.target) ? e.target : (e.kind === 'take' || e.kind === 'place') && e.to === 'exile' ? 'mem' : null;
         if (!of) { if (e.kind === 'exile' || e.kind === 'exileGraveyard' || (e.kind === 'fromGraveyard' && e.to === 'exile')) found = -99; continue; }
         list.splice(i + 1, 0, { kind: 'link', of });

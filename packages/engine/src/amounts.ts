@@ -7,6 +7,7 @@ import {
   opponentOf, parseQuery, permMatches, permsMatching, valueOf,
 } from './core.js';
 import { counterCount } from './replace.js';
+import { aimsAt, hasStatus, objectAmount } from './r2-tokens.js';
 
 type Ctx = Partial<EffectCtx> & { controller: PlayerId };
 
@@ -23,10 +24,11 @@ export function noteDone(ctx: EffectCtx, events: readonly GameEvent[], from: num
     if (e.type === 'lifeLost') addDone(ctx, 'lifeLost', e.amount);
     else if (e.type === 'lifeGained') addDone(ctx, 'lifeGained', e.amount);
     else if (e.type === 'damageDealt') addDone(ctx, 'damage', e.amount);
-    else if (e.type === 'cardDiscarded') addDone(ctx, 'discarded', 1);
+    else if (e.type === 'cardDiscarded') { addDone(ctx, 'discarded', 1); (ctx.movedCards ??= []).push({ card: e.card, p: e.player, how: 'discarded' }); }
     else if (e.type === 'cardsDrawn') addDone(ctx, 'drawn', e.count);
-    else if (e.type === 'permanentLeft') addDone(ctx, 'left', 1);
-    else if (e.type === 'cardsMoved' && e.from === 'library' && e.to === 'graveyard') addDone(ctx, 'milled', e.count);
+    else if (e.type === 'permanentLeft') { addDone(ctx, 'left', 1); (ctx.goneIds ??= []).push(e.permanentId); }
+    else if (e.type === 'cardsMoved' && e.from === 'library' && e.to === 'graveyard') { addDone(ctx, 'milled', e.count); for (const card of e.cards) (ctx.movedCards ??= []).push({ card, p: e.player, how: 'milled' }); }
+    else if (e.type === 'cardsMoved' && e.to === 'exile') for (const card of e.cards) (ctx.movedCards ??= []).push({ card, p: e.player, how: 'exiledCards' });
   }
 }
 export function addDone(ctx: EffectCtx, what: DoneFact, n: number): void {
@@ -145,6 +147,8 @@ export function evalMore(state: GameState, a: Amt, ctx: Ctx, printed: boolean): 
       return sides(ctx, a.who).reduce((n, p) => n + (state.turnFacts?.spells?.[p] ?? []).filter((id) => { const d = state.cardDefs[id]; return !!d && cardInZoneMatches(d, q); }).length, 0);
     }
     case 'done': return ctx.done?.[a.what] ?? 0;
+    case 'objs': case 'log': return objectAmount(state, a, ctx);
+    case 'truth': return checkCond(state, a.if, ctx) ? 1 : 0;
     case 'paid': {
       const ids = ctx.paid ?? [];
       if (a.of === 'count') return ids.length;
@@ -178,6 +182,9 @@ export function checkMore(state: GameState, c: Cond, ctx: Ctx, printed: boolean)
       return n >= (c.min ?? -Infinity) && n <= (c.max ?? Infinity);
     }
     case 'more': { const a = evalAmt(state, c.a, ctx, printed), b = evalAmt(state, c.b, ctx, printed); return c.eq ? a >= b : a > b; }
+    case 'objs': { const n = objectAmount(state, { n: 'objs', of: c.of, ...(c.q ? { q: c.q } : {}) }, ctx); return n >= (c.min ?? (c.max === undefined ? 1 : 0)) && n <= (c.max ?? Infinity); }
+    case 'aims': return aimsAt(state, c, ctx);
+    case 'status': return hasStatus(state, c, ctx);
     case 'step': return c.at.includes(state.step);
     case 'beforeAttacks': return state.step === 'upkeep' || state.step === 'main1' || state.step === 'beginCombat' || (state.step === 'declareAttackers' && !state.combat);
     case 'never': return false;

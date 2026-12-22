@@ -26,6 +26,7 @@ import { addDone, noteDone, putCounters, spendCounter } from './amounts.js';
 import { rebaseTargets } from './legal.js';
 import { applyAmountEffect, cumulativeUpkeep, finishAmountChoice } from './amount-effects.js';
 import { MORE_TOKENS } from './r2-tokens.js';
+import { copyCounters, copySources, ownerOf, r2TokenEffect, settleExcept } from './r2-tokens.js';
 import { answerZoneChoice, copiedDef, isZoneEffect, needsEntryChoice, processEntering, rememberSpell, runZoneEffect } from './zones.js';
 
 function emit(events: GameEvent[], e: GameEvent): void {
@@ -500,6 +501,9 @@ export function resolvePlayerTargets(state: GameState, ctx: EffectCtx, target: E
       const spell = ref ? state.stack.find((x) => x.id === ref) ?? Object.values(state.goneSpells ?? {}).find((x) => x.id === ref) : undefined;
       return spell ? [spell.controller] : [];
     }
+    case 'ownerOf0':
+    case 'ownerOf1':
+    case 'ownerOfSubject': return ownerOf(state, target === 'ownerOfSubject' ? ctx.subject : ctx.targets[Number(target.slice(7))]);
     case 'chosen0':
     case 'chosen1':
     case 'chosen2':
@@ -896,15 +900,12 @@ function applyImmediateEffect(
       for (const perm of resolvePermanentTargets(state, ctx, e.target)) animate(state, perm, e, ctx.controller);
       break;
     case 'copyToken': {
-      const live = resolvePermanentTargets(state, ctx, e.of);
-      ctx.mem = [];
-      if (live.length) for (const perm of live) copyToken(state, ctx, ctx.controller, perm, state.cardOf[perm.id]!, { ...e, count: times(state, ctx, e.count, e.per) }, events);
-      else {
-        // "When this dies, create a token that's a copy of it."
-        const gone = e.of === 'self' ? ctx.sourceId : e.of === 'subject' ? ctx.subject : undefined;
-        const was = gone ? state.left?.[gone] : undefined;
-        if (was && state.cardOf[gone!]) copyToken(state, ctx, ctx.controller, undefined, was.perm.animatedFrom ?? was.card ?? state.cardOf[gone!]!, { ...e, count: times(state, ctx, e.count, e.per) }, events);
-      }
+      // What is copied may be gone, or a card in another zone: "When this dies, create a token that's a copy of it."
+      const from = copySources(state, ctx, e.of);
+      const who = e.forPlayer ? resolvePlayerTargets(state, ctx, e.forPlayer) : [ctx.controller];
+      const spec = { ...e, count: times(state, ctx, e.count, e.per), ...(e.except ? { except: settleExcept(state, ctx, e.except) } : {}) };
+      if (!e.noteMore) ctx.mem = [];
+      for (const p of who) for (const { perm, card } of from) copyToken(state, ctx, p, perm, card, spec, events);
       break;
     }
     case 'extraTurn':
@@ -1064,6 +1065,7 @@ export function copyToken(state: GameState, ctx: EffectCtx, controller: PlayerId
       continue;
     }
     if (e.except?.counters) putCounters(state, perm, '+1', e.except.counters, events);
+    copyCounters(state, perm, e.except, true, events);
     if (e.attacking && state.combat && state.activePlayer === controller && !state.combat.damageDone) state.combat.attackers.push(inst);
     emit(events, { type: 'tokenCreated', player: controller, permanentId: perm.id, card: state.cardOf[inst]! });
     if (e.haste) (perm.modifiers ??= []).push({ power: 0, toughness: 0, keywords: ['haste'], expires: 'permanent' });
@@ -1354,6 +1356,8 @@ export function runEffects(
       default: {
         if (e.kind === 'cumulative') return runEffects(state, ctx, [...cumulativeUpkeep(state, ctx, e), ...remaining], after, events, stackKind);
         const at = events.length;
+        const more = r2TokenEffect(state, ctx, e, events);
+        if (more) { if (more.length) return runEffects(state, ctx, [...more, ...remaining], after, events, stackKind); break; }
         if (isZoneEffect(e)) {
           const next = runZoneEffect(state, ctx, e, remaining, after, events);
           noteDone(ctx, events, at);
@@ -1406,6 +1410,11 @@ function actOnPick(state: GameState, ctx: EffectCtx, perm: Permanent, act: PickA
 function paymentChoice(state: GameState, ctx: EffectCtx, player: PlayerId, pay: Payment): Pick<PendingChoice, 'kind' | 'zone' | 'candidates' | 'min' | 'max'> | null {
   const ps = state.players[player];
   const pick = (ids: string[], n: number, zone: PendingChoice['zone']) => (ids.length < n ? null : { kind: 'cards' as const, zone, candidates: refs(state, ids), min: 0, max: n });
+  if (pay.with) {
+    const { with: also, ...rest } = pay;
+    return paymentChoice(state, ctx, player, also) ? paymentChoice(state, ctx, player, rest) : null;
+  }
+  if (pay.blight) return pick(state.players[player].battlefield.filter((x) => defOf(state, x.id).cardTypes.includes('creature')).map((x) => x.id), 1, 'battlefield');
   if (pay.mana !== undefined) return canPayMana(state, player, pay.mana) ? { kind: 'yesNo' } : null;
   if (pay.life !== undefined) return ps.life >= pay.life ? { kind: 'yesNo' } : null;
   if (pay.energy !== undefined) return (ps.energy ?? 0) >= pay.energy ? { kind: 'yesNo' } : null;
@@ -1423,6 +1432,18 @@ function paymentChoice(state: GameState, ctx: EffectCtx, player: PlayerId, pay: 
 /** Make a payment; false when it was declined or fell through. */
 function makePayment(state: GameState, ctx: EffectCtx, player: PlayerId, pay: Payment, yes: boolean, selected: string[], events: GameEvent[]): boolean {
   const ps = state.players[player];
+  if (pay.with) {
+    const { with: also, ...rest } = pay;
+    if (!yes && selected.length === 0) return false;
+    return makePayment(state, ctx, player, also, true, [], events) && makePayment(state, ctx, player, rest, yes, selected, events);
+  }
+  if (pay.blight) {
+    const perm = selected[0] ? findPermanent(state, selected[0])?.perm : undefined;
+    if (!perm) return false;
+    putCounters(state, perm, '+1', -pay.blight, events);
+    ctx.paid = [perm.id];
+    return true;
+  }
   const n = (pay.sac ?? pay.bounce ?? pay.tap ?? pay.gy ?? (pay.discard?.random ? undefined : pay.discard))?.count;
   if (n !== undefined) {
     if (selected.length === 0) return false;

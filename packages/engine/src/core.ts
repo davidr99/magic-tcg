@@ -10,7 +10,7 @@ import { factOf } from './turn-facts.js';
 import { checkMore, counterKeywords, evalMore, extraPermMatch, objectId } from './amounts.js';
 import { keepsKeyword, lastDef } from './layers.js';
 import { hasRule, targetAllowed } from './rules.js';
-import { manaBarred } from './r2-tokens.js';
+import { abilityTargetable, manaBarred } from './r2-tokens.js';
 
 export const ENGINE_VERSION = '1.0.0';
 export const DECK_SIZE = 60;
@@ -175,6 +175,7 @@ const NON_CREATURE_SUBTYPES = new Set([
 /** The parts of a query that only depend on the printed card. */
 export function cardMatches(def: CardDef, q: Query): boolean {
   if (q.nm && def.name !== q.nm) return false;
+  if (q.xcost && !def.manaCost?.includes('{X}')) return false;
   const types = def.cardTypes as string[];
   if (q.t && !q.t.some((t) => types.includes(t)) && !(q.veh && hasSubtype(def, 'Vehicle'))) return false;
   if (q.all && !q.all.every((t) => types.includes(t)) && !(q.veh && hasSubtype(def, 'Vehicle'))) return false;
@@ -201,6 +202,7 @@ const limitsOff = (def: CardDef, q: Query): boolean => !!q.lc && !!q.t?.some((t)
 /** Does a card outside the battlefield match (uses printed characteristics)? */
 export function cardInZoneMatches(def: CardDef, q: Query): boolean {
   if (!cardMatches(def, q)) return false;
+  if (q.any && !q.any.some((x) => cardInZoneMatches(def, x))) return false;
   if (limitsOff(def, q)) return true;
   if (q.k && !def.keywords.includes(q.k)) return false;
   if (q.nk && def.keywords.includes(q.nk)) return false;
@@ -240,6 +242,7 @@ export function permMatches(state: GameState, perm: Permanent, q: Query, player:
   const blk = !!state.combat && Object.prototype.hasOwnProperty.call(state.combat.blocks, perm.id);
   if (q.atk && q.blk) { if (!atk && !blk) return false; } else if (q.atk && !atk) return false; else if (q.blk && !blk) return false;
   if (!cardMatches(def, q)) return false;
+  if (q.any && !q.any.some((x) => permMatches(state, perm, x, player, sourceId, printed))) return false;
   if (limitsOff(def, q)) return true;
   if (!q.k && !q.nk && !q.pcmp && q.pmin === undefined && q.pmax === undefined && q.tmin === undefined && q.tmax === undefined) return true;
   if (!printed) return sizeMatches(state, perm, q, sourceId);
@@ -880,8 +883,9 @@ export function targetCandidates(state: GameState, player: PlayerId, kind: Targe
     else if (q.pl === 'opp' && players.includes(opp)) out.push(opp);
     if (q.z === 'stack') {
       for (const item of state.stack) {
-        if (item.kind !== 'spell' || (q.ctl === 'you' && item.controller !== player) || (q.ctl === 'opp' && item.controller === player)) continue;
-        if (cardInZoneMatches(defOf(state, item.card), q)) out.push(item.id);
+        if (q.abil ? !abilityTargetable(state, item, q) : item.kind !== 'spell') continue;
+        if ((q.ctl === 'you' && item.controller !== player) || (q.ctl === 'opp' && item.controller === player)) continue;
+        if (cardInZoneMatches(item.kind === 'ability' ? lastDef(state, item.card) : defOf(state, item.card), q)) out.push(item.id);
       }
     } else if (q.z === 'gy') {
       for (const p of [player, opp]) {

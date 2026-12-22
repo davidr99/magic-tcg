@@ -508,7 +508,7 @@ function castCard(state: GameState, player: PlayerId, id: string, v: CastVariant
   }
   const used = [...paidNames(def, v), ...(forced?.cost !== undefined ? ['Madness'] : [])];
   const item: StackItem = {
-    id: `s${state.nextStackId++}`, kind: 'spell', controller: player, card, targets: [...targets], from, spent, ...(from === 'hand' ? { fromHand: true } : {}), ...(source && source.owner !== player ? { owner: source.owner } : {}),
+    id: `s${state.nextStackId++}`, kind: 'spell', controller: player, card, targets: [...targets], from, spent, ...(def.isToken ? { copy: true } : {}), ...(from === 'hand' ? { fromHand: true } : {}), ...(source && source.owner !== player ? { owner: source.owner } : {}),
     ...(v.x !== undefined ? { x: v.x } : {}), ...(v.modes ? { modes: v.modes } : {}),
     ...(v.kicked || used.some((n) => n.startsWith('Kicker') || n === 'Multikicker') ? { kicked: true } : {}),
     ...(v.flashback || b.way?.exile || source?.exileAfter ? { flashback: true } : {}), ...(used.length ? { used } : {}), ...(picks.flat().length ? { paid: picks.flat() } : {}), ...(trueCard ? { trueCard } : {}), ...(haste ? { haste } : {}),

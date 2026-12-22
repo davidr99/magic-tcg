@@ -763,5 +763,5 @@ export function makeTriggers(h) {
   }
   void singular; void KEYWORDS;
 
-  return { unword, modes, nounPre, event, body, ifClause, condition, amount, each, clause, sentence, effects, line, keyword };
+  return { unword, modes, nounPre, event, body, ifClause, condition, amount, each, clause, sentence, effects, line, keyword, payment };
 }

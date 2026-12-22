@@ -55,7 +55,8 @@ export function makeParser(subtypes) {
   };
 
   /** Parse a noun phrase such as "nonblack creature with power 3 or less an opponent controls". */
-  function noun(text, { zone } = {}) {
+  function noun(text, opts = {}) { return nounOne(text, opts) ?? r2t.noun(text, opts); }
+  function nounOne(text, { zone } = {}) {
     const ex = A.noun(text);
     if (ex) { const plain = noun(ex.text, { zone }); return plain && { ...plain, ...ex.q }; }
     const start = fixed.noun(text.trim().replace(/\b(creatures?|artifacts?|lands?) and (?:each )?(planeswalkers?)\b/, '$1 or $2').replace(/^((?:[a-z]+s, )+)and ([a-z]+s)\b/, '$1or $2'));
@@ -810,6 +811,11 @@ export function makeParser(subtypes) {
     const cantTrip = (line) => env.many && /\b(?:it|that creature|they|them|those creatures)\b/.test(line);
     for (const [at, line] of list.entries()) {
       if (skip > 0) { skip--; continue; }
+      if (r2t.isWide()) {
+        env.prior = [...earlier, ...out];
+        const n = r2t.first(list.slice(at), out, env);
+        if (n) { skip = n - 1; continue; }
+      }
       // "You may ... If you do, ..." after other sentences.
       if (zoned && at > 0 && /^(?:then )?you may /.test(line) && /^(?:if|when) you do, /.test(list[at + 1] ?? '')) return rest(list.slice(at).join('. ').replace(/^then /, '')) ? out : null;
       const z = zoned && zones.multi(list.slice(at), env, out);
@@ -1094,7 +1100,7 @@ export function makeParser(subtypes) {
       return null;
     }
     if (c.cost.tap && c.zone) return null;
-    const env = { targets: [], permanent: !c.zone, cardName: base.cardName, equipment: base.equipment, vehicle: base.vehicle, hasX: /X/.test(c.cost.mana ?? '') || !!c.cost.counterX, paidOne: c.cost.sac?.count === 1 ? 'sac' : c.cost.tapOther?.count === 1 ? 'tap' : undefined, it: c.zone ? undefined : 'self', itKind: c.zone ? undefined : 'perm', selfGone: !!(c.cost.sacrifice || c.cost.exileHere || c.cost.bounceSelf), fromGraveyard: c.zone === 'graveyard' };
+    const env = { targets: [], permanent: !c.zone, cardName: base.cardName, equipment: base.equipment, vehicle: base.vehicle, hasX: /X/.test(c.cost.mana ?? '') || !!c.cost.counterX, paidOne: c.cost.sac?.count === 1 ? 'sac' : c.cost.tapOther?.count === 1 ? 'tap' : undefined, ...(c.cost.exileGy?.count === 1 ? { paidCard: true } : {}), it: c.zone ? undefined : 'self', itKind: c.zone ? undefined : 'perm', selfGone: !!(c.cost.sacrifice || c.cost.exileHere || c.cost.bounceSelf), fromGraveyard: c.zone === 'graveyard' };
     const effs = effects(body, env);
     if (!effs || env.upTo) return null;
     if (env.hasX && !JSON.stringify(effs).includes('{"n":"x"}')) return null;
@@ -1470,6 +1476,7 @@ export function makeParser(subtypes) {
     if (spell && def.keywords.some((k) => k === 'trample' || k === 'wither')) { parser.rejected = `${def.keywords.join(', ')} on a spell`; return null; }
     if (!tidy(def, spell)) { parser.rejected = '(what "other" means)'; return null; }
     noteTokens(def, spell);
+    if (!r2t.finish(def)) return null;
     def.autoConverted = true;
     void ctlFix;
     return def;
@@ -1567,7 +1574,15 @@ export function makeParser(subtypes) {
     return e?.length === 1 && !e[0].per && ['damage', 'pump', 'addCounters', 'draw', 'gainLife', 'loseLife', 'mill', 'createTokens', 'namedToken', 'copyToken'].includes(e[0].kind) && !(e[0].kind === 'pump' && e[0].keywords) ? [{ ...e[0], per }] : null;
   };
   const zones = makeZones({ num, query, N, COUNTERS, COLORS, singular, noun, obj, player, addTarget, amount, each, clause, parseSentence, effects, condition, sentence, keywordList, scaled, selfName: () => parser.cardName });
-  const r2t = makeR2Tokens({ N, num, query, COLORS, COUNTERS, KEYWORDS, singular, A, noun, amount, each, obj, player, clause, parseSentence, effects, condition, sentence, pretty, keywordList, snapshot, restore, addTarget, trigger, activated, statics, eventOf, costOf });
-  const parser = { convert, noun, effects, statics, rejected: null, part: null, cardName: '' };
+  const r2t = makeR2Tokens({ payment: tx.payment, N, num, query, COLORS, COUNTERS, KEYWORDS, singular, A, noun, amount, each, obj, player, clause, parseSentence, effects, condition, sentence, pretty, keywordList, snapshot, restore, addTarget, trigger, activated, statics, eventOf, costOf });
+  /** A second try with the wider descriptions of parser-r2-tokens-words.mjs, only for what is not understood without them. */
+  const twice = (read) => {
+    const def = read();
+    if (def || r2t.isWide()) return def;
+    r2t.widen(true);
+    parser.stuckAt = null;
+    try { return read(); } finally { r2t.widen(false); }
+  };
+  const parser = { convert: (card, meta, text) => twice(() => convert(card, structuredClone(meta), text)), twice, noun, effects, statics, rejected: null, part: null, cardName: '' };
   return parser;
 }
