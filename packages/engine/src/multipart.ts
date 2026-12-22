@@ -6,7 +6,9 @@
 import type {
   ActivatedAbility, CardDef, Cond, EffectCtx, GameEvent, GameState, Permanent, PlayerId, StackItem,
 } from './types.js';
-import { defOf, findPermanent, isInstantSpeed, permsMatching, cardInZoneMatches, parseQuery } from './core.js';
+import { defOf, findPermanent, hasX, isInstantSpeed, permsMatching, cardInZoneMatches, parseQuery } from './core.js';
+import { playSource } from './legal.js';
+import { rememberSpell } from './zones.js';
 import { graveyardOf } from './replace.js';
 import { bump } from './turn-facts.js';
 import { animate, movePermToZone, putCardOntoBattlefield, sacrificePermanent, shuffleLibrary } from './effects.js';
@@ -84,22 +86,23 @@ export function castWays(state: GameState, player: PlayerId, id: string): CastWa
   const ps = state.players[player];
   const inGraveyard = ps.graveyard.includes(id);
   const inHand = ps.hand.includes(id);
-  const allowed = ps.exile.includes(id) ? ps.playable?.filter((x) => x.id === id) ?? [] : [];
-  const perm = inGraveyard || inHand || allowed.length ? undefined : ps.battlefield.find((x) => x.id === id);
+  const source = playSource(state, player, id);
+  const perm = inGraveyard || source ? undefined : ps.battlefield.find((x) => x.id === id);
   const out: CastWay[] = [];
   if (perm) {
     if (perm.marks?.prepared) baseDefOf(state, id).faces?.forEach((f, i) => { if (f.castFrom === 'prepared') out.push({ face: i + 1, def: f, cost: f.manaCost ?? '' }); });
     return out;
   }
-  if (inGraveyard) {
-    if (def.cast?.flashback !== undefined) out.push({ def, cost: def.cast.flashback, graveyard: true });
-  } else if (!def.split && !def.cardTypes.includes('land')) out.push({ def, cost: def.manaCost ?? '' });
+  // From some places a card may be cast for nothing, or with mana of any type.
+  const price = (cost: string): string => (source?.free && !(source.zone === 'hand' && hasX(cost)) ? '' : source?.anyMana ? cost.replace(/\{(?!X|\d)[^}]+\}/g, '{1}') : cost);
+  if (inGraveyard && def.cast?.flashback !== undefined) out.push({ def, cost: def.cast.flashback, graveyard: true });
+  if (source && !def.split && !def.cardTypes.includes('land')) out.push({ def, cost: price(def.manaCost ?? '') });
   def.faces?.forEach((f, i) => {
     if (f.cardTypes.includes('land')) return;
-    const ok = f.castFrom === 'graveyard' ? inGraveyard
-      : f.castFrom === 'handOnly' ? inHand
-        : f.castFrom === 'hand' && (inHand || allowed.some((x) => x.only === undefined || x.only === i + 1));
-    if (ok) out.push({ face: i + 1, def: f, cost: f.castCost ?? f.manaCost ?? '', ...(inGraveyard ? { graveyard: true } : {}) });
+    const cost = f.castCost ?? f.manaCost ?? '';
+    if (f.castFrom === 'graveyard') { if (inGraveyard) out.push({ face: i + 1, def: f, cost, graveyard: true }); return; }
+    const ok = f.castFrom === 'handOnly' ? inHand : f.castFrom === 'hand' && !!source && (source.only === undefined || source.only === i + 1);
+    if (ok) out.push({ face: i + 1, def: f, cost: price(cost) });
   });
   return out;
 }
@@ -138,20 +141,23 @@ export function makePreparedCopy(state: GameState, permId: string, face: number)
 /** Put the card of a spell that is leaving the stack without becoming a permanent where it goes. */
 export function leaveStack(state: GameState, item: StackItem, to: 'graveyard' | 'exile' | 'hand', events: GameEvent[], resolved = false): void {
   const def = defOf(state, item.card);
+  rememberSpell(state, item);
   if (item.copy) return;
   resetFace(state, item.card);
-  const ps = state.players[item.controller];
+  // Cards go to their owner's zones.
+  const owner = item.owner ?? item.controller;
+  const ps = state.players[owner];
   if (resolved && def.after === 'adventure') {
     ps.exile.push(item.card);
     // It may be cast as the creature for as long as it stays exiled.
-    (ps.playable ??= []).push({ id: item.card, until: 1e9, only: 0 });
+    (state.players[item.controller].playable ??= []).push({ id: item.card, until: 1e9, only: 0 });
   } else if (resolved && def.after === 'shuffle') {
     ps.library.push(item.card);
-    shuffleLibrary(state, item.controller, events);
+    shuffleLibrary(state, owner, events);
   } else {
-    const pile = to === 'graveyard' ? graveyardOf(state, item.controller, item.card) : ps[to];
+    const pile = to === 'graveyard' ? graveyardOf(state, owner, item.card) : ps[to];
     pile.push(item.card);
-    if (pile === ps.graveyard && !defOf(state, item.card).cardTypes.some((t) => t === 'instant' || t === 'sorcery')) bump(state, 'descended', item.controller);
+    if (pile === ps.graveyard && !defOf(state, item.card).cardTypes.some((t) => t === 'instant' || t === 'sorcery')) bump(state, 'descended', owner);
   }
 }
 

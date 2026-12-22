@@ -20,6 +20,8 @@ function check(label, targets, effects, aura = false) {
   // These effects always act on their targets by position.
   if (/"kind":"fight"/.test(text) && !/"a":"self"/.test(text)) { used.add(0); used.add(1); }
   if (/"kind":"counter(Spell|UnlessPay)"(?!,"target":"subject")/.test(text)) used.add(0);
+  // "That player controls" after one targeted opponent: with two players that is the opponent.
+  if (n === 1 && (targets[0].kind ?? targets[0]) === 'opponent' && /ctl\\*":\\*"opp/.test(text)) used.add(0);
   for (const i of used) if (i >= n) issues.push(`${label}: uses target ${i + 1} but declares ${n}`);
   if (!aura) for (let i = 0; i < n; i++) if (!used.has(i)) issues.push(`${label}: target ${i + 1} is never used (${text.slice(0, 160)})`);
 }

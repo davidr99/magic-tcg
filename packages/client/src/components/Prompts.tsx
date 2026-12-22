@@ -71,6 +71,12 @@ const PURPOSE_TITLE: Record<string, string> = {
   payX: 'Pay mana?',
   entry: 'Make a choice',
   entryReveal: 'Reveal a card?',
+  take: 'Choose cards',
+  vote: 'Vote',
+  retarget: 'New target for the copy',
+  castFree: 'Cast without paying',
+  auraHost: 'Attach the Aura',
+  clone: 'Enter as a copy',
 };
 
 export function ChoicePrompt({ choice, view, me, busy, onHide }: { choice: ChoiceView; view: PlayerView; me: PlayerId; busy: boolean; onHide: () => void }) {
@@ -107,7 +113,7 @@ export function ChoicePrompt({ choice, view, me, busy, onHide }: { choice: Choic
   };
   const ok = sel.length >= min && sel.length <= max;
   const countText = min === max ? `Choose ${min}` : `Choose ${min} to ${max}`;
-  const zoneLabel = choice.zone === 'library' ? 'Library' : choice.purpose === 'handPick' ? "Opponent's hand" : choice.zone === 'hand' ? 'Your hand' : undefined;
+  const zoneLabel = choice.zone === 'library' ? 'Library' : choice.purpose === 'handPick' ? "Opponent's hand" : choice.zone === 'hand' ? (cands.length > 0 && cands.every((c) => view.players[me].hand?.some((h) => h.instanceId === c.instanceId)) ? 'Your hand' : 'Hand') : choice.zone === 'graveyard' ? 'Graveyard' : undefined;
   return (
     <Modal
       title={title} onClose={onHide} wide

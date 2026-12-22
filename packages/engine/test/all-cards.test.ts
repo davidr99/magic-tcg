@@ -213,7 +213,14 @@ function testCast(def: CardDef): void {
       throw new Error('0-toughness creature should have entered and then died to state-based actions');
     }
   } else {
-    if (!s.players.p1.graveyard.includes(handId)) throw new Error('instant/sorcery did not go to the graveyard after resolving');
+    // "Exile this spell", "shuffle this spell into your library", "return this spell to your hand".
+    const own = (def.spellEffects ?? []).find((e) => e.kind === 'place' && e.what === 'card');
+    const zone = own?.kind === 'place' && (own.to === 'exile' || own.to === 'library' || own.to === 'hand') ? own.to : 'graveyard';
+    // Back in the hand it may be the card its own random discard hits (Hanabi Blast).
+    const discarded = zone === 'hand' && /"discard"/.test(JSON.stringify(def.spellEffects)) && s.players.p1.graveyard.includes(handId);
+    // "If you win the flip, return this spell to its owner's hand."
+    const returned = (def.spellEffects ?? []).some((e) => e.kind === 'cond' && e.effects.some((x) => x.kind === 'place' && x.what === 'card' && x.to === 'hand')) && s.players.p1.hand.includes(handId);
+    if (!s.players.p1[zone].includes(handId) && !discarded && !returned) throw new Error(`instant/sorcery did not go to the ${zone} after resolving`);
   }
 }
 

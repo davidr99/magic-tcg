@@ -25,6 +25,8 @@ interface Occurrence {
   amount?: number;
   /** Which draw or spell of the player's turn it is. */
   nth?: number;
+  /** A copy of a spell was made; nothing was cast. */
+  copied?: boolean;
   /** Damage dealt to a planeswalker (`player` is its controller). */
   walker?: boolean;
   /** The other object of the event (the creature blocked, the target of the damage). */
@@ -168,8 +170,8 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
       state.turnFacts.cast![e.player] = n;
       const card = state.cardDefs[e.card];
       return [
-        { on: 'cast', subject: item?.card, player: e.player, nth: n, ...(card ? { card } : {}), how: { kicked: !!item?.kicked, graveyard: !!item?.flashback, notHand: !item?.fromHand } }, { on: 'castSelf', subject: item?.card, player: e.player },
-        ...(item?.flashback && card ? [{ on: 'gyLeave' as const, player: e.player, card }] : []), ...targeting(state, e.player, e.targets, 'spell', card),
+        { on: 'cast', subject: item?.card, player: e.player, nth: n, ...(card ? { card } : {}), how: { kicked: !!item?.kicked, graveyard: item?.from === 'graveyard', notHand: !item?.fromHand } }, { on: 'castSelf', subject: item?.card, player: e.player },
+        ...(item?.from === 'graveyard' && card ? [{ on: 'gyLeave' as const, player: e.player, card }] : []), ...targeting(state, e.player, e.targets, 'spell', card),
       ];
     }
     case 'lifeGained': return [{ on: 'gainLife', player: e.player, amount: e.amount, nth: countUp(state, `gainLife:${e.player}`) }];
@@ -187,13 +189,16 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
       const door: Occurrence = { on: 'unlocked', subject: e.permanentId, player: e.player, nth: e.door };
       return e.full ? [door, { ...door, nth: 3 }] : [door];
     }
+    case 'explored': return [{ on: 'explored', subject: e.permanentId, player: e.player }];
+    case 'coinFlipped': return e.won ? [{ on: 'coinWon', player: e.player }] : [];
+    case 'spellCopied': return [{ on: 'cast', copied: true, subject: state.stack.find((x) => x.id === e.stackId)?.card, player: e.player, ...(state.cardDefs[e.card] ? { card: state.cardDefs[e.card]! } : {}) }];
     default: return [];
   }
 }
 
 const PLAYER_EVENTS: TriggerEvent[] = [
   'upkeep', 'endStep', 'beginCombat', 'cast', 'gainLife', 'draw', 'discard', 'youAttack', 'main1', 'dayChanges', 'playerDamaged', 'loseLife', 'scry', 'surveil', 'gyLeave',
-  'crime', 'expend', 'youBlocked', 'drawStep', 'main2', 'endCombat', 'cycle',
+  'crime', 'expend', 'youBlocked', 'drawStep', 'main2', 'endCombat', 'cycle', 'coinWon',
 ];
 /** Events about a permanent where `player` says who did it (or who was hit). */
 const ACTOR_EVENTS: TriggerEvent[] = ['combatDamagePlayer', 'damagePlayer', 'targeted'];
@@ -203,6 +208,7 @@ const CARD_EVENTS: TriggerEvent[] = ['cast', 'discard', 'cycle', 'gyLeave'];
 function matches(state: GameState, t: TriggerDef, source: Permanent, o: Occurrence): boolean {
   if (t.on !== o.on || (t.nth !== undefined && t.nth !== o.nth)) return false;
   if (o.walker && !t.walkers) return false;
+  if (o.copied && !t.copies) return false;
   if (t.atPlayer && o.subject && state.combat?.targets?.[o.subject]) return false;
   if (t.attackers && ((o.nth ?? 0) < t.attackers.min || (o.nth ?? 0) > (t.attackers.max ?? Infinity))) return false;
   if (t.chapters && !t.chapters.includes(o.nth ?? 0)) return false;
@@ -259,6 +265,10 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
       const now = state.delayed.filter((d) => (e.step === 'upkeep' ? d.at === 'upkeep' || (d.at === 'yourUpkeep' && mine(d)) : e.step === 'endCombat' ? d.at === 'endCombat' : !d.at || (d.at === 'yourEnd' && mine(d))));
       for (const d of now) queueDelayed(state, d);
       state.delayed = state.delayed.filter((d) => !now.includes(d));
+    }
+    if (e.type === 'stepChanged' && e.step === 'upkeep' && state.initiative === e.player) {
+      const mine = state.players[e.player].battlefield[0]?.id ?? state.players[e.player].graveyard[0] ?? state.players[e.player].exile[0] ?? state.players[opponentOf(e.player)].battlefield[0]?.id;
+      if (mine) queue(state, { controller: e.player, source: mine, text: 'You have the initiative: venture into the Undercity', targets: [], chosen: [], effects: [{ kind: 'venture', undercity: true }] });
     }
     if (e.type === 'stepChanged' && e.step === 'end' && state.monarch === e.player) {
       const mine = state.players[e.player].battlefield[0]?.id;
@@ -351,13 +361,13 @@ function queue(state: GameState, t: QueuedTrigger): void {
 export function queueDelayed(state: GameState, d: NonNullable<GameState['delayed']>[number]): void {
   queue(state, {
     controller: d.controller, source: d.source, text: 'Delayed effect', targets: [], chosen: d.targets, effects: d.effects,
-    ...(d.subject ? { subject: d.subject } : {}), ...(d.subjectPlayer ? { subjectPlayer: d.subjectPlayer } : {}),
+    ...(d.subject ? { subject: d.subject } : {}), ...(d.subjectPlayer ? { subjectPlayer: d.subjectPlayer } : {}), ...(d.mem ? { mem: d.mem } : {}),
   });
 }
 
 /** Does anything care about the upkeep of `player`? */
 export function hasUpkeepTriggers(state: GameState, player: PlayerId): boolean {
-  if (state.delayed?.some((d) => d.at === 'upkeep' || (d.at === 'yourUpkeep' && d.controller === player))) return true;
+  if (state.initiative === player || state.delayed?.some((d) => d.at === 'upkeep' || (d.at === 'yourUpkeep' && d.controller === player))) return true;
   // Abilities that may only be used now also need the stop.
   if (state.players[player].battlefield.some((x) => defOf(state, x.id).activated?.some((a) => JSON.stringify(a.if ?? '').includes('"at":["upkeep"]')))) return true;
   // "Becomes untapped" abilities that triggered in the untap step wait for the upkeep.
@@ -466,7 +476,7 @@ export function flushTriggers(state: GameState, events: GameEvent[]): boolean {
       abilityName: `${def.name}: ${t.text}`, effects: t.if ? [{ kind: 'cond', if: t.if, effects: t.effects }] : t.effects, targetKinds: t.targets,
       ...(t.subject ? { subject: t.subject } : {}), ...(t.subjectPlayer ? { subjectPlayer: t.subjectPlayer } : {}),
       ...(t.amount !== undefined ? { amount: t.amount } : {}), ...(t.chapter ? { chapter: true } : {}),
-      ...(def.transforms ? { turned: findPermanent(state, t.source)?.perm.turned ?? 0 } : {}),
+      ...(def.transforms ? { turned: findPermanent(state, t.source)?.perm.turned ?? 0 } : {}), ...(t.mem ? { mem: t.mem } : {}),
     };
     state.stack.push(item);
     state.chain = (state.chain ?? 0) + 1;

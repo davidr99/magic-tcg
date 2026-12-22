@@ -40,9 +40,12 @@ function PlayerBar({ side, playerId, name, mine, active, away, targetable, onCli
         {!!side.experience && <span class="count" title="Experience counters">Experience <b>{side.experience}</b></span>}
         {side.monarch && <span class="count" title="The monarch draws an extra card each turn">♛ Monarch</span>}
         {(side.emblems ?? []).map((x) => <span key={x.id} class="count emblem" title={x.text}>✦ Emblem</span>)}
+        {side.initiative && <span class="count" title="Ventures into the Undercity each upkeep">Initiative</span>}
+        {side.dungeon && <span class="count" title={side.dungeon.name}>Dungeon: {side.dungeon.room}</span>}
         {!!side.mana?.length && <span class="count" title="Unspent mana">Mana <ManaCost cost={side.mana.map((m) => `{${m}}`).join('')} size={14} /></span>}
         <span class="count" title="Cards in library">Library <b>{side.libraryCount}</b></span>
-        {!mine && <span class="count" title="Cards in hand">Hand <b>{side.handCount}</b></span>}
+        {!mine && <span class="count" title={side.hand?.map((c) => cardName(c.cardId)).join(', ') || 'Cards in hand'}>Hand <b>{side.handCount}</b>{side.hand?.length ? `: ${side.hand.map((c) => cardName(c.cardId)).join(', ')}` : ''}</span>}
+        {!mine && side.top && <span class="count" title="Top card of the library">Top: {cardName(side.top.cardId)}</span>}
         <button type="button" class="count link" onClick={(e) => { e.stopPropagation(); onPile('graveyard'); }} title="Browse graveyard">Graveyard <b>{side.graveyard.length}</b></button>
         <button type="button" class="count link" onClick={(e) => { e.stopPropagation(); onPile('exile'); }} title="Browse exile">Exile <b>{side.exile.length}</b></button>
         {mine && <span class="count" title="Lands played this turn">Lands played <b>{side.landsPlayedThisTurn}</b></span>}
@@ -338,8 +341,8 @@ export function Game({ s }: { s: AppState }) {
     : undefined;
   const selectedCardDef = getDef(selectedCardId, v.defs);
   // Cards usable from the graveyard (flashback, unearth…) or exile sit next to the hand.
-  const fromPiles = pending ? [] : [...mine.graveyard.map((c) => ({ ...c, from: 'Graveyard' })), ...mine.exile.map((c) => ({ ...c, from: 'Exile' }))]
-    .filter((c) => cardActions(c.instanceId).length > 0 || (c.from === 'Exile' && mine.playable?.includes(c.instanceId)));
+  const fromPiles = pending ? [] : [...mine.graveyard.map((c) => ({ ...c, from: 'Graveyard' })), ...[...mine.exile, ...v.players[me === 'p1' ? 'p2' : 'p1'].exile].map((c) => ({ ...c, from: 'Exile' })), ...(mine.top ? [{ ...mine.top, from: 'Top of library' }] : [])]
+    .filter((c) => cardActions(c.instanceId).length > 0 || c.from === 'Top of library' || (c.from === 'Exile' && mine.playable?.includes(c.instanceId)));
   const selPermObj = selPerm ? mine.battlefield.find((b) => b.id === selPerm) : null;
   const renderRow = (side: PlayerSideView, owner: PlayerId, landsOnly: boolean) => {
     const perms = side.battlefield.filter((p) => {

@@ -20,7 +20,7 @@ import { graveyardOf } from './replace.js';
 import { paramQuery } from './rules.js';
 import {
   abilityCosts, abilitySources, abilityTargetKinds, activationBlockReason, castBlockReason, castVariants, castableCards, costChoices, isManaAbility, totalPower,
-  playLandBlockReason, requiredAttackers, targetCombos, variantTargets,
+  playLandBlockReason, playSource, playableElsewhere, requiredAttackers, targetCombos, variantTargets,
   validateDeclareAttackers, validateDeclareBlockers,
 } from './legal.js';
 import { baseDefOf, faceDef, isSpecialAction, landFaces, makePreparedCopy, setFace } from './multipart.js';
@@ -49,7 +49,7 @@ const VALID_KEYWORDS = new Set([
   'assignsToughness', 'umbraArmor', 'exileIfDies', 'pro$color',
 ]);
 const VALID_STATICS = new Set([
-  'anthem', 'attachedPump', 'attachedCantAttackOrBlock', 'bonus', 'costLess', 'extraLand', 'noMaxHand', 'control', 'change', 'rule', 'replace', 'abilityLess',
+  'anthem', 'attachedPump', 'attachedCantAttackOrBlock', 'bonus', 'costLess', 'extraLand', 'noMaxHand', 'control', 'change', 'rule', 'replace', 'abilityLess', 'playFrom', 'topCard', 'castSelf', 'openHand',
 ]);
 
 function validKeyword(k: string): boolean {
@@ -90,6 +90,8 @@ const VALID_EFFECTS = new Set([
   'unless', 'forPlayers', 'choose', 'reflex', 'removeFromCombat', 'skipUntap', 'provoke', 'cantBlockMe',
   'doubleCounters', 'moveCounters', 'removeCounters', 'playerCounters', 'proliferate', 'populate', 'amass', 'bolster', 'explore', 'connive', 'incubate', 'divide',
   'cumulative', 'become', 'switchPT', 'basePT', 'roleToken', 'payX', 'nameChoice',
+  'gather', 'gatherUntil', 'take', 'place', 'moveAll', 'eachDoes', 'playerMay', 'flip', 'roll', 'vote', 'clash', 'copySpell', 'returnSpell',
+  'castFree', 'mayPlay', 'becomeCopy', 'exileIfDies', 'haste', 'untilNextTurn', 'drawReveal', 'link', 'recall', 'showMem', 'venture', 'initiative',
 ]);
 const VALID_TRIGGERS = new Set([
   'enters', 'dies', 'leaves', 'toGraveyard', 'attacks', 'attacksAlone', 'youAttack', 'blocks', 'becomesBlocked', 'combatDamagePlayer',
@@ -99,6 +101,7 @@ const VALID_TRIGGERS = new Set([
   'castSelf', 'cycle', 'taps', 'untaps', 'targeted', 'countersPut', 'blocksCreature', 'blockedBy', 'damageCreature', 'combatDamageCreature',
   'dealsDamage', 'dealsCombatDamage', 'dealtCombatDamage', 'playerDamaged', 'loseLife', 'scry', 'surveil', 'gyLeave', 'crime', 'expend',
   'unblocked', 'youBlocked', 'drawStep', 'main2', 'endCombat', 'state',
+  'explored', 'coinWon',
 ]);
 
 function validTargetKind(kind: unknown): boolean {
@@ -461,12 +464,12 @@ function chosenPayment(state: GameState, player: PlayerId, action: Extract<Actio
   return null;
 }
 
-function payChosen(state: GameState, player: PlayerId, ids: string[], events: GameEvent[], cost?: AbilityCost): void {
+export function payChosen(state: GameState, player: PlayerId, ids: string[], events: GameEvent[], cost?: AbilityCost): void {
   const ps = state.players[player];
   for (const id of ids) {
     const perm = findPermanent(state, id)?.perm;
     if (cost?.tapOther) { if (perm) perm.tapped = true; continue; }
-    if (cost?.bounce) { movePermToZone(state, id, 'hand', events, { reason: 'returnToHand' }); continue; }
+    if (cost?.bounce) { movePermToZone(state, id, cost.bounce.exile ? 'exile' : 'hand', events, { reason: cost.bounce.exile ? 'exile' : 'returnToHand' }); continue; }
     if (cost?.counterFrom) { if (perm) changeCounters(perm, cost.counterFrom.name, -1); continue; }
     if (cost?.exileGy) {
       ps.graveyard.splice(ps.graveyard.indexOf(id), 1);
@@ -575,15 +578,17 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       const why = playLandBlockReason(state, player, action.card, action.face);
       if (why) throw new ActionError(why);
       const ps = state.players[player];
-      const from = ps.hand.includes(action.card) ? ps.hand : ps.exile;
+      const source = playSource(state, player, action.card)!;
+      const from = state.players[source.owner][source.zone];
+      if (source.via) ((state.turnFacts ??= {}).playedFrom ??= []).push(source.via);
       const idx = from.indexOf(action.card);
       if (idx < 0) throw new ActionError('That card is not in your hand');
       from.splice(idx, 1);
-      if (from === ps.exile) ps.playable = ps.playable?.filter((x) => x.id !== action.card);
+      if (source.zone === 'exile') ps.playable = ps.playable?.filter((x) => x.id !== action.card);
       if (action.face) setFace(state, action.card, action.face);
       const def = defOf(state, action.card);
       ps.landsPlayedThisTurn++;
-      const perm = putCardOntoBattlefield(state, action.card, player, { events, runEtb: true, reason: 'land' });
+      const perm = putCardOntoBattlefield(state, action.card, player, { events, runEtb: true, reason: 'land', owner: source.owner });
       events.push({ type: 'landPlayed', player, card: def.id, permanentId: perm.id });
       if (def.entersPay && ps.life >= def.entersPay && !state.pending) {
         requestChoice(state, events, {
@@ -614,17 +619,19 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       const extra = def.cast?.additional;
       const pay = chosenPayment(state, player, action, extra, action.card, events);
       if (!pay) return;
+      const source = variant.flashback ? null : playSource(state, player, action.card);
       // Pay mana (auto-tap).
       if (!payManaCost(state, player, variant.cost, events, extra?.tapOther ? pay : [], def.cast?.help)) throw new ActionError('Not enough mana');
       const ps = state.players[player];
       const copy = def.castFrom === 'prepared';
-      const zone = variant.flashback ? ps.graveyard : ps.hand.includes(action.card) ? ps.hand : ps.exile;
+      const zone = source ? state.players[source.owner][source.zone] : ps.graveyard;
+      if (source?.via) ((state.turnFacts ??= {}).playedFrom ??= []).push(source.via);
       const idx = zone.indexOf(action.card);
       if (idx < 0 && !copy) throw new ActionError('That card is not in your hand');
       if (!copy) ((state.turnFacts ??= {}).spells ??= {})[player] = [...(state.turnFacts.spells?.[player] ?? []), def.id];
-      const from = zone === ps.hand ? undefined : 'other' as const;
+      const from = copy || zone === ps.hand ? undefined : source?.zone ?? 'graveyard' as const;
       if (!copy) zone.splice(idx, 1);
-      if (!copy && zone === ps.exile) ps.playable = ps.playable?.filter((x) => x.id !== action.card);
+      if (!copy && source?.zone === 'exile') ps.playable = ps.playable?.filter((x) => x.id !== action.card);
       const card = copy ? makePreparedCopy(state, action.card, action.face!) : action.card;
       if (action.face && !copy) setFace(state, card, action.face);
       if (extra?.life) loseLife(state, player, extra.life, events);
@@ -632,8 +639,9 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       const item: StackItem = {
         id: stackId, kind: 'spell', controller: player, card, targets: [...targets], ...(copy ? { copy: true } : {}),
         ...(variant.x !== undefined ? { x: variant.x } : {}), ...(variant.modes ? { modes: variant.modes } : {}),
-        ...(variant.kicked ? { kicked: true } : {}), ...(variant.flashback ? { flashback: true } : {}), ...(zone === ps.hand ? { fromHand: true } : {}),
+        ...(variant.kicked ? { kicked: true } : {}), ...(variant.flashback || source?.exileAfter ? { flashback: true } : {}), ...(zone === ps.hand ? { fromHand: true } : {}),
         ...(from ? { from } : {}), ...(pay.length ? { paid: pay } : {}),
+        ...(source && source.owner !== player ? { owner: source.owner } : {}),
       };
       state.stack.push(item);
       payChosen(state, player, pay, events, extra);
@@ -751,7 +759,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
   }
 }
 
-function triggerSpellCast(state: GameState, player: PlayerId, castDef: CardDef, events: GameEvent[]): void {
+export function triggerSpellCast(state: GameState, player: PlayerId, castDef: CardDef, events: GameEvent[]): void {
   if (state.phase !== 'play' || state.pending) return;
   const isCreatureSpell = castDef.cardTypes.includes('creature');
   const isInstantOrSorcery = castDef.cardTypes.includes('instant') || castDef.cardTypes.includes('sorcery');
@@ -837,7 +845,7 @@ export function getLegalActions(state: GameState, player: PlayerId): Action[] {
   if (state.priority !== player) return [concede];
   const out: Action[] = [];
   const ps = state.players[player];
-  for (const id of [...ps.hand, ...(ps.playable ?? []).map((x) => x.id)]) for (const face of landFaces(defOf(state, id))) if (playLandBlockReason(state, player, id, face) === null) out.push({ type: 'playLand', card: id, ...(face ? { face } : {}) });
+  for (const id of new Set([...ps.hand, ...playableElsewhere(state, player)])) for (const face of landFaces(defOf(state, id))) if (playLandBlockReason(state, player, id, face) === null) out.push({ type: 'playLand', card: id, ...(face ? { face } : {}) });
   for (const id of castableCards(state, player)) {
     if (castBlockReason(state, player, id, true) !== null) continue;
     const def = defOf(state, id);

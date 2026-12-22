@@ -1,6 +1,6 @@
 // Core rules helpers shared by the action handlers, effect interpreter and views.
 import type {
-  Amt, CardDef, CardType, Color, Color2, Cond, EffectCtx, GameState, Keyword, KnownInfo, ManaColor, ManaProduction, Permanent, PlayerId, Query, TargetKind,
+  Amt, CardDef, CardType, Color, Color2, Cond, EffectCtx, EffectTarget, GameState, Keyword, KnownInfo, ManaColor, ManaProduction, Permanent, PlayerId, Query, TargetKind,
 } from './types.js';
 import { abilityHolders, namedCounters } from './walkers.js';
 import { multipartCond } from './multipart.js';
@@ -186,7 +186,7 @@ export function cardMatches(def: CardDef, q: Query): boolean {
   if (q.mc && def.colors.length < 2) return false;
   if (q.mono && def.colors.length !== 1) return false;
   if (q.hist && !(types.includes('artifact') || def.supertypes.includes('legendary') || hasSubtype(def, 'Saga'))) return false;
-  if (q.name && !q.name.includes(def.name.replace(/ Token$/, ''))) return false;
+  if (q.name && !q.name.some((n) => n.toLowerCase() === def.name.replace(/ Token$/, '').toLowerCase())) return false;
   if (q.mvmin !== undefined && def.manaValue < q.mvmin) return false;
   if (q.mvmax !== undefined && def.manaValue > q.mvmax) return false;
   return true;
@@ -336,6 +336,26 @@ export function evalAmt(state: GameState, a: Amt | undefined, ctx: Partial<Effec
       const host = a.on === 'self' ? me : me?.attachedTo ? findPermanent(state, me.attachedTo)?.perm : undefined;
       return host?.attachments.filter((id) => a.st.some((t) => hasSubtype(defOf(state, id), t))).length ?? 0;
     }
+    case 'mem': {
+      const q = a.q ? parseQuery(a.q) : null;
+      const defs = [...(ctx.mem ?? []), ...(a.all ? ctx.pool ?? [] : [])].filter((id) => state.cardOf[id]).map((id) => defOf(state, id)).filter((d) => !q || cardInZoneMatches(d, q));
+      return a.sum ? defs.reduce((n, d) => n + (a.sum === 'mv' ? d.manaValue : a.sum === 'power' ? d.power ?? 0 : d.toughness ?? 0), 0) : defs.length;
+    }
+    case 'wins': return ctx.wins ?? 0;
+    case 'losses': return ctx.losses ?? 0;
+    case 'rolled': return ctx.rolled ?? 0;
+    case 'votes': return ctx.votes?.[a.i] ?? 0;
+    case 'cardsIn': {
+      const p = playerOf(state, ctx, a.of);
+      if (!p) return 0;
+      const q = a.q ? parseQuery(a.q) : null;
+      return state.players[p][a.zone].filter((id) => id !== ctx.card && (!q || cardInZoneMatches(defOf(state, id), q))).length;
+    }
+    case 'controls': {
+      const p = playerOf(state, ctx, a.of);
+      return p ? permsMatching(state, a.q, p).filter((x) => x.controller === p).length : 0;
+    }
+    case 'plus': return Math.max(0, evalAmt(state, a.a, ctx, printed) * (a.times ?? 1) + a.plus);
     case 'power': case 'toughness': case 'mv': case 'counters': {
       const id = objectId(state, ctx, a.of);
       if (printed) {
@@ -350,6 +370,21 @@ export function evalAmt(state: GameState, a: Amt | undefined, ctx: Partial<Effec
       return info ? Math.max(0, info[a.n]) : 0;
     }
     default: return evalMore(state, a, ctx, printed);
+  }
+}
+
+/** A single player named by an effect. */
+function playerOf(state: GameState, ctx: Partial<EffectCtx> & { controller: PlayerId }, t: EffectTarget): PlayerId | undefined {
+  switch (t) {
+    case 'you': return ctx.controller;
+    case 'opponent': case 'eachOpponent': return opponentOf(ctx.controller);
+    case 'each': return ctx.each;
+    case 'triggerPlayer': return ctx.subjectPlayer;
+    case 'chosen0': case 'chosen1': case 'chosen2': { const id = ctx.targets?.[Number(t.slice(6))]; return id === 'p1' || id === 'p2' ? id : undefined; }
+    case 'controllerOf0': return infoAbout(state, ctx, ctx.targets?.[0])?.controller;
+    case 'controllerOf1': return infoAbout(state, ctx, ctx.targets?.[1])?.controller;
+    case 'controllerOfSubject': return infoAbout(state, ctx, ctx.subject)?.controller;
+    default: return undefined;
   }
 }
 
@@ -411,6 +446,19 @@ export function checkCond(state: GameState, c: Cond | undefined, ctx: Partial<Ef
       const x = c.k === 'self' ? me : me?.attachedTo ? findPermanent(state, me.attachedTo)?.perm : undefined;
       return !!x && permMatches(state, x, parseQuery(c.q), ctx.controller, ctx.sourceId, printed);
     }
+    case 'memIn': return (ctx.mem ?? []).some((id) => state.players.p1[c.zone].includes(id) || state.players.p2[c.zone].includes(id));
+    case 'sharesType': {
+      const src = ctx.sourceId && state.cardOf[ctx.sourceId] ? defOf(state, ctx.sourceId) : null;
+      if (!src) return false;
+      const types = (d: CardDef): string[] => (d.cardTypes.includes('creature') || d.typeLine.toLowerCase().startsWith('kindred') ? d.subtypes : []);
+      return (ctx.mem ?? []).map((id) => defOf(state, id)).some((d) => types(src).some((t) => types(d).length + Number(d.keywords.includes('changeling')) > 0 && hasSubtype(d, t)) || (src.keywords.includes('changeling') && (types(d).length > 0 || d.keywords.includes('changeling'))));
+    }
+    case 'objIs': {
+      const id = c.of === 'self' ? ctx.sourceId : c.of === 'subject' ? ctx.subject : c.of === 'mem' ? ctx.mem?.[0] : ctx.targets?.[Number(c.of.slice(6))];
+      if (!id || !state.cardOf[id]) return false;
+      return cardInZoneMatches(c.of === 'mem' ? defOf(state, id) : lastDef(state, id), parseQuery(c.q));
+    }
+    case 'inGraveyard': return !!ctx.sourceId && (state.players.p1.graveyard.includes(ctx.sourceId) || state.players.p2.graveyard.includes(ctx.sourceId));
     default: return checkMore(state, c, ctx, printed);
   }
 }

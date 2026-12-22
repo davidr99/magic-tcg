@@ -107,7 +107,7 @@ export function makeWalkerRules(api) {
     if ((m = s.match(/^(.+ and .+), where x is (.+)$/)) && !env.hasX) {
       const inner = { ...env, hasX: true, targets: [...env.targets] };
       const effs = parseSentence(m[1], inner);
-      const per = effs && effs.length > 1 && !JSON.stringify(m[2]).includes('that') && amount(m[2], { ...env });
+      const per = effs && effs.length > 1 && !JSON.stringify(m[2]).includes('that') && amount(m[2], { ...env, targets: inner.targets });
       if (!per || !effs.every((e) => JSON.stringify(e).includes('{"n":"x"}'))) return undefined;
       Object.assign(env, inner, { hasX: env.hasX });
       return JSON.parse(JSON.stringify(effs).replaceAll('{"n":"x"}', JSON.stringify(per)));
@@ -253,15 +253,15 @@ export function makeWalkerRules(api) {
     let m;
     if ((m = text.match(/^(?:look at|reveal) the top card of your library\. if it's an? ([^.]+? card), (?:you may )?(?:reveal it and )?put it into your hand(?:\. (.+))?$/)) && /you may|^reveal/.test(text)) {
       const q = noun(m[1], { zone: 'card' });
-      return q ? { effect: { kind: 'dig', count: 1, take: 1, q: query(q), ...(/you may/.test(text) ? { optional: true } : {}), rest: 'top' }, rest: m[2] } : null;
+      return q ? { effect: { kind: 'dig', count: 1, take: 1, q: query(q), ...(/you may/.test(text) ? { optional: true } : {}), rest: 'top', reveal: /^reveal/.test(text) ? 'all' : 'taken' }, rest: m[2] } : null;
     }
     if ((m = text.match(new RegExp(`^reveal the top ${COUNT} cards of your library\\. put all ([^.]+? cards) (?:revealed this way|from among them) into your hand and the rest (on the bottom of your library(?: in (?:any|a random) order)?|into your graveyard)(?:\\. (.+))?$`)))) {
       const q = noun(m[2], { zone: 'card' });
-      return q ? { effect: { kind: 'dig', count: n(m[1]), take: n(m[1]), q: query(q), rest: m[3].startsWith('into') ? 'graveyard' : 'bottom' }, rest: m[4] } : null;
+      return q ? { effect: { kind: 'dig', count: n(m[1]), take: n(m[1]), q: query(q), rest: m[3].startsWith('into') ? 'graveyard' : 'bottom', reveal: 'all' }, rest: m[4] } : null;
     }
     if ((m = text.match(new RegExp(`^(?:look at|reveal) the top ${COUNT} cards of your library\\. you may reveal up to ${COUNT} ([^.]+? cards) from among them and put them into your hand\\. put the rest (on the bottom of your library(?: in (?:any|a random) order)?|into your graveyard)(?:\\. (.+))?$`)))) {
       const q = noun(m[3], { zone: 'card' });
-      return q ? { effect: { kind: 'dig', count: n(m[1]), take: n(m[2]), q: query(q), optional: true, rest: m[4].startsWith('into') ? 'graveyard' : 'bottom' }, rest: m[5] } : null;
+      return q ? { effect: { kind: 'dig', count: n(m[1]), take: n(m[2]), q: query(q), optional: true, rest: m[4].startsWith('into') ? 'graveyard' : 'bottom', reveal: /^reveal/.test(text) ? 'all' : 'taken' }, rest: m[5] } : null;
     }
     return undefined;
   }

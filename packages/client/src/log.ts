@@ -87,6 +87,20 @@ export function describeEvent(e: GameEvent, ctx: LogCtx): { text: string; kind: 
     }
     case 'searched':
       return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'search')} their library${e.card ? ` for ${cardName(e.card)}` : ''}${e.to === 'battlefield' ? ' and puts it onto the battlefield' : ' and puts it into their hand'}.`, kind: 'play' };
+    case 'revealed':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'reveal')} ${e.cards.map((id) => cardName(id)).join(', ')}.`, kind: 'neutral' };
+    case 'coinFlipped':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'flip')} a coin and ${verb(ctx, e.player, e.won ? 'win' : 'lose')}.`, kind: 'neutral' };
+    case 'dieRolled':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'roll')} ${e.result} on a d${e.sides}.`, kind: 'neutral' };
+    case 'voted':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'vote')} for ${e.option}.`, kind: 'neutral' };
+    case 'explored':
+      return { text: `${permName(ctx, e.permanentId)} explores.`, kind: 'play' };
+    case 'spellCopied':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'copy')} ${cardName(e.card)}.`, kind: 'play' };
+    case 'dungeonRoom':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'enter')} ${e.room} (${e.dungeon}).`, kind: 'play' };
     case 'landPlayed':
       return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'play')} ${cardName(e.card)}.`, kind: 'play' };
     case 'spellCast':

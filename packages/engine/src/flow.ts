@@ -302,6 +302,7 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
     const { kinds, effects } = spellParts(def, item.modes);
     const { targets, fizzled } = recheckTargets(state, item, kinds);
     const how = { ...(item.x !== undefined ? { x: item.x } : {}), ...(item.kicked ? { kicked: true } : {}), ...(item.paid ? { paid: item.paid } : {}) };
+    const owner = item.owner ?? item.controller;
     const isPermanent = def.cardTypes.includes('creature') || def.cardTypes.includes('artifact') || def.cardTypes.includes('enchantment') || def.cardTypes.includes('planeswalker');
     if (isPermanent) {
       const isAura = def.subtypes.some((s) => s.toLowerCase() === 'aura') || !!def.static?.some((s) => s.kind === 'attachedPump' || s.kind === 'attachedCantAttackOrBlock');
@@ -313,13 +314,13 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
           emit(events, { type: 'spellFizzled', player: item.controller, card: def.id });
           return;
         }
-        putCardOntoBattlefield(state, item.card, item.controller, { events, auraTarget: target.id, runEtb: false, wasCast: item.fromHand ? 'hand' : 'other', ...how });
+        putCardOntoBattlefield(state, item.card, item.controller, { events, auraTarget: target.id, runEtb: false, wasCast: item.fromHand ? 'hand' : 'other', ...how, owner });
         emit(events, { type: 'spellResolved', player: item.controller, card: def.id });
         return;
       }
       // A permanent spell only targets through its ETB trigger: the permanent always enters, and the
       // trigger simply skips any target that has become illegal.
-      putCardOntoBattlefield(state, item.card, item.controller, { events, runEtb: false, wasCast: item.fromHand ? 'hand' : 'other', ...how });
+      putCardOntoBattlefield(state, item.card, item.controller, { events, runEtb: false, wasCast: item.fromHand ? 'hand' : 'other', owner, ...how });
       emit(events, { type: 'spellResolved', player: item.controller, card: def.id });
       if (def.etb?.length && !fizzled) {
         runEffects(state, { controller: item.controller, sourceId: item.card, stackItemId: item.id, targets, ...how }, def.etb, 'finishResolution', events, 'spell');
@@ -349,7 +350,7 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
     runEffects(state, {
       controller: item.controller, sourceId: item.card, stackItemId: item.id, targets, ...(item.subject ? { subject: item.subject } : {}),
       ...(item.subjectPlayer ? { subjectPlayer: item.subjectPlayer } : {}), ...(item.amount !== undefined ? { amount: item.amount } : {}), ...(item.x !== undefined ? { x: item.x } : {}),
-      ...(item.x !== undefined ? { x: item.x } : {}), ...(item.turned !== undefined ? { turned: item.turned } : {}),
+      ...(item.x !== undefined ? { x: item.x } : {}), ...(item.turned !== undefined ? { turned: item.turned } : {}), ...(item.mem ? { mem: item.mem } : {}),
     }, item.effects, 'finishResolution', events, 'ability');
     return;
   }

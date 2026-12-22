@@ -134,7 +134,7 @@ export function applyAmountEffect(state: GameState, ctx: EffectCtx, e: Effect, e
     }
     case 'populate': {
       const mineTokens = mine(state, you, (d, x) => isCreature(d) && !!x.isToken);
-      if (mineTokens.length === 1) copyToken(state, you, mineTokens[0], state.cardOf[mineTokens[0]!.id]!, COPY_ONCE, events);
+      if (mineTokens.length === 1) copyToken(state, ctx, you, mineTokens[0], state.cardOf[mineTokens[0]!.id]!, COPY_ONCE, events);
       else if (mineTokens.length > 1) {
         ask({ player: you, kind: 'cards', purpose: 'populate', zone: 'battlefield', prompt: 'Populate: choose a creature token to copy.', candidates: refs(state, mineTokens.map((x) => x.id)), min: 1, max: 1 }, { kind: 'populate', player: you });
       }
@@ -166,6 +166,7 @@ export function applyAmountEffect(state: GameState, ctx: EffectCtx, e: Effect, e
       if (!p) break;
       const ps = state.players[p];
       const card = ps.library[0];
+      events.push({ type: 'explored', player: p, permanentId: perm?.id ?? gone! });
       if (!card) { if (perm) putCounters(state, perm, '+1', 1, events); break; }
       if (defOf(state, card).cardTypes.includes('land')) {
         ps.library.shift();
@@ -252,7 +253,7 @@ export function finishAmountChoice(state: GameState, pending: PendingChoice, ans
       for (const perm of chosen) for (const [name] of bag(perm)) putCounters(state, perm, name, 1, events);
       break;
     case 'populate':
-      for (const perm of chosen) copyToken(state, effect.player, perm, state.cardOf[perm.id]!, COPY_ONCE, events);
+      for (const perm of chosen) copyToken(state, ctx, effect.player, perm, state.cardOf[perm.id]!, COPY_ONCE, events);
       break;
     case 'bolster':
       for (const perm of chosen) if (effect.subtype) amassOn(state, perm, effect.subtype, effect.count, events); else putCounters(state, perm, '+1', effect.count, events);

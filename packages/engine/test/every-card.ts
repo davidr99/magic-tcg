@@ -46,7 +46,7 @@ function matching(q: Query): CardDef {
   const power = q.pmin ?? Math.min(q.pmax ?? 2, 2);
   const toughness = q.tmin ?? Math.min(q.tmax ?? 3, 3);
   return {
-    id: `t${made++}`, name: 'Test Object', manaCost: mv ? `{${mv}}` : '{0}', manaValue: mv, colors: [...colors], typeLine: 'Test', cardTypes: [...cardTypes], supertypes: q.sup ?? (q.hist ? ['legendary'] : []),
+    id: `t${made++}`, name: q.name?.[0] ?? q.nm ?? 'Test Object', manaCost: mv ? `{${mv}}` : '{0}', manaValue: mv, colors: [...colors], typeLine: 'Test', cardTypes: [...cardTypes], supertypes: q.sup ?? (q.hist ? ['legendary'] : []),
     subtypes: q.st ? [q.st[0]!] : [], keywords: q.k ? [q.k] : [], oracleText: '', power, toughness, ...(cardTypes.includes('planeswalker') ? { loyalty: 5 } : {}),
     ...(spellish && !cardTypes.includes('creature') ? { spellEffects: [{ kind: 'gainLife', player: 'you', amount: 1 }] } : {}),
   } as CardDef;
@@ -73,6 +73,7 @@ export function world(def: CardDef): GameState {
   // Costs paid with several things of one kind, or with things from the hand or graveyard.
   for (const cost of [def.cast?.additional, ...(def.activated ?? []).map((a) => a.cost), ...(def.static ?? []).flatMap((st) => (st.kind === 'change' ? st.activated ?? [] : [])).map((a) => a.cost)]) {
     if (cost?.tapOther) for (let i = 0; i < cost.tapOther.count; i++) board(s, 'p1', matching(parseQuery(cost.tapOther.q)), parseQuery(cost.tapOther.q).tok ? { isToken: true } : {});
+    if (cost?.sac && !parseQuery(cost.sac.q).att) for (let i = 0; i < cost.sac.count; i++) board(s, 'p1', matching(parseQuery(cost.sac.q)), parseQuery(cost.sac.q).tok ? { isToken: true } : {});
     if (cost?.discardQ) for (let i = 0; i < (cost.discard ?? 1); i++) s.players.p1.hand.push(put(s, matching(parseQuery(cost.discardQ))));
     if (cost?.exileGy) for (let i = 0; i < cost.exileGy.count; i++) s.players.p1.graveyard.push(put(s, cost.exileGy.q ? matching(parseQuery(cost.exileGy.q)) : VANILLA[0]!));
   }
@@ -98,12 +99,17 @@ export function world(def: CardDef): GameState {
       const mine = board(s, 'p1', matching(q), { tapped: q.tap === true, ...(q.tok ? { isToken: true } : {}), plus1Counters: q.ctr ? 2 : 0 });
       const theirs = board(s, 'p2', matching(q), { tapped: q.tap === true });
       s.combat ??= { attackers: [], blocks: {}, blocksDeclared: true, damageDone: true } as unknown as NonNullable<GameState['combat']>;
-      s.combat.attackers.push(mine);
+      s.combat.attackers.push(q.ctl === 'opp' ? theirs : mine);
       s.combat.blocks[theirs] = mine;
       const attacker = board(s, 'p2', matching(q), { tapped: q.tap === true });
       s.combat.blocks[board(s, 'p1', matching(q))] = attacker;
       if (q.atk && q.ctl === 'opp') s.combat.attackers.push(attacker);
     }
+  }
+  // Costs paid with certain cards from the hand or graveyard.
+  for (const c of [def.cast?.additional, ...(def.activated ?? []).map((a) => a.cost)]) {
+    for (let i = 0; i < 3; i++) if (c?.discardQ) s.players.p1.hand.push(put(s, matching(parseQuery(c.discardQ))));
+    for (let i = 0; i < (c?.exileGy?.count ?? 0); i++) s.players.p1.graveyard.push(put(s, matching(parseQuery(c!.exileGy!.q ?? 'q:{}'))));
   }
   return s;
 }
@@ -140,17 +146,22 @@ const isSpell = (def: CardDef): boolean => def.cardTypes.some((t) => t === 'inst
 function setTurn(s: GameState, def: CardDef, wantsStack: boolean): GameState {
   if (!wantsStack) return s;
   // Give a counterspell something to counter: the opponent casts a matching spell on their own turn.
-  s.activePlayer = 'p2';
-  s.priority = 'p2';
-  s.combat = null;
   const q = queriesOf(def).find((x) => x.z === 'stack');
+  // (Or we do, when it has to be our own.)
+  const caster: PlayerId = q?.ctl === 'you' ? 'p1' : 'p2';
+  s.activePlayer = caster;
+  s.priority = caster;
+  s.combat = null;
   const id = put(s, q ? matching(q) : VANILLA[0]!);
-  s.players.p2.hand.push(id);
+  s.players[caster].hand.push(id);
   const legacy = (def.targets ?? []).some((t) => t.kind === 'noncreatureSpell');
   const use = legacy ? put(s, VANILLA[1]!) : id;
   if (legacy) s.players.p2.hand.push(use);
-  s = apply(s, 'p2', getLegalActions(s, 'p2').find((a) => a.type === 'castSpell' && a.card === use)!);
-  if (s.pending) s = settleAll(s, true);
+  s = apply(s, caster, getLegalActions(s, caster).find((a) => a.type === 'castSpell' && a.card === use)!);
+  // Only the spell matters here, not what the card itself does about it.
+  s.pending = null;
+  s.triggerQueue = [];
+  s.stack = s.stack.filter((x) => x.kind === 'spell');
   s.priority = 'p1';
   return s;
 }
@@ -208,13 +219,21 @@ export function exercise(def: CardDef): string[] {
     if (zone) { id = put(s, def); s.players.p1[zone].push(id); } else {
       id = board(s, 'p1', def, { plus1Counters: counter.name === '-1' ? -counter.count : Math.max(3, counter.count), counters: { [counter.name]: Math.max(5, counter.count), ...(typeof ab.cost.loyalty === 'number' ? { loyalty: Math.max(def.loyalty ?? 0, -ab.cost.loyalty) } : {}) } });
       if (def.subtypes.includes('Aura')) attachTo(s, id);
+      // A later level keeps its abilities only with enough counters.
+      const base = def.faceOf ? s.cardDefs[def.faceOf] ?? ALL_CARDS.find((c) => c.id === def.faceOf) : undefined;
+      if (base?.stages) (findPerm(s, id).counters ??= {})[base.stages.counter] = base.stages.at[base.faces!.findIndex((f) => f.id === def.id)]!;
+      if (ab.cost.sac && parseQuery(ab.cost.sac.q).att) {
+        const q = parseQuery(ab.cost.sac.q);
+        const on = board(s, 'p1', matching(q), { attachedTo: id });
+        findPerm(s, id).attachments.push(on);
+      }
     }
     // "Blocking it": the source attacks and everything that fits blocks it.
     if (queriesOf({ ...def, activated: [ab], triggers: undefined } as CardDef).some((q) => q.opposing)) {
       s.combat!.attackers.push(id);
       for (const x of s.players.p2.battlefield) if (s.cardDefs[s.cardOf[x.id]!]!.cardTypes.includes('creature')) s.combat!.blocks[x.id] = id;
     }
-    s = setTurn(s, def, wantsStack(ab));
+    s = setTurn(s, def, wantsStack(ab.sorcery || ab.cost.loyalty !== undefined ? ab.targets : ab));
     const acts = getLegalActions(s, 'p1').filter((a) => a.type === 'activateAbility' && a.permanent === id && a.ability === idx);
     if (acts.length === 0) {
       const why = activationBlockReason(s, 'p1', id, idx);

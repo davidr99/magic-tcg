@@ -174,7 +174,7 @@ function typesOnCard(def: CardDef): string[] {
 export function checkMore(state: GameState, c: Cond, ctx: Ctx, printed: boolean): boolean {
   switch (c.k) {
     case 'amt': {
-      const n = evalAmt(state, c.a, ctx, printed);
+      const n = evalAmt(state, c.a, ctx, printed) - (c.cmp ? evalAmt(state, c.cmp, ctx, printed) : 0);
       return n >= (c.min ?? -Infinity) && n <= (c.max ?? Infinity);
     }
     case 'more': { const a = evalAmt(state, c.a, ctx, printed), b = evalAmt(state, c.b, ctx, printed); return c.eq ? a >= b : a > b; }

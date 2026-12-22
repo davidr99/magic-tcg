@@ -1,7 +1,7 @@
 // Look-ahead for the computer opponent: try an option on a copy of the game, let everything resolve,
 // and compare the boards. Used for cards whose text the hand-written heuristics do not know.
 import {
-  applyAction, completeBlocks, defOf, effectivePower, effectiveToughness, keywordsOf, opponentOf,
+  applyAction, completeBlocks, defOf, effectivePower, effectiveToughness, keywordsOf, opponentOf, shuffle,
   type Action, type CardDef, type GameState, type PendingChoice, type Permanent, type PlayerId,
 } from '@magic-tcg/engine';
 import { emblemsValue, walkerValue } from './bot-walkers.js';
@@ -12,7 +12,7 @@ const known = new WeakMap<CardDef, boolean>();
 export function needsSim(def: CardDef): boolean {
   let v = known.get(def);
   if (v === undefined) {
-    v = !!(def.triggers || def.cast || def.entersCounters || def.loyalty !== undefined || def.faces || def.faceOf || def.moreCounters) || /"q:|"kind":"(?:bonus|costLess|control|named|cond|may|per|animate|emblem|setLife|loseGame|doubleCounters|moveCounters|removeCounters|playerCounters|proliferate|populate|amass|bolster|explore|connive|incubate|divide|cumulative|switchPT|basePT|roleToken|payX|change|rule|replace|abilityLess|choose|nameChoice)"|"per":/.test(JSON.stringify([def.targets, def.spellEffects, def.static, def.activated]));
+    v = !!(def.triggers || def.cast || def.entersCounters || def.loyalty !== undefined || def.faces || def.faceOf || def.moreCounters || def.cloneOf) || /"q:|"kind":"(?:bonus|costLess|control|named|cond|may|per|animate|emblem|setLife|loseGame|doubleCounters|moveCounters|removeCounters|playerCounters|proliferate|populate|amass|bolster|explore|connive|incubate|divide|cumulative|switchPT|basePT|roleToken|payX|change|rule|replace|abilityLess|choose|nameChoice|gather|gatherUntil|take|place|moveAll|eachDoes|playerMay|flip|roll|vote|clash|copySpell|returnSpell|castFree|mayPlay|becomeCopy|exileIfDies|haste|untilNextTurn|drawReveal|venture|initiative|playFrom|topCard|reflex|recall)"|"per":/.test(JSON.stringify([def.targets, def.spellEffects, def.static, def.activated]));
     known.set(def, v);
   }
   return v;
@@ -98,11 +98,35 @@ export function playOut(state: GameState, combat: boolean, answer: Answer, depth
   return s;
 }
 
+/**
+ * The look-ahead must not see what no player could know: it plays on with other random numbers
+ * and with the unseen part of both libraries in another order.
+ */
+function guess(state: GameState): GameState {
+  const holder = { rng: Math.imul(state.rng ^ 0x5bd1e995, 0x9e3779b1) >>> 0 };
+  const seen = new Set([...(state.pending?.candidates ?? []).map((c) => c.instanceId), ...(state.pending?.resume.ctx.pool ?? []), ...(state.pending?.resume.ctx.mem ?? [])]);
+  // Library cards a pending decision is about (a scry looks at the top ones) keep their places.
+  const mix = (lib: string[]): string[] => {
+    const eff = state.pending?.resume.effect;
+    const top = eff && 'count' in eff && typeof eff.count === 'number' ? eff.count : 0;
+    const spots = lib.map((_, i) => i).filter((i) => i >= top && !seen.has(lib[i]!));
+    const cards = shuffle(spots.map((i) => lib[i]!), holder);
+    const out = [...lib];
+    spots.forEach((at, i) => { out[at] = cards[i]!; });
+    return out;
+  };
+  return {
+    ...state,
+    players: { p1: { ...state.players.p1, library: mix(state.players.p1.library) }, p2: { ...state.players.p2, library: mix(state.players.p2.library) } },
+    rng: holder.rng,
+  };
+}
+
 /** Value of taking `action` compared with nothing; null when it is not allowed. */
 export function tryAction(state: GameState, player: PlayerId, action: Action, answer: Answer, depth: number, combat = false): number | null {
   if (budget <= 0) return null;
   budget--;
-  const r = applyAction(state, player, action);
+  const r = applyAction(guess(state), player, action);
   if (!r.ok) return null;
   return evaluate(playOut(r.state, combat, answer, depth), player, !combat);
 }
