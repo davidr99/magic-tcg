@@ -1,16 +1,16 @@
 // Card text about mana and costs: what mana may be spent on and what happens then, unusual mana symbols, mana that
 // depends on the board, extra mana, and cost changes. Used by card-parser.mjs after the older rules have had their try.
 
-import { makeR2Costs } from './parser-r2-costs.mjs';
-import { makeR2Words } from './parser-r2-words.mjs';
-import { makeR2Rules } from './parser-r2-rules.mjs';
-import { makeR2Spent } from './parser-r2-spent.mjs';
-import { makeR2More } from './parser-r2-more.mjs';
-import { makeR2Gear } from './parser-r2-gear.mjs';
-import { makeR2Last } from './parser-r2-last.mjs';
-import { makeR2Wear } from './parser-r2-wear.mjs';
-import { makeR2OddMana } from './parser-r2-oddmana.mjs';
-import { makeR2Steal } from './parser-r2-steal.mjs';
+import { makeR2Costs } from './parser-r2-mana-costs.mjs';
+import { makeR2Words } from './parser-r2-mana-words.mjs';
+import { makeR2Rules } from './parser-r2-mana-rules.mjs';
+import { makeR2Spent } from './parser-r2-mana-spent.mjs';
+import { makeR2More } from './parser-r2-mana-more.mjs';
+import { makeR2Gear } from './parser-r2-mana-gear.mjs';
+import { makeR2Last } from './parser-r2-mana-last.mjs';
+import { makeR2Wear } from './parser-r2-mana-wear.mjs';
+import { makeR2OddMana } from './parser-r2-mana-oddmana.mjs';
+import { makeR2Steal } from './parser-r2-mana-steal.mjs';
 
 const COLORS = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
 const FIVE = ['W', 'U', 'B', 'R', 'G'];
