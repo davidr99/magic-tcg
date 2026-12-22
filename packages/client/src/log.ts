@@ -95,6 +95,12 @@ export function describeEvent(e: GameEvent, ctx: LogCtx): { text: string; kind: 
       return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'roll')} ${e.result} on a d${e.sides}.`, kind: 'neutral' };
     case 'voted':
       return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'vote')} for ${e.option}.`, kind: 'neutral' };
+    case 'keywordAction': {
+      const verbs: Record<string, string> = { exploit: 'exploits a creature', enlist: 'enlists another creature', pair: 'is paired with another creature' };
+      if (e.permanentId && verbs[e.name]) return { text: `${permName(ctx, e.permanentId)} ${verbs[e.name]}.`, kind: 'play' };
+      if (e.name === 'airbend' || e.name === 'earthbend' || e.name === 'waterbend') return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, e.name)}.`, kind: 'play' };
+      return null;
+    }
     case 'explored':
       return { text: `${permName(ctx, e.permanentId)} explores.`, kind: 'play' };
     case 'spellCopied':

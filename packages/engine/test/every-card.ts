@@ -380,8 +380,8 @@ export function exercise(def: CardDef): string[] {
       const has = s.players.p1.battlefield.filter((x) => s.derived?.[x.id]?.activated?.some((a) => st.activated!.some((b) => b.name === a.name)));
       if (has.length === 0) { if (st.if) return; throw new Error('nothing has it'); }
       for (const x of has) {
-        if (st.activated.some((a) => a.cost.untap)) x.tapped = true;
-        if (st.activated.some((a) => a.cost.loyalty !== undefined)) x.counters = { ...x.counters, loyalty: 10 };
+        if (st.activated!.some((a) => a.cost.untap)) x.tapped = true;
+        if (st.activated!.some((a) => a.cost.loyalty !== undefined)) x.counters = { ...x.counters, loyalty: 10 };
       }
       const act = getLegalActions(s, 'p1').find((a) => a.type === 'activateAbility' && has.some((x) => x.id === a.permanent) && st.activated!.some((b) => b.name === s.derived![a.permanent]!.activated![a.ability]!.name));
       if (!act) {

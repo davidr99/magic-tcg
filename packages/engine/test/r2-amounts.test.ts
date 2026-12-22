@@ -4,6 +4,7 @@ import {
   effectivePower, effectiveToughness, getLegalActions, getPlayerView, hasKeyword, type Action, type GameEvent, type GameState, type Permanent, type PlayerId,
 } from '../src/index.js';
 import { refreshDerived } from '../src/layers.js';
+import { redactEvents } from '../src/index.js';
 import { addPermanent, boardCard, freshGame, handCard, play } from './scenario.js';
 
 const lands = (n: number, name: string): string[] => Array<string>(n).fill(name);
@@ -396,6 +397,28 @@ describe('face-down permanents', () => {
     s = go(s, 'p2', { type: 'pass' });
     s = settle(announce(s, 'Break Open', id));
     expect(nameOf(s, s.players.p2.battlefield.find((x) => x.id === id)!.id)).toBe('Willbender');
+  });
+});
+
+describe('hideaway', () => {
+  it('the card lies face down and is played later', () => {
+    let s = start({ p1Hand: ['Fight Rigging'], p1Board: [...lands(3, 'Forest'), 'Shivan Dragon', 'Hill Giant'], p1Library: ['Forest', 'Grizzly Bears', 'Forest', 'Forest', 'Forest', ...lib] });
+    s = cast(s, 'Fight Rigging', () => ['Grizzly Bears']);
+    const bear = s.players.p1.exile[0]!;
+    expect(nameOf(s, bear)).toBe('Grizzly Bears');
+    const seenBy = (p: PlayerId): string => getPlayerView(s, p).players.p1.exile[0]!.cardId;
+    expect(seenBy('p1')).toBe(s.cardOf[bear]);
+    expect(seenBy('p2')).not.toBe(s.cardOf[bear]);
+    expect(JSON.stringify(redactEvents(log, 'p2'))).not.toContain(s.cardOf[bear]);
+    expect(JSON.stringify(redactEvents(log, 'p1'))).toContain(s.cardOf[bear]);
+    expect(JSON.stringify(getPlayerView(s, 'p2'))).not.toContain(s.cardOf[bear]);
+    // The Dragon grows to six: not enough. A second counter next turn is.
+    s = until(s, (x) => x.step === 'main2');
+    expect(field(s, 'p1')).not.toContain('Grizzly Bears');
+    s = mainOf(s, 'p2');
+    s = until(s, (x) => x.activePlayer === 'p1' && x.step === 'main2', (x) => null);
+    expect(field(s, 'p1')).toContain('Grizzly Bears');
+    expect(s.veiled).toBeUndefined();
   });
 });
 

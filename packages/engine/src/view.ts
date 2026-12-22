@@ -181,7 +181,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
       handCount: ps.hand.length,
       libraryCount: ps.library.length,
       graveyard: ps.graveyard.map((id) => cardRef(state, id)),
-      exile: ps.exile.map((id) => (ps.aside?.[id]?.how === 'foretold' && viewer !== p ? { instanceId: id, cardId: HIDDEN_CARD.id } : cardRef(state, id))),
+      exile: ps.exile.map((id) => ((ps.aside?.[id]?.how === 'foretold' && viewer !== p) || (state.veiled?.[id] && state.veiled[id] !== viewer) ? { instanceId: id, cardId: HIDDEN_CARD.id } : cardRef(state, id))),
       battlefield: ps.battlefield.map((perm) => {
         const def = shownDef(state, perm.id);
         visibleDefs.add(def.id);
@@ -283,7 +283,7 @@ export function redactEvents(events: GameEvent[], viewer: PlayerId | null): Game
       case 'cardsMoved':
         if (e.player !== viewer) {
           // Moving cards into a hidden zone hides their identities from the opponent.
-          if (e.to === 'hand' || e.to === 'library') return { ...e, cards: [] };
+          if (e.to === 'hand' || e.to === 'library' || e.faceDown) return { ...e, cards: [] };
         }
         return e;
       case 'setAside':

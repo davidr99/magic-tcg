@@ -169,7 +169,7 @@ export function makeR2(h) {
     });
     if ((m = p.match(/^hideaway (\d+)$/))) return push(def, {
       on: 'enters', who: 'self', text: `Hideaway ${m[1]}`,
-      effects: [{ kind: 'gather', from: ['top'], count: Number(m[1]) }, { kind: 'take', max: 1, min: 1, to: 'exile' }, { kind: 'link', of: 'mem' }, { kind: 'place', what: 'pool', from: 'library', to: 'bottomRandom' }],
+      effects: [{ kind: 'gather', from: ['top'], count: Number(m[1]) }, { kind: 'take', max: 1, min: 1, to: 'exile' }, { kind: 'veil' }, { kind: 'link', of: 'mem' }, { kind: 'place', what: 'pool', from: 'library', to: 'bottomRandom' }],
     });
     if (!base.creature) return false;
     if (p === 'exploit') return push(def, { on: 'enters', who: 'self', text: 'Exploit', effects: [{ kind: 'exploit' }] });

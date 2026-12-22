@@ -590,6 +590,8 @@ export type R2Effect =
   | { kind: 'keywordDone'; name: string; of?: 'none' }
   /** The city's blessing or an enduring story, if it is earned now. */
   | { kind: 'gainHonor'; name: string }
+  /** What was just exiled lies face down: only you may look at it (hideaway). */
+  | { kind: 'veil' }
   /** You may pair the source with another unpaired creature (or with the one the event is about). */
   | { kind: 'pairUp'; other?: 'subject' }
   | { kind: 'enlistTap' }
@@ -1527,6 +1529,8 @@ export interface GameState {
   /** Definitions of permanents changed by continuous effects or choices (see layers.ts). Never mutated, only replaced. */
   derived?: Record<string, CardDef>;
   /** The turn ends as soon as the current effect is done. */
+  /** Cards exiled face down, by who may look at them. */
+  veiled?: Record<string, PlayerId>;
   turnEnding?: boolean;
   /** Choices still to be made for permanents that just entered. */
   entering?: { perm: string; what: EntryChoice }[];
@@ -1574,7 +1578,7 @@ export type GameEvent =
   | { type: 'stepChanged'; player: PlayerId; step: Step; turn: number }
   | { type: 'cardsDrawn'; player: PlayerId; cards: string[]; count: number }
   | { type: 'cardDiscarded'; player: PlayerId; card: string }
-  | { type: 'cardsMoved'; player: PlayerId; cards: string[]; from: 'library' | 'graveyard' | 'hand' | 'exile' | 'stack'; to: 'graveyard' | 'hand' | 'library' | 'battlefield' | 'exile'; count: number }
+  | { type: 'cardsMoved'; player: PlayerId; cards: string[]; from: 'library' | 'graveyard' | 'hand' | 'exile' | 'stack'; to: 'graveyard' | 'hand' | 'library' | 'battlefield' | 'exile'; count: number; /** Moved face down: only this player sees the cards. */ faceDown?: boolean }
   | { type: 'libraryShuffled'; player: PlayerId }
   /** Cards (definitions) shown to everyone. */
   | { type: 'revealed'; player: PlayerId; cards: string[]; from?: 'library' | 'hand' }

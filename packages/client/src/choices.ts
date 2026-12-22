@@ -57,8 +57,9 @@ function loyaltyLine(def: CardDef, ability: number): string {
 export function abilityCostText(cost: NonNullable<CardDef['activated']>[number]['cost']): string {
   const parts: string[] = [];
   if (cost.loyalty !== undefined) parts.push(`${loyaltyText(cost.loyalty)} loyalty`);
-  if (cost.mana) parts.push(cost.mana);
+  if (cost.mana) parts.push(cost.waterbend ? `${cost.mana} (your artifacts and creatures can help)` : cost.mana);
   if (cost.tap) parts.push('tap');
+  if (cost.untap) parts.push('untap this');
   if (cost.crew !== undefined) parts.push(`tap creatures with total power ${cost.crew}`);
   if (cost.energy) parts.push(`${cost.energy} energy`);
   if (cost.life) parts.push(`${cost.life} life`);

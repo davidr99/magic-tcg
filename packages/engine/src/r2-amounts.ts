@@ -20,7 +20,7 @@ import { hasRule, protectsFrom } from './rules.js';
 const PLAYERS = ['p1', 'p2'] as const;
 export const R2_EFFECTS = [
   'playMem', 'repeat', 'lifeBecomes', 'growOwn', 'attachTo', 'countUse', 'turnOver', 'chooseNumber',
-  'exploit', 'keywordDone', 'gainHonor', 'pairUp', 'enlistTap', 'suspect', 'earthbend', 'empowerJace', 'combatMana', 'watchFor', 'airbend', 'phaseOut', 'dredgeDraw', 'endTurn', 'sacrificeAnyNumber',
+  'exploit', 'keywordDone', 'gainHonor', 'veil', 'pairUp', 'enlistTap', 'suspect', 'earthbend', 'empowerJace', 'combatMana', 'watchFor', 'airbend', 'phaseOut', 'dredgeDraw', 'endTurn', 'sacrificeAnyNumber',
   'chooseFromSide', 'keepSome',
   'asIf', 'setMe', 'encode', 'paradigm', 'castCopyOf', 'dropCopy', 'lookFaceDown', 'newTargets', 'timeTravel',
 ] as const;
@@ -218,6 +218,13 @@ export function runR2Effect(state: GameState, ctx: EffectCtx, e: R2Effect, remai
     case 'gainHonor':
       checkHonors(state, me, [e.name]);
       return [];
+    case 'veil': {
+      const ids = (ctx.mem ?? []).filter((id) => PLAYERS.some((p) => state.players[p].exile.includes(id)));
+      for (const id of ids) (state.veiled ??= {})[id] = me;
+      const moved = ids.length ? events.filter((x): x is Extract<GameEvent, { type: 'cardsMoved' }> => x.type === 'cardsMoved' && x.to === 'exile').at(-1) : undefined;
+      if (moved) moved.faceDown = true;
+      return [];
+    }
     case 'pairUp': {
       const self = ctx.sourceId ? findPermanent(state, ctx.sourceId)?.perm : undefined;
       if (!self || self.controller !== me || !isCreature(state, self) || partnerOf(state, self)) return [];
@@ -579,6 +586,10 @@ export function r2StateChecks(state: GameState): boolean {
     const names = new Set<string>();
     for (const x of state.players[p].battlefield) { const k = defOf(state, x.id).keywords; if (k.includes('ascend')) names.add('blessing'); if (k.includes('storied')) names.add('story'); }
     if (names.size && checkHonors(state, p, [...names])) changed = true;
+  }
+  if (state.veiled) {
+    for (const id of Object.keys(state.veiled)) if (!PLAYERS.some((p) => state.players[p].exile.includes(id))) delete state.veiled[id];
+    if (!Object.keys(state.veiled).length) delete state.veiled;
   }
   if (changed) refreshDerived(state);
   return changed;
