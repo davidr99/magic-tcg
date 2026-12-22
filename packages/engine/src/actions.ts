@@ -189,9 +189,14 @@ export function loadCards(defs: CardDef[]): Record<string, CardDef> {
   return out;
 }
 
+/** Card pools already turned into maps: the full pool is large and the same for every game. */
+const poolMaps = new WeakMap<CardDef[], { size: number; map: Record<string, CardDef> }>();
+
 function defsToMap(defs: Record<string, CardDef> | CardDef[]): Record<string, CardDef> {
-  if (Array.isArray(defs)) return Object.fromEntries(defs.map((d) => [d.id, d]));
-  return defs;
+  if (!Array.isArray(defs)) return defs;
+  let known = poolMaps.get(defs);
+  if (known?.size !== defs.length) poolMaps.set(defs, known = { size: defs.length, map: Object.fromEntries(defs.map((d) => [d.id, d])) });
+  return known.map;
 }
 
 /** Validate a deck: exactly 60 cards, max 4 copies by name (basic lands unlimited), at least one land. */
