@@ -272,7 +272,7 @@ export type Cond =
   | { k: 'used'; name: string; min?: number }
   | { k: 'spent'; c: Color; min: number }
   /** Zone it was cast from; 'any' = it was cast at all. */
-  | { k: 'castFrom'; zone: 'hand' | 'graveyard' | 'exile' | 'any' }
+  | { k: 'castFrom'; zone: 'hand' | 'graveyard' | 'exile' | 'any'; /** Asked of the permanent the event is about. */ of?: 'subject' }
   /** You have cast at least this many spells this turn. */
   | { k: 'castCount'; min: number }
   /** A creature with one of these subtypes dealt combat damage to a player under your control this turn. */

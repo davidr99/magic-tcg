@@ -31,11 +31,12 @@ export function makeMore(h, k) {
       .replace(/\byou and target opponent each (draw|lose|gain|mill|discard) ([^.]+)/g, 'you $1 $2. target opponent $1s $2')
       .replace(/\b(sacrifices? an? [a-z ]+?) (?:they|you) control with the greatest (power|mana value) among\b/g, '$1 with the greatest $2 among')
       .replace(/^(whenever an? .+?) attacks one of your opponents\b/, '$1 you control attacks')
-      .replace(/, where x is that (?:artifact|creature|permanent|land)'s (mana value|power|toughness)\b/g, ', where x is its $1')
+      .replace(/\b(destroy target artifact\. ~ gets \+x\/\+0 until end of turn, where x is) that artifact's mana value\b/g, '$1 its mana value')
       .replace(/\b(gets? \+\d\/\+\d) for each (basic land type among lands you control) until end of turn\b/g, '$1 until end of turn for each $2')
       .replace(/^until end of turn, (creatures you control) (gain [a-z ]+?) and (get \+\d\/\+\d) for each (basic land type among lands you control)\b/g, '$1 $2 until end of turn. $1 $3 until end of turn for each $4')
       .replace(/^(turn target face-down creature you control face up)\. at the beginning of the next end step, sacrifice it\b/g, '$1. sacrifice that creature at the beginning of the next end step')
       .replace(/\bif that player controls (an? [a-z]+), they (gain|lose|draw|discard)\b/g, 'if that player controls $1, that player $2s')
+      .replace(/^(when(?:ever)? (?:another|an?|one or more) [^,]+ enters?, if) (?:it (was|wasn't) cast|you cast it)\b/, (_m, a, b) => `${a} the newcomer ${b ?? 'was'} cast`)
       .replace(/\bcreatures that each have toughness greater than their power\b/g, 'creatures with toughness greater than their power')
       .replace(/\bdestroy (target creature or planeswalker|target .+?)\. if that permanent was an? ([a-z]+) planeswalker, her controller/g, 'destroy $1. if that permanent was a $2 planeswalker, its controller')
       .replace(/\bget \+x\/\+x until end of turn, where x is the number of colors among those creatures\b/g, 'get +x/+x until end of turn, where x is the number of colors among creatures you control')
@@ -827,6 +828,7 @@ export function makeMore(h, k) {
   // -------------------------------------------------------------------------
   function conditionMore(s, env) {
     let m;
+    if ((m = s.match(/^the newcomer (was|wasn't) cast$/))) { const c = { k: 'castFrom', zone: 'any', of: 'subject' }; return m[1] === 'was' ? c : { k: 'not', c }; }
     if ((m = s.match(/^that player controls (an?|\w+ or more) (.+)$/)) && (env.eventPlayer || env.who)) { const q = noun(m[2]); const p = player('that player', env); return q && !q.ctl && p ? { k: 'amt', a: { n: 'controls', of: p, q: query(q) }, min: num(m[1].split(' ')[0]) ?? 1 } : null; }
     if ((m = s.match(/^(?:it|that (?:creature|permanent|land|artifact|enchantment)) (?:has|had) (power|toughness) (\d+) or (greater|less)$/)) && env.itKind === 'perm' && /^(?:chosen[012]|subject)$/.test(env.it ?? '')) return { k: 'amt', a: { n: m[1], of: env.it }, [m[3] === 'greater' ? 'min' : 'max']: +m[2] };
     if ((m = s.match(/^(?:it|that (?:creature|permanent|land|artifact|enchantment)) (?:is|was) (?!.*(?:this way|this turn|dealt|kicked|cast|attack|block))(?:an? )?([a-z ]+)$/)) && env.itKind === 'perm' && /^(?:chosen[012]|subject)$/.test(env.it ?? '')) {
@@ -928,6 +930,12 @@ export function makeMore(h, k) {
     if ((m = p.match(/^([a-z]+) offering$/)) && base.creature && (singular.has(m[1]) || m[1] === 'artifact')) {
       const q = m[1] === 'artifact' ? { t: ['artifact'] } : { st: [singular.get(m[1])] };
       ((def.cast ??= {}).ways ??= []).push({ name: 'Offering', timing: 'instant', pay: { take: [{ from: 'battlefield', do: 'offering', q: query(q), count: 1, text: `Sacrifice ${/^[aeiou]/.test(m[1]) ? 'an' : 'a'} ${m[1]}; its mana cost comes off the cost` }] } });
+      return true;
+    }
+    if ((m = p.match(/^~ has flash as long as (.+)$/)) || (m = p.match(/^as long as (.+), ~ has flash$/))) {
+      const c = condition(m[1], { static: true });
+      if (!c || /"(?:self|subject|attachedTo)"|"k":"(?:entered|recent|here|counters|self|mark)"/.test(text(c))) return false;
+      ((def.cast ??= {}).ways ??= []).push({ name: 'Flash', timing: 'instant', if: c });
       return true;
     }
     if ((m = p.match(/^poisonous (\d+)$/)) && base.creature) { (def.triggers ??= []).push({ on: 'combatDamagePlayer', who: 'self', text: cap(p), effects: [{ kind: 'playerCounters', player: 'triggerPlayer', name: 'poison', count: +m[1] }] }); return true; }

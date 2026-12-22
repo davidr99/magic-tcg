@@ -818,7 +818,7 @@ export function wayCond(state: GameState, c: Extract<Cond, { k: 'used' | 'spent'
   switch (c.k) {
     case 'used': return wayAmount(state, { n: 'used', name: c.name }, ctx, src) >= (c.min ?? 1);
     case 'spent': return wayAmount(state, { n: 'spent', c: c.c }, ctx, src) >= c.min;
-    case 'castFrom': { const from = ctx.from ?? src?.from; return c.zone === 'any' ? !!from : from === c.zone; }
+    case 'castFrom': { const from = c.of ? (findPermanent(state, ctx.subject ?? '')?.perm ?? state.left?.[ctx.subject ?? '']?.perm)?.from : ctx.from ?? src?.from; return c.zone === 'any' ? !!from : from === c.zone; }
     case 'castCount': return (state.turnFacts?.cast?.[ctx.controller] ?? 0) >= c.min;
     case 'hitBy': { const hit = state.turnFacts?.hit?.[ctx.controller] ?? []; return hit.some((s) => s === '*' || c.st.includes(s)); }
     case 'during': {

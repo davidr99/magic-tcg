@@ -1195,7 +1195,7 @@ export function makeZones(p) {
         if (list.some((x) => x.kind === 'recall')) continue;
         const of = e.kind === 'exile' && /^chosen/.test(e.target) ? e.target : e.kind === 'fromGraveyard' && e.to === 'exile' && /^chosen/.test(e.target) ? e.target : (e.kind === 'take' || e.kind === 'place') && e.to === 'exile' ? 'mem' : null;
         if (!of) { if (e.kind === 'exile' || e.kind === 'exileGraveyard' || (e.kind === 'fromGraveyard' && e.to === 'exile')) found = -99; continue; }
-        list.splice(i + 1, 0, { kind: 'link', of });
+        if (list[i + 1]?.kind !== 'link') list.splice(i + 1, 0, { kind: 'link', of });
         found++;
       }
     };
