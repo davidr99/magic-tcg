@@ -136,6 +136,15 @@ export function describeEvent(e: GameEvent, ctx: LogCtx): { text: string; kind: 
       if (entries.length === 0) return null;
       return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'block')}: ${entries.map(([b, a]) => `${permName(ctx, b)} blocks ${permName(ctx, a)}`).join('; ')}.`, kind: 'attack' };
     }
+    case 'transformed':
+      return { text: `${ctx.permNames.get(e.permanentId) ?? 'A permanent'} transforms into ${cardName(e.card)}.`, kind: 'play' };
+    case 'dayChanged':
+      return { text: `It becomes ${e.to}.`, kind: 'neutral' };
+    case 'countReached':
+      if (e.to <= e.from) return null;
+      return { text: e.name === 'lore' ? `${permName(ctx, e.permanentId)} reaches chapter ${e.to}.` : `${permName(ctx, e.permanentId)} becomes level ${e.to}.`, kind: 'play' };
+    case 'doorUnlocked':
+      return { text: `${who(ctx, e.player)} ${verb(ctx, e.player, 'unlock')} a door of ${cardName(e.card)}.`, kind: 'play' };
     case 'turnLimitReached':
       return { text: 'The turn limit was reached.', kind: 'system' };
     case 'gameEnded':

@@ -9,6 +9,7 @@ import {
   movePermToZone, putCardOntoBattlefield, runEffects,
 } from './effects.js';
 import { blockerBlockReason, hasInstantActions, hasPossibleBlockers, possibleAttackers, spellParts } from './legal.js';
+import { advanceSagas, lastDef, leaveStack, passDayAndNight, sacrificeFinishedSagas } from './multipart.js';
 import { collectTriggers, flushTriggers, hasUpkeepTriggers } from './triggers.js';
 
 function emit(events: GameEvent[], e: GameEvent): void {
@@ -64,6 +65,7 @@ export function settle(state: GameState, events: GameEvent[]): void {
     collectTriggers(state, events);
     if (state.phase !== 'play' || state.pending) return;
     if (state.priority && flushTriggers(state, events)) continue;
+    if (sacrificeFinishedSagas(state, events)) continue;
     if (state.step === 'combatDamage') {
       resolveCombatDamage(state, events);
       if (state.phase !== 'play' || state.pending) return;
@@ -182,6 +184,7 @@ export function beginNextTurn(state: GameState, events: GameEvent[]): void {
     endGame(state, winner, 'turnLimit', events);
     return;
   }
+  if (state.day) passDayAndNight(state, events);
   const extra = state.extraTurns?.shift();
   state.activePlayer = extra ?? opponentOf(state.activePlayer);
   const p = state.activePlayer;
@@ -218,6 +221,7 @@ function drawAndBeginMain(state: GameState, events: GameEvent[]): void {
     drawCards(state, p, 1, events);
   }
   emit(events, { type: 'stepChanged', player: p, step: 'main1', turn: state.turn });
+  advanceSagas(state, events);
 }
 
 // ---------------------------------------------------------------------------
@@ -233,7 +237,7 @@ function recheckTargets(
   state: GameState, item: StackItem, kinds: readonly TargetKind[],
 ): { targets: string[]; fizzled: boolean } {
   const sourceId = item.kind === 'ability' ? item.card : undefined;
-  const { colors } = defOf(state, item.card);
+  const { colors } = sourceId ? lastDef(state, sourceId) : defOf(state, item.card);
   let had = 0;
   let legal = 0;
   const targets = item.targets.map((id, i) => {
@@ -254,7 +258,7 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
   state.priority = state.activePlayer;
   state.consecutivePasses = 0;
   if (!item) return;
-  const def = defOf(state, item.card);
+  const def = item.kind === 'spell' ? defOf(state, item.card) : lastDef(state, item.card);
   if (item.kind === 'spell') {
     const { kinds, effects } = spellParts(def, item.modes);
     const { targets, fizzled } = recheckTargets(state, item, kinds);
@@ -266,7 +270,7 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
         const targetId = targets[0];
         const target = targetId ? findPermanent(state, targetId)?.perm : undefined;
         if (!target) {
-          state.players[item.controller].graveyard.push(item.card);
+          leaveStack(state, item, item.flashback ? 'exile' : 'graveyard', events);
           emit(events, { type: 'spellFizzled', player: item.controller, card: def.id });
           return;
         }
@@ -285,16 +289,14 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
     }
     // Instant / sorcery: the card goes to the graveyard as the spell finishes resolving. A spell
     // whose targets are all illegal does not resolve at all.
-    if (item.flashback) state.players[item.controller].exile.push(item.card);
-    else if (item.kicked && def.cast?.buyback && !fizzled) state.players[item.controller].hand.push(item.card);
-    else state.players[item.controller].graveyard.push(item.card);
+    leaveStack(state, item, item.flashback ? 'exile' : item.kicked && def.cast?.buyback && !fizzled ? 'hand' : 'graveyard', events, !fizzled);
     if (fizzled) {
       emit(events, { type: 'spellFizzled', player: item.controller, card: def.id });
       return;
     }
     emit(events, { type: 'spellResolved', player: item.controller, card: def.id });
     if (effects.length) {
-      runEffects(state, { controller: item.controller, stackItemId: item.id, targets, card: item.card, ...how }, effects, 'finishResolution', events, 'spell');
+      runEffects(state, { controller: item.controller, stackItemId: item.id, targets, card: item.card, ...(def.faceOf ? { spellDef: def.id } : {}), ...how }, effects, 'finishResolution', events, 'spell');
     }
     return;
   }
@@ -308,6 +310,7 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
     runEffects(state, {
       controller: item.controller, sourceId: item.card, stackItemId: item.id, targets, ...(item.subject ? { subject: item.subject } : {}),
       ...(item.subjectPlayer ? { subjectPlayer: item.subjectPlayer } : {}), ...(item.amount !== undefined ? { amount: item.amount } : {}),
+      ...(item.x !== undefined ? { x: item.x } : {}), ...(item.turned !== undefined ? { turned: item.turned } : {}),
     }, item.effects, 'finishResolution', events, 'ability');
     return;
   }

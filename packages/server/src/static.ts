@@ -31,19 +31,19 @@ const SECURITY_HEADERS: Record<string, string> = {
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' ws: wss:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'",
 };
 
-async function serveCardImage(cacheDir: string, cardId: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
+async function serveCardImage(cacheDir: string, cardId: string, side: 'front' | 'back', req: IncomingMessage, res: ServerResponse): Promise<void> {
   const entry = CATALOGUE_BY_ID[cardId];
   if (!entry) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('Unknown card'); return; }
   const imgId = catalogueImageId(entry);
   if (!imgId) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('No image'); return; }
-  const cached = join(cacheDir, `${cardId}.jpg`);
+  const cached = join(cacheDir, `${cardId}${side === 'back' ? '-back' : ''}.jpg`);
   let buf: Buffer | null = null;
   try {
     if (existsSync(cached) && statSync(cached).size > 1000) buf = readFileSync(cached);
   } catch { buf = null; }
   if (!buf) {
     try {
-      const url = `https://cards.scryfall.io/normal/front/${imgId[0]}/${imgId[1]}/${imgId}.jpg`;
+      const url = `https://cards.scryfall.io/normal/${side}/${imgId[0]}/${imgId[1]}/${imgId}.jpg`;
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 15_000);
       const r = await fetch(url, { headers: { 'User-Agent': 'MagicTCG/1.0', Accept: 'image/jpeg' }, signal: ctrl.signal });
@@ -94,8 +94,9 @@ export function createStaticHandler(rootDir: string | null) {
     }
     if (pathname.startsWith('/img/')) {
       const id = pathname.slice('/img/'.length);
-      if (!/^[a-z0-9-]{36}$/i.test(id)) { res.writeHead(400, { 'Content-Type': 'text/plain' }); res.end('Bad card id'); return; }
-      void serveCardImage(imageCacheDir, id, req, res);
+      const back = /^[a-z0-9-]{36}-back$/i.test(id);
+      if (!back && !/^[a-z0-9-]{36}$/i.test(id)) { res.writeHead(400, { 'Content-Type': 'text/plain' }); res.end('Bad card id'); return; }
+      void serveCardImage(imageCacheDir, back ? id.slice(0, 36) : id, back ? 'back' : 'front', req, res);
       return;
     }
     if (!hasClient || !root) {

@@ -259,7 +259,7 @@ function testAbilities(def: CardDef): void {
 }
 
 /** Cards using query targets, triggers or casting options are covered by the every-card slices instead. */
-const SIMPLE_CARDS = ALL_CARDS.filter((d) => !d.triggers && !d.cast && !d.entersCounters && !/q:\{|\{[WUBRG]\/|\{X\}/.test(JSON.stringify([d.manaCost, d.targets, d.spellEffects, d.static, d.activated]))
+const SIMPLE_CARDS = ALL_CARDS.filter((d) => !d.triggers && !d.cast && !d.entersCounters && !/q:\{|\{[WUBRG]\/|\{X\}/.test(JSON.stringify([d.manaCost, d.targets, d.spellEffects, d.static, d.activated, d.faces]))
   && (d.activated ?? []).every((a) => !a.zone && !a.if && Object.keys(a.cost).every((k) => ['mana', 'tap', 'sacrifice', 'life'].includes(k))));
 
 describe('every simple playable card can be played', () => {

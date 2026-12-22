@@ -2,7 +2,7 @@
 // answers pending choices, so it always plays by the same rules as a human.
 import {
   applyAction, canAttackNow, canBlockNow, defOf, effectivePower, effectiveToughness, findPermanent, getLegalActions, hasKeyword,
-  keywordsOf, manaSources, opponentOf, blockerBlockReason, checkDeclareAttackers, checkDeclareBlockers, evasionReason, isManaAbility, requiredAttackers,
+  keywordsOf, manaSources, opponentOf, blockerBlockReason, checkDeclareAttackers, checkDeclareBlockers, evasionReason, isManaAbility, requiredAttackers, faceDef,
   type Action, type CardDef, type GameState, type Permanent, type PlayerId, type PendingChoice,
 } from '@magic-tcg/engine';
 
@@ -174,7 +174,7 @@ function simActions(state: GameState, legal: Action[]): Action[] {
 function fewPerCard(actions: Action[], per: number, max: number): Action[] {
   const groups = new Map<string, Action[]>();
   for (const a of actions) {
-    const key = a.type === 'castSpell' ? a.card : a.type === 'activateAbility' ? `${a.permanent}:${a.ability}` : a.type;
+    const key = a.type === 'castSpell' ? `${a.card}${a.face ?? ''}` : a.type === 'activateAbility' ? `${a.permanent}:${a.ability}` : a.type;
     groups.set(key, [...(groups.get(key) ?? []), a]);
   }
   return thin([...groups.values()].flatMap((g) => thin(g, per)), max);
@@ -282,7 +282,11 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
   // Main phase with an empty stack: the bot's proactive turn.
   if (mainEmpty) {
     // 1. Play a land.
-    const landActs = legal.filter((a): a is Extract<Action, { type: 'playLand' }> => a.type === 'playLand');
+    const allLands = legal.filter((a): a is Extract<Action, { type: 'playLand' }> => a.type === 'playLand');
+    // A card that is a spell on one side is only played as a land while lands are short.
+    const realLands = allLands.filter((a) => defOf(state, a.card).cardTypes.includes('land'));
+    const short = state.players[player].battlefield.filter((x) => defOf(state, x.id).cardTypes.includes('land')).length < 4;
+    const landActs = realLands.length || !short ? realLands : allLands;
     if (landActs.length > 0 && (difficulty !== 'easy' || hash(state, 5) > 0.05)) {
       // Hard prefers a land that produces colours needed by cards in hand.
       if (difficulty === 'hard') {
@@ -293,7 +297,7 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
           for (const c of d.colors) needed.add(c);
         }
         landActs.sort((a, b) => {
-          const da = defOf(state, a.card), db = defOf(state, b.card);
+          const da = faceDef(defOf(state, a.card), a.face), db = faceDef(defOf(state, b.card), b.face);
           const sa = (da.mana?.colors ?? []).filter((c) => needed.has(c)).length;
           const sb = (db.mana?.colors ?? []).filter((c) => needed.has(c)).length;
           return sb - sa;

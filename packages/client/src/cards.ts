@@ -32,9 +32,14 @@ export function hasServerProxy(): boolean {
   return serverProxyKnown;
 }
 
+/** Picture ids ending in this are the other side of a double-faced card. */
+const BACK = '#back';
+const frontOf = (cardId: string): string => cardId.replace(BACK, '');
+
 /** Canonical image for a card: bundled local art for curated cards, then proxy or Scryfall CDN. */
 export function cardImageUrl(cardId: string | undefined): string {
   if (!cardId) return '';
+  if (cardId.endsWith(BACK)) return hasServerProxy() ? cardProxyImageUrl(cardId) : cardFallbackImageUrl(cardId);
   if (LOCAL_IMAGE_ID_SET.has(cardId)) return assetUrl(localCardImagePath(cardId));
   const entry = CATALOGUE_BY_ID[cardId];
   if (!entry || !cardImageId(entry)) return '';
@@ -51,22 +56,23 @@ export function cardSmallImageUrl(cardId: string | undefined): string {
 
 export function cardFallbackImageUrl(cardId: string | undefined): string {
   if (!cardId) return '';
-  const entry = CATALOGUE_BY_ID[cardId];
-  if (entry && cardImageId(entry)) return catalogueImageUrl(entry, 'normal');
+  const entry = CATALOGUE_BY_ID[frontOf(cardId)];
+  if (entry && cardImageId(entry)) return catalogueImageUrl(entry, 'normal').replace('/front/', cardId.endsWith(BACK) ? '/back/' : '/front/');
   return '';
 }
 
 /** Same-origin image proxy offered by the Node server when the Scryfall CDN is unreachable from the browser. */
 export function cardProxyImageUrl(cardId: string | undefined): string {
   if (!cardId) return '';
-  const entry = CATALOGUE_BY_ID[cardId];
+  const entry = CATALOGUE_BY_ID[frontOf(cardId)];
   if (!entry || !cardImageId(entry)) return '';
-  return assetUrl(`img/${cardId}`);
+  return assetUrl(`img/${cardId.replace(BACK, '-back')}`);
 }
 
 /** Whether an error handler should try the same-origin proxy next (only for catalogue cards with a proxied image). */
 export function cardProxyAvailable(cardId: string | undefined): boolean {
-  return !!cardId && !!CATALOGUE_BY_ID[cardId] && !!cardImageId(CATALOGUE_BY_ID[cardId]!);
+  const entry = cardId ? CATALOGUE_BY_ID[frontOf(cardId)] : undefined;
+  return !!entry && !!cardImageId(entry);
 }
 
 function cardImageId(entry: CatalogueEntry): string {
@@ -75,12 +81,26 @@ function cardImageId(entry: CatalogueEntry): string {
 
 export function getDef(cardId: string | undefined, extra?: Record<string, CardDef>): CardDef | undefined {
   if (!cardId) return undefined;
-  return CARDS_BY_ID[cardId] ?? extra?.[cardId];
+  return CARDS_BY_ID[cardId] ?? extra?.[cardId] ?? faceDefinition(cardId);
+}
+
+/** Other faces have ids like "<card id>#1". */
+function faceDefinition(cardId: string): CardDef | undefined {
+  const at = cardId.lastIndexOf('#');
+  return at > 0 ? CARDS_BY_ID[cardId.slice(0, at)]?.faces?.[Number(cardId.slice(at + 1)) - 1] : undefined;
+}
+
+/** The other parts of a card worth showing next to this one (split cards and levels already show theirs in their text). */
+export function otherParts(def: CardDef | undefined, extra?: Record<string, CardDef>): CardDef[] {
+  if (!def) return [];
+  const base = def.faceOf ? getDef(def.faceOf, extra) : def;
+  if (!base?.faces || base.split || base.stages || base.faces[0]?.way === 'Prototype') return [];
+  return def.faceOf ? [base] : base.faces;
 }
 
 /** Card whose picture stands for this one (copies and temporarily changed cards show the original's). */
 export function pictureId(cardId: string, extra?: Record<string, CardDef>): string {
-  return extra?.[cardId]?.art ?? cardId;
+  return getDef(cardId, extra)?.art ?? cardId;
 }
 
 export function getCatalogueEntry(cardId: string | undefined): CatalogueEntry | undefined {

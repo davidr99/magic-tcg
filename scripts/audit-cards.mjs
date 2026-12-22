@@ -15,7 +15,7 @@ function check(label, targets, effects, aura = false) {
   if (!aura) for (let i = 0; i < n; i++) if (!used.has(i)) issues.push(`${label}: target ${i + 1} is never used (${text.slice(0, 160)})`);
 }
 
-for (const c of ALL_CARDS) {
+for (const c of ALL_CARDS.flatMap((x) => [x, ...(x.faces ?? [])])) {
   const aura = c.subtypes.includes('Aura');
   check(c.name, c.targets, [...(c.spellEffects ?? []), ...(c.etb ?? [])], aura);
   for (const [where, effects] of Object.entries({ dies: c.dies, attack: c.attackTrigger, lifeGain: c.lifeGainTrigger, landfall: c.landfallTrigger })) check(`${c.name} (${where})`, [], effects);

@@ -10,9 +10,9 @@ export function actionsFor(legal: Action[], id: string): CardAction[] {
 
 /** Identifies a way to use the card, ignoring targets. */
 export function wayKey(a: CardAction): string {
-  if (a.type === 'playLand') return 'land';
+  if (a.type === 'playLand') return `land${a.face ? ` #${a.face}` : ''}`;
   if (a.type === 'activateAbility') return `ability ${a.ability} ${a.x ?? ''}`;
-  return `cast ${a.modes?.join(',') ?? ''} ${a.x ?? ''} ${a.kicked ? 'k' : ''} ${a.flashback ? 'f' : ''}`;
+  return `cast ${a.modes?.join(',') ?? ''} ${a.x ?? ''} ${a.kicked ? 'k' : ''} ${a.flashback ? 'f' : ''}${a.face ? ` #${a.face}` : ''}`;
 }
 
 export function waysOf(actions: CardAction[]): { key: string; actions: CardAction[] }[] {
@@ -49,6 +49,7 @@ export function abilityCostText(cost: NonNullable<CardDef['activated']>[number][
   if (cost.energy) parts.push(`${cost.energy} energy`);
   if (cost.life) parts.push(`${cost.life} life`);
   if (cost.counter) parts.push(`remove ${cost.counter.count} ${cost.counter.name === '+1' ? '+1/+1' : cost.counter.name} counter${cost.counter.count === 1 ? '' : 's'}`);
+  if (cost.craft) parts.push('exile this and one matching permanent of yours or card in your graveyard');
   if (cost.sacrifice) parts.push('sacrifice this');
   if (cost.sac) parts.push(cost.sac.count === 1 ? 'sacrifice a permanent' : `sacrifice ${cost.sac.count} permanents`);
   if (cost.discard) parts.push(`discard ${cost.discard === 1 ? 'a card' : `${cost.discard} cards`}`);
@@ -57,18 +58,26 @@ export function abilityCostText(cost: NonNullable<CardDef['activated']>[number][
   return parts.join(', ');
 }
 
+const partOf = (def: CardDef | undefined, face: number | undefined): CardDef | undefined => (face ? def?.faces?.[face - 1] ?? def : def);
+
 /** Button text for a way to use the card. */
 export function wayLabel(a: CardAction, def: CardDef | undefined): string {
-  if (a.type === 'playLand') return 'Play land';
+  if (a.type === 'playLand') return def?.faces?.some((f) => f.castFrom === 'hand') ? `Play ${partOf(def, a.face)!.name}` : 'Play land';
   const x = a.x !== undefined ? ` (X = ${a.x})` : '';
   if (a.type === 'activateAbility') {
     const ability = def?.activated?.[a.ability];
     const cost = ability ? abilityCostText(ability.cost) : '';
     return `${ability?.name || 'Activate ability'}${x}${cost ? ` — ${cost}` : ''}`;
   }
-  const c = def?.cast;
+  const part = partOf(def, a.face);
+  const c = part?.cast;
   let how = 'Cast';
-  if (a.flashback) how = `Flashback ${c?.flashback ?? ''}`.trim();
+  if (def && (a.face || def.faces?.some((f) => f.castFrom === 'hand'))) {
+    // Name the part being cast, what it costs, and the kind of casting it is.
+    const cost = part?.castCost ?? part?.manaCost ?? '{0}';
+    how = `Cast ${part?.name ?? 'spell'} ${cost}${part?.way && part.way !== 'Cast' ? ` (${part.way})` : ''}`;
+  }
+  if (a.flashback && !a.face) how = `Flashback ${c?.flashback ?? ''}`.trim();
   if (a.kicked) how = c?.alt ? `${c.alt.name} ${c.alt.cost}` : c?.buyback ? `Cast with buyback ${c.kicker ?? ''}` : `Cast kicked (+${c?.kicker ?? ''})`;
   const modes = (a.modes ?? []).map((m) => c?.modes?.list[m]?.text ?? `mode ${m + 1}`).join('; ');
   return `${how}${x}${modes ? `: ${modes}` : ''}`;

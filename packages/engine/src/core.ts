@@ -2,6 +2,7 @@
 import type {
   Amt, CardDef, CardType, Color, Color2, Cond, EffectCtx, GameState, Keyword, KnownInfo, ManaColor, ManaProduction, Permanent, PlayerId, Query, TargetKind,
 } from './types.js';
+import { multipartCond } from './multipart.js';
 
 export const ENGINE_VERSION = '1.0.0';
 export const DECK_SIZE = 60;
@@ -300,6 +301,9 @@ export function checkCond(state: GameState, c: Cond | undefined, ctx: Partial<Ef
       return n >= (c.min ?? 0) && n <= (c.max ?? Infinity);
     }
     case 'energy': return (me.energy ?? 0) >= c.min;
+    case 'mark': return !!sourcePerm(state, ctx)?.marks?.[c.name];
+    case 'lastTurnSpells':
+    case 'day': return multipartCond(state, c);
     case 'and': return c.all.every((x) => checkCond(state, x, ctx, printed));
     case 'or': return c.any.some((x) => checkCond(state, x, ctx, printed));
     case 'not': return !checkCond(state, c.c, ctx, printed);
@@ -532,8 +536,7 @@ export function reduceGeneric(cost: string, n: number): string {
 }
 
 /** What a spell costs after effects that make it cost more or less. */
-export function adjustCost(state: GameState, player: PlayerId, instanceId: string, cost: string): string {
-  const def = defOf(state, instanceId);
+export function adjustCost(state: GameState, player: PlayerId, instanceId: string, cost: string, def: CardDef = defOf(state, instanceId)): string {
   let n = 0;
   for (const l of def.cast?.less ?? []) {
     const ctx = { controller: player, sourceId: instanceId };
