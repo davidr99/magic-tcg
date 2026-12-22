@@ -1423,7 +1423,7 @@ export interface GameState {
   /** Cards exiled with a permanent, for its abilities that refer to them. */
   linked?: Record<string, string[]>;
   /** Things that happened this turn. */
-  turnFacts?: { counts?: Record<string, number>; discarded?: string[]; hit?: Partial<Record<PlayerId, string[]>>; died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[]; tally?: Record<string, number>; hurtBy?: Record<string, string[]>; spells?: Partial<Record<PlayerId, string[]>>; playedFrom?: string[] };
+  turnFacts?: { counts?: Record<string, number>; discarded?: string[]; hit?: Partial<Record<PlayerId, string[]>>; died?: boolean; fog?: boolean; attacked?: PlayerId; drawn?: Partial<Record<PlayerId, number>>; cast?: Partial<Record<PlayerId, number>>; damaged?: PlayerId[]; tally?: Record<string, number>; hurtBy?: Record<string, string[]>; /** Permanents that entered: under whose control, and the card (none for one that came face down). */ came?: { id: string; by: PlayerId; card?: string }[]; spells?: Partial<Record<PlayerId, string[]>>; playedFrom?: string[] };
 }
 
 export interface GameConfig {

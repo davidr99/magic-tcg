@@ -416,4 +416,40 @@ describe('words bound to the right object', () => {
     s = until(use(s, 'Labyrinth of Skophos', [corpse]), (x) => x.step === 'main2');
     expect([on(s, 'p2', 'Walking Corpse'), s.players.p2.life]).toEqual([true, 20]);
   });
+  it('another creature that entered this turn counts even after it is gone', () => {
+    let s = game({ p1Hand: ['Grizzly Bears', 'Lightning Bolt'], p1Board: ['Wary Farmer', 'Bristlebane Outrider', ...many(2, 'Forest'), 'Mountain'] });
+    const now = (x: GameState): string => size(x, boardCard(x, 'p1', 'Bristlebane Outrider'));
+    expect(now(s)).toBe('3/5');
+    s = cast(s, 'Grizzly Bears');
+    expect(now(s)).toBe('5/5');
+    s = cast(s, 'Lightning Bolt', [boardCard(s, 'p1', 'Grizzly Bears').id]);
+    expect([on(s, 'p1', 'Grizzly Bears'), now(s)]).toEqual([false, '5/5']);
+    expect(now(turnOf(s, 'p2'))).toBe('3/5');
+  });
+  it('Time Elemental deals its damage at end of combat, with the sacrifice', () => {
+    let s = attack(toAttack(game({ p1Board: ['Time Elemental'], p2Board: ['Grizzly Bears'] })), ['Time Elemental']);
+    expect([on(s, 'p1', 'Time Elemental'), s.players.p1.life]).toEqual([true, 20]);
+    s = until(s, (x) => x.step === 'main2');
+    expect([on(s, 'p1', 'Time Elemental'), s.players.p1.life]).toEqual([false, 15]);
+  });
+  it('"can\'t be blocked this combat" ends with that combat', () => {
+    let s = attack(toAttack(game({ p1Board: ["Yuan Shao's Infantry"], p2Board: ['Grizzly Bears'] })), ["Yuan Shao's Infantry"]);
+    s = until(s, (x) => x.step === 'main2');
+    expect([s.players.p2.life, hasKeyword(s, boardCard(s, 'p1', "Yuan Shao's Infantry"), 'unblockable')]).toEqual([18, false]);
+  });
+  it('Burn Together sacrifices the creature that dealt the damage', () => {
+    const s = game({ p1Hand: ['Callous Sell-Sword'], p1Board: ['Craw Wurm', 'Mountain'], p2Board: ['Hill Giant'] });
+    const wurm = boardCard(s, 'p1', 'Craw Wurm').id, giant = boardCard(s, 'p2', 'Hill Giant').id;
+    const a = casts(s, 'Callous Sell-Sword').find((x) => x.targets?.[0] === wurm && x.targets[1] === giant)!;
+    const done = settle(play(s, 'p1', a).state);
+    expect([on(done, 'p1', 'Craw Wurm'), on(done, 'p2', 'Hill Giant')]).toEqual([false, false]);
+  });
+  it('Blast Zone counts the counters it had', () => {
+    let s = game({ p1Board: ['Blast Zone', ...many(4, 'Mountain')], p2Board: ['Llanowar Elves', 'Grizzly Bears'] });
+    boardCard(s, 'p1', 'Blast Zone').counters = { charge: 1 };
+    const id = boardCard(s, 'p1', 'Blast Zone').id;
+    const acts = getLegalActions(s, 'p1').filter((x): x is Use => x.type === 'activateAbility' && x.permanent === id);
+    s = settle(play(s, 'p1', acts.find((x) => x.ability === 1) ?? acts.at(-1)!).state);
+    expect([on(s, 'p2', 'Llanowar Elves'), on(s, 'p2', 'Grizzly Bears')]).toEqual([false, true]);
+  });
 });

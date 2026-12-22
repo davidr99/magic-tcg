@@ -300,7 +300,8 @@ export function makeParser(subtypes) {
   const failKey = (what, text, env) => `${what}|${text}|${JSON.stringify(env)}`;
 
   /** One clause. Returns effects or null; may add targets to env. */
-  function clause(text, env) {
+  function clause(text, env) { return rules.thisCombat(text, clauseOf(text, env)); }
+  function clauseOf(text, env) {
     // "That card", or "it" after making several tokens, is what was spoken of before the tokens.
     if (env.made && env.it === 'mem' && (/\bthat card\b/.test(text) || (env.made.many && /\bit\b/.test(text) && !/\b(?:they|them|those)\b/.test(text)))) {
       env.it = env.made.it;
@@ -669,12 +670,14 @@ export function makeParser(subtypes) {
     const shared = tx.sentence(text, env);
     if (shared) return shared;
     // A duration at the end covers both halves: "A gets +1/+1 and B gains flying until end of turn" is left alone when ambiguous.
+    // "At end of combat, A and B": both halves wait.
+    const later = text.match(/^at (?:end of combat|the beginning of [^,]+), /)?.[0] ?? '';
     for (const sep of [', then ', ', and ', ' and ', ', ']) {
-      let at = text.indexOf(sep);
+      let at = text.indexOf(sep, later.length);
       while (at > 0) {
         const left = parseSentence(text.slice(0, at), env);
         if (left) env.prior = [...(env.prior ?? []), ...left];
-        const right = left && parseSentence(text.slice(at + sep.length), env);
+        const right = left && parseSentence(later + text.slice(at + sep.length), env);
         if (right) return [...left, ...right];
         restore(env, before);
         at = text.indexOf(sep, at + 1);

@@ -22,7 +22,7 @@ import { possibleAttackers } from './legal.js';
  * What a lasting effect depends on: `by` controls the source, the source is on the battlefield, is tapped (and controlled),
  * is attached to it; it is enchanted; `by` controls it; this combat phase goes on.
  */
-export interface Hold { source: string; how: HoldHow; by?: PlayerId }
+export interface Hold { source: string; how: HoldHow; by?: PlayerId; /** Which combat of the turn. */ n?: number }
 export type HoldHow = 'controlled' | 'here' | 'tapped' | 'controlledTapped' | 'attached' | 'enchanted' | 'theirs' | 'combat';
 
 export type RulesEffect =
@@ -60,7 +60,7 @@ export type RulesEffect =
   /** Blocks the attacker (default the source) this turn if able. */
   | { kind: 'mustBlockIt'; target: PermanentEffectTarget; attacker?: PermanentEffectTarget } & Side
   /** The player taps any number of matching permanents, which are then the ones spoken of. */
-  | { kind: 'tapAnyNumber'; q: QueryKind; act?: 'untap'; player?: EffectTarget; max?: number; /** Mana paid for each. */ each?: string }
+  | { kind: 'tapAnyNumber'; q: QueryKind; act?: 'untap'; player?: EffectTarget; min?: number; max?: number; /** Mana paid for each. */ each?: string }
   /** Power, toughness, or both become this until end of turn. */
   | { kind: 'doubleSize'; target: PermanentEffectTarget; what: 'power' | 'toughness' | 'both' };
 
@@ -68,6 +68,8 @@ export type RulesCond =
   /** The source hasn't dealt damage since it entered. */
   | { k: 'neverDealt' }
   | { k: 'dungeonDone' }
+  /** A permanent like this (or another one) entered under your control this turn, even if it is gone. */
+  | { k: 'cameToday'; q: string; oth?: boolean; min?: number }
   /** The source attacked during its controller's last turn. */
   | { k: 'attackedLast'; who: 'self' | 'host' }
   /** Your life total is at least this much above the starting life total. */
@@ -243,6 +245,11 @@ export function rulesCond(state: GameState, c: Cond, ctx: Partial<EffectCtx> & {
       const perm = c.who === 'self' ? me : permOrLeft(state, me?.attachedTo);
       return !!perm?.lastAttack && perm.lastAttack === state.lastTurnOf?.[perm.controller];
     }
+    case 'cameToday': {
+      const q = parseQuery(c.q as `q:${string}`);
+      const fits = (x: { id: string; card?: string }): boolean => (c.oth && x.id === ctx.sourceId ? false : q.fd || !x.card ? !x.card && (q.fd || q.t?.includes('creature')) === true && !q.st : cardInZoneMatches(state.cardDefs[x.card]!, q));
+      return (state.turnFacts?.came?.filter((x) => x.by === ctx.controller && fits(x)).length ?? 0) >= (c.min ?? 1);
+    }
     case 'dungeonDone': return !!state.players[ctx.controller].dungeonsDone;
     case 'overStartLife': return state.players[ctx.controller].life >= (state.startLife ?? 20) + c.by;
     case 'inCombat': return COMBAT.includes(state.step);
@@ -272,10 +279,10 @@ export function stillHeld(state: GameState, hold: Hold, perm: Permanent): boolea
     case 'attached': return source?.attachedTo === perm.id;
     case 'enchanted': return perm.attachments.some((id) => hasSubtype(defOf(state, id), 'Aura'));
     case 'theirs': return perm.controller === hold.by;
-    case 'combat': return COMBAT.includes(state.step);
+    case 'combat': return COMBAT.includes(state.step) && hold.n === (state.combats ?? 0);
   }
 }
-const holdFor = (ctx: EffectCtx, how: HoldHow): Hold => ({ source: ctx.sourceId ?? '', how, by: ctx.controller });
+const holdFor = (state: GameState, ctx: EffectCtx, how: HoldHow): Hold => ({ source: ctx.sourceId ?? '', how, by: ctx.controller, ...(how === 'combat' ? { n: state.combats ?? 0 } : {}) });
 
 /** Drop everything whose reason has ended. */
 export function endHeld(state: GameState, events: GameEvent[]): void {
@@ -303,7 +310,7 @@ function takeControl(state: GameState, ctx: EffectCtx, perm: Permanent, to: Play
   if (perm.controller === to) return;
   const before = perm.controller;
   if (e.how) {
-    const hold = holdFor(ctx, e.how);
+    const hold = holdFor(state, ctx, e.how);
     if (e.how !== 'enchanted' && !stillHeld(state, hold, perm)) return;
     const from = perm.controlReturnsTo ?? before;
     delete perm.controlReturnsTo;
@@ -727,14 +734,14 @@ export function applyRulesEffect(state: GameState, ctx: EffectCtx, e: Effect, ev
     }
     case 'whileHeld':
       for (const perm of targets(e.target)) {
-        const held = holdFor(ctx, e.how);
+        const held = holdFor(state, ctx, e.how);
         if (stillHeld(state, held, perm)) lasting(perm, { power: e.power ?? 0, toughness: e.toughness ?? 0, keywords: e.keywords, expires: 'permanent', held });
       }
       break;
     case 'changeWhile': {
       const stamp = nextStamp(state);
       for (const perm of targets(e.target)) {
-        const held = e.how ? holdFor(ctx, e.how) : undefined;
+        const held = e.how ? holdFor(state, ctx, e.how) : undefined;
         if (held && !stillHeld(state, held, perm)) continue;
         (perm.changes ??= []).push({ stamp, st: { ...e.change, kind: 'change', to: 'self' }, ...(held ? { held } : { stays: true }) });
         if (e.keywords?.length) lasting(perm, { keywords: e.keywords, expires: 'permanent', ...(held ? { held } : {}) });
@@ -768,7 +775,7 @@ export function applyRulesEffect(state: GameState, ctx: EffectCtx, e: Effect, ev
     case 'goad':
       for (const perm of targets(e.target)) {
         const keywords: Keyword[] = ['mustAttack', `goaded:${ctx.controller}`];
-        if (e.how) lasting(perm, { keywords, expires: 'permanent', held: holdFor(ctx, e.how) });
+        if (e.how) lasting(perm, { keywords, expires: 'permanent', held: holdFor(state, ctx, e.how) });
         else lasting(perm, { keywords, expires: 'nextTurn', by: ctx.controller });
         events.push({ type: 'goaded', player: perm.controller, permanentId: perm.id, card: defOf(state, perm.id).id });
       }
@@ -777,7 +784,7 @@ export function applyRulesEffect(state: GameState, ctx: EffectCtx, e: Effect, ev
       for (const perm of targets(e.target)) {
         if (!findPermanent(state, perm.id)) continue;
         if (e.how) {
-          const hold = holdFor(ctx, e.how);
+          const hold = holdFor(state, ctx, e.how);
           if (!stillHeld(state, hold, perm)) continue;
           perm.phasedUntil = hold;
         }
@@ -868,7 +875,7 @@ export function applyRulesEffect(state: GameState, ctx: EffectCtx, e: Effect, ev
       while (e.each && most > 0 && !canPayMana(state, p, e.each.repeat(most))) most--;
       if (!most) break;
       requestChoice(state, events, {
-        player: p, kind: 'cards', purpose: 'tapAny', zone: 'battlefield', prompt: `Choose ${most < ids.length ? `up to ${most}` : 'any number of'} permanents to ${e.act ?? 'tap'}${e.each ? ` (${e.each} each)` : ''}`, candidates: refs(state, ids), min: 0, max: most,
+        player: p, kind: 'cards', purpose: 'tapAny', zone: 'battlefield', prompt: `Choose ${most < ids.length ? `up to ${most}` : 'any number of'} permanents to ${e.act ?? 'tap'}${e.each ? ` (${e.each} each)` : ''}`, candidates: refs(state, ids), min: Math.min(e.min ?? 0, most), max: most,
         resume: { effect: { kind: 'rulesPick', player: p, op: 'tapAny', ...(e.act ? { act: e.act } : {}), ...(e.each ? { each: e.each } : {}) }, ctx, remaining: run.remaining, after: run.after },
       });
       break;

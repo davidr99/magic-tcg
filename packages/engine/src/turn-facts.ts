@@ -1,4 +1,5 @@
 // What happened this turn, counted from the events, and which events happened at the same time.
+import { findPermanent } from './core.js';
 import type { CardDef, GameEvent, GameState, PlayerId, TurnFact } from './types.js';
 
 /** Event-list positions where a new moment starts: events with no boundary between them are simultaneous. */
@@ -84,6 +85,7 @@ export function noteFacts(state: GameState, events: GameEvent[]): void {
         if (!def) break;
         const types = def.cardTypes;
         bump(state, 'in', e.player);
+        ((state.turnFacts ??= {}).came ??= []).push({ id: e.permanentId, by: e.player, ...(findPermanent(state, e.permanentId)?.perm.faceDown ? {} : { card: e.card }) });
         if (types.includes('creature')) bump(state, 'inCreature', e.player);
         if (types.includes('artifact')) bump(state, 'inArtifact', e.player);
         if (types.includes('enchantment')) bump(state, 'inEnchantment', e.player);

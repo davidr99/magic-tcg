@@ -60,7 +60,7 @@ export function makeRules(h) {
     [/ that's attacking or blocking$/, () => ({ or: [{ atk: true }, { blk: true }] })],
     [/ with flanking$/, () => ({ k: 'flanking' })], [/ with banding$/, () => ({ k: 'banding' })], [/ with phasing$/, () => ({ k: 'phasing' })],
     [/ with equal or lesser mana value$/, () => (cur?.targets?.length === 1 ? { rel: [{ is: 'mvUpTo', to: '@chosen0' }] } : null)],
-    [/ (?:that's |that are )?attacking (?:one of )?your opponents?$/, () => ({ atk: true, ctl: 'you' })],
+    [/ (?:that's |that are )?attacking (?:one of )?your opponents?$/, () => ({ atk: true, ctl: 'you', atPl: true })],
     [/ (?:that's |that are )?attacking alone$/, () => ({ solo: true })],
     [/ that (?:isn't|aren't) enchanted$/, () => ({ ench: false })],
     [/ blocking (?:or blocked by )?(~|it|that creature) this turn$/, () => null],
@@ -229,7 +229,10 @@ export function makeRules(h) {
       const ahead = (a, b) => ({ k: 'more', a: amt(a), b: amt(b) });
       return not({ k: 'and', all: [not(ahead('you', 'opp')), not(ahead('opp', 'you'))] });
     }
-    if ((m = s.match(/^(?:it|enchanted creature)(?:'s| is) suspected$/)) && !free) return { k: 'host', q: query({ susp: true }) };
+    if ((m = s.match(/^(?:it|enchanted creature)(?:'s| is) suspected$/)) && !free) {
+      if (s.startsWith('e') || (env?.it ?? 'attachedTo') === 'attachedTo') return onAura ? { k: 'host', q: query({ susp: true }) } : null;
+      return /^(?:chosen\d|subject|self)$/.test(env.it) && env.itKind === 'perm' ? { k: 'is', of: env.it, q: query({ susp: true }) } : null;
+    }
     if (/^you control a land of each basic land type and a creature of each color$/.test(s)) return { k: 'and', all: [...['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'].map((x) => cnt({ t: ['land'], st: [x], ctl: 'you' }, 1)), ...['W', 'U', 'B', 'R', 'G'].map((x) => cnt({ ...C, c: [x], ctl: 'you' }, 1))] };
     if (/^you control each creature on the battlefield with the greatest power$/.test(s)) return { k: 'and', all: [cnt({ ...C }, 1), cnt({ ...C, extreme: 'mostPower', own2: undefined, not: { ctl: 'you' } }, undefined, 0)] };
     if (/^(?:that player|enchanted player) is the monarch$/.test(s) && free) return { k: 'isMonarch', who: 'host' };
@@ -247,7 +250,8 @@ export function makeRules(h) {
     if (/^(?:defending player|an opponent) is the monarch$/.test(s)) return { k: 'isMonarch', who: 'opp' };
     if ((m = s.match(new RegExp(`^(another|an?|${N} or more)(?: other)? (.+?) (?:entered|had entered) (?:the battlefield )?under your control this turn$`))) || (m = s.match(/^you had (another) (.+?) enter (?:the battlefield )?under your control this turn$/))) {
       const q = h.noun(m.at(-1));
-      return q ? cnt({ ...q, ctl: 'you', fresh: true, ...(m[1] === 'another' || / other /.test(s) ? { oth: true } : {}) }, m[2] && m.length > 3 ? num(m[2]) : 1) : null;
+      const min = m[2] && m.length > 3 ? num(m[2]) : 1;
+      return q && Object.keys(q).every((k) => ['t', 'st', 'fd', 'sup'].includes(k)) ? { k: 'cameToday', q: query(q), ...(m[1] === 'another' || / other /.test(s) ? { oth: true } : {}), ...(min > 1 ? { min } : {}) } : null;
     }
     if ((m = s.match(/^no opponent controls (?:an? )?(.+)$/))) { const q = h.noun(m[1]); return q && !q.ctl ? cnt({ ...q, ctl: 'opp' }, undefined, 0) : null; }
     if ((m = s.match(/^you control more (.+?) than attacking player$/))) { const q = h.noun(m[1]); return q ? { k: 'more', a: { n: 'count', q: query({ ...q, ctl: 'you' }) }, b: { n: 'count', q: query({ ...q, ctl: 'opp' }) } } : null; }
@@ -685,7 +689,12 @@ export function makeRules(h) {
     if ((m = s.match(/^choose ((?:another |up to one (?:other )?)?target .+)$/)) && !/ and |opponent|player/.test(m[1])) { const o = perms(m[1], env); return o ? [{ kind: 'noop' }] : back(); }
     if ((m = s.match(/^(?:enchanted|equipped) creature fights (.+)$/)) && env.permanent) { const o = perms(m[1], env); return /^chosen[01]$/.test(o ?? '') ? [{ kind: 'fight', a: 'attachedTo', b: o }] : back(); }
     // Only what you control can be sacrificed by you.
-    if ((m = s.match(/^sacrifice (it|that (?:creature|artifact|permanent|land))$/)) && /^chosen\d$|^subject$/.test(env.it ?? '') && env.itKind === 'perm') return [{ kind: 'edict', player: 'you', q: query({ rel: [{ is: 'is', to: `@${env.it}` }] }), count: 1 }];
+    if ((m = s.match(/^sacrifice (it|that (?:creature|artifact|permanent|land))$/)) && /^chosen\d$|^subject$/.test(env.it ?? '') && env.itKind === 'perm') {
+      const isMine = (i) => /"ctl":"you"/.test(env.targets[i] ?? '');
+      // "Target creature you control deals damage to any other target. Then sacrifice it."
+      const at = /^chosen/.test(env.it) && !isMine(env.it[6]) ? env.targets.findIndex((_, i) => isMine(i)) : -1;
+      return [{ kind: 'edict', player: 'you', q: query({ rel: [{ is: 'is', to: `@${at >= 0 ? `chosen${at}` : env.it}` }] }), count: 1 }];
+    }
     if ((m = s.match(/^that player sacrifices that creature$/)) && env.it === 'attachedTo') return [{ kind: 'sacrifice', target: 'attachedTo' }];
     // Sizes and abilities in either order.
     if ((m = s.replace(/^until end of turn, (.+)$/, '$1 until end of turn').match(/^(.+?) until end of turn(.*)$/))) {
@@ -841,7 +850,7 @@ export function makeRules(h) {
     if ((m = s.match(/^double (.+?)'s (power|toughness|power and toughness) until end of turn$/))) { const o = perms(m[1], env); return o ? [{ kind: 'doubleSize', target: o, what: m[2].length > 9 ? 'both' : m[2] }] : back(); }
     if ((m = s.match(/^remove (.+?) from combat$/))) { const o = perms(m[1], env); return o ? [{ kind: 'removeFromCombat', target: o }] : back(); }
     if ((m = s.match(/^(untap|tap) any number of (.+)$/)) && !/target/.test(m[2])) { const q = h.noun(m[2].replace(/ you control$/, '')); return q && !q.ctl ? [{ kind: 'tapAnyNumber', q: query({ ...q, tap: undefined, ctl: 'you' }), ...(m[1] === 'untap' ? { act: 'untap' } : {}) }] : back(); }
-    if ((m = s.match(/^(that player|target player|target opponent) untaps (an?|up to \w+) (.+?) they control$/))) { const p = who(m[1]); const q = p && h.noun(m[3]); return q ? [{ kind: 'tapAnyNumber', act: 'untap', player: p, q: query(q), max: num(m[2].replace('up to ', '')) }] : back(); }
+    if ((m = s.match(/^(that player|target player|target opponent) untaps (an?|up to \w+) (.+?) they control$/))) { const p = who(m[1]); const q = p && h.noun(m[3]); return q ? [{ kind: 'tapAnyNumber', act: 'untap', player: p, q: query(q), ...(/^an?$/.test(m[2]) ? { min: 1 } : {}), max: num(m[2].replace('up to ', '')) }] : back(); }
     if ((m = s.match(/^that player may choose any number of tapped (.+?) they control and pay (\{\w+\}) for each creature chosen this way\. if the player does, untap those creatures$/))) { const p = who('that player'); const q = p && h.noun(m[1]); return q ? [{ kind: 'tapAnyNumber', act: 'untap', player: p, q: query(q), each: m[2].toUpperCase() }] : back(); }
     if ((m = s.match(/^(target player) untaps all (.+?) they control$/))) { const p = who(m[1]); at(env); const q = p && h.noun(`${m[2]} that player controls`); return q ? [{ kind: 'untap', target: query(q) }] : back(); }
     // --- fighting and sacrifices by the host --------------------------------------------------------
@@ -910,7 +919,9 @@ export function makeRules(h) {
       const o = perms(m[1], env);
       const mine = o && (o === 'self' || (/^chosen(\d)$/.test(o) && /"ctl":"you"/.test(env.targets[Number(o[6])])));
       const theirs = o && /^chosen\d$/.test(o) && /"ctl":"opp"/.test(env.targets[Number(o[6])]);
-      return (/ the opponent /.test(s) ? o : theirs) && (mine || theirs || / the opponent /.test(s)) ? pump(o, ['mustAttack', 'attacksPlayer']) : back();
+      return (/ the opponent /.test(s) ? o : theirs) && (mine || theirs || / the opponent /.test(s)) ? (/^chosen\d$/.test(o) && !mine && !theirs
+        // Only your own creatures can attack that opponent.
+        ? [{ kind: 'cond', if: { k: 'is', of: o, q: query({ ctl: 'you' }) }, effects: pump(o, ['mustAttack', 'attacksPlayer']) }] : pump(o, ['mustAttack', 'attacksPlayer'])) : back();
     }
     // Players for a while.
     if ((m = s.match(/^(?:(until end of turn|until (?:the beginning of )?your next turn), )?you gain (hexproof|shroud|protection from .+?)(?: (until end of turn|until your next turn))?$/)) && (m[1] || m[3])) {
@@ -1173,6 +1184,11 @@ export function makeRules(h) {
    * "Whenever a creature enters, destroy all other creatures that share a colour with it", "whenever enchanted creature attacks,
    * each other attacking creature...": other than the creature the event is about, not other than the card itself.
    */
+  /** "... this combat" ends with the combat, not with the turn. */
+  function thisCombat(text, effects) {
+    if (!effects || !/ this combat(?: if able)?$/.test(text) || /attacked this combat$/.test(text)) return effects;
+    return effects.map((e) => (e.kind === 'pump' && !e.duration && !e.per && !Object.keys(e).some((k) => !['kind', 'target', 'power', 'toughness', 'keywords'].includes(k)) ? { ...e, kind: 'whileHeld', how: 'combat' } : e));
+  }
   function others(def) {
     const change = (x, all) => {
       if (Array.isArray(x)) return x.map((y) => change(y, all));
@@ -1201,7 +1217,7 @@ export function makeRules(h) {
       .replace(/^until end of turn, gain control of (target .+?) and it gains haste\. untap and goad that creature/, 'gain control of $1 until end of turn. untap that creature. it gains haste until end of turn. goad that creature')
       .replace(/^(when enchanted creature becomes tapped)/, '$1').replace(/^whenever ~ blocks a creature, tap that creature\. that creature doesn't untap/, "whenever ~ blocks a creature, tap that creature. it doesn't untap")
       .replace(/\bdestroy the creature with the least power\. it can't be regenerated\. if two or more creatures are tied for least power, you choose one of them/, 'destroy the creature with the least power');
-    if ((m = l.match(/^(whenever (?:one or more|two or more|three or more) .+? attack one of your opponents(?: or a planeswalker they control)?), those creatures (get|gain) (.+)$/))) l = `${m[1]}, attacking creatures you control ${m[2]} ${m[3]}`;
+    if ((m = l.match(/^(whenever (?:one or more|two or more|three or more) .+? attack one of your opponents(?: or a planeswalker they control)?), those creatures (get|gain) (.+)$/))) l = `${m[1]}, ${/ or a planeswalker they control/.test(m[1]) ? 'attacking creatures you control' : 'creatures attacking your opponents'} ${m[2]} ${m[3]}`;
     // There is one opponent.
     if ((m = l.match(/^(.*?)for each opponent, (.*?\btarget (?:.+?)) that player controls\b(.*)$/)) && !/when you do/.test(l)) l = `${m[1]}${m[2]} an opponent controls${third(m[3])}`;
     l = l.replace(/\bthe player to your (?:left|right)\b/g, 'an opponent').replace(/\bif your team controls another\b/g, 'if you control another').replace(/\bchoose an opponent at random\. ~ attacks that player this combat if able/, '~ attacks the opponent this combat if able')
@@ -1242,5 +1258,5 @@ export function makeRules(h) {
     return [l];
   }
 
-  return { at, noun, cost, grant, keyword, condition, restriction, verbs, rule, line, enchant, event, clause, follow, effects, prepare, others, plainText };
+  return { at, noun, cost, grant, keyword, condition, restriction, verbs, rule, line, enchant, event, clause, follow, effects, prepare, others, thisCombat, plainText };
 }
