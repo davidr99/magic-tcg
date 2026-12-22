@@ -659,7 +659,7 @@ function taken(state: GameState, ctx: EffectCtx, e: Extract<ZoneEffect, { kind: 
 // ---------------------------------------------------------------------------
 
 function freeWays(state: GameState, player: PlayerId, id: string, modes: number[] | undefined): string[][] {
-  return variantTargets(state, player, defOf(state, id), modes ? { modes } : {});
+  return variantTargets(state, player, defOf(state, id), { ...(modes ? { modes } : {}), x: 0 });
 }
 
 export function canCastFree(state: GameState, player: PlayerId, id: string): boolean {

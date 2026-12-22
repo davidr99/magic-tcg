@@ -633,7 +633,6 @@ export type R2Effect =
   | { kind: 'lookFaceDown'; target?: PermanentEffectTarget }
   | { kind: 'newTargets'; target: 'chosen0' | 'subject'; must?: boolean }
   /** Copy an activated or triggered ability on the stack; you may choose new targets for the copy. */
-  | { kind: 'copyAbility'; target: 'chosen0' | 'subject' }
   /** For each permanent you control with a time counter and each suspended card you own, add or remove one. */
   | { kind: 'timeTravel'; ids?: string[] }
   /** Turn a permanent face up or face down. */

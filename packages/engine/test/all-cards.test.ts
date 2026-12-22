@@ -197,7 +197,10 @@ function testCast(def: CardDef): void {
   const isPermanent = def.cardTypes.includes('creature') || def.cardTypes.includes('artifact') || def.cardTypes.includes('enchantment');
   if (isPermanent) {
     const onBoard = s.players.p1.battlefield.some((p) => p.id === handId);
-    const zeroToughnessCreature = def.cardTypes.includes('creature') && (def.toughness ?? 1) <= 0;
+    // "It becomes your choice of a 3/3 creature, ...": it has a size from the start.
+    const shaped = def.choose?.some((c) => c.c === 'word' && c.list.every((x) => /^\d+\/[1-9]/.test(x)));
+    if (shaped && !onBoard) throw new Error('did not take any of its shapes');
+    const zeroToughnessCreature = !shaped && def.cardTypes.includes('creature') && (def.toughness ?? 1) <= 0;
     // A size worked out from the game (domain, life, cards in hand) decides for itself whether the creature survives.
     const own = s.players.p1.battlefield.find((p) => p.id === handId);
     if (def.cardTypes.includes('creature') && /"per":/.test(JSON.stringify(def.static ?? null))) {
@@ -215,12 +218,16 @@ function testCast(def: CardDef): void {
   } else {
     // "Exile this spell", "shuffle this spell into your library", "return this spell to your hand".
     const own = (def.spellEffects ?? []).find((e) => e.kind === 'place' && e.what === 'card');
-    const zone = own?.kind === 'place' && (own.to === 'exile' || own.to === 'library' || own.to === 'hand') ? own.to : 'graveyard';
+    // Ending the turn exiles everything on the stack, and paradigm the first spell of its name.
+    const ends = JSON.stringify(def.spellEffects ?? []).match(/"kind":"(?:endTurn|paradigm)"/);
+    const zone = ends ? 'exile' : own?.kind === 'place' && (own.to === 'exile' || own.to === 'library' || own.to === 'hand') ? own.to : 'graveyard';
     // Back in the hand it may be the card its own random discard hits (Hanabi Blast).
     const discarded = zone === 'hand' && /"discard"/.test(JSON.stringify(def.spellEffects)) && s.players.p1.graveyard.includes(handId);
     // "If you win the flip, return this spell to its owner's hand."
     const returned = (def.spellEffects ?? []).some((e) => e.kind === 'cond' && e.effects.some((x) => x.kind === 'place' && x.what === 'card' && x.to === 'hand')) && s.players.p1.hand.includes(handId);
-    if (!s.players.p1[zone].includes(handId) && !discarded && !returned) throw new Error(`instant/sorcery did not go to the ${zone} after resolving`);
+    // "If return gets more votes, ... then you exile this card."
+    const exiled = (def.spellEffects ?? []).some((e) => e.kind === 'cond' && e.effects.some((x) => x.kind === 'place' && x.what === 'card' && x.to === 'exile')) && s.players.p1.exile.includes(handId);
+    if (!s.players.p1[zone].includes(handId) && !discarded && !returned && !exiled) throw new Error(`instant/sorcery did not go to the ${zone} after resolving`);
   }
 }
 

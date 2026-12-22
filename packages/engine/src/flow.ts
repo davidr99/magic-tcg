@@ -19,7 +19,7 @@ import { advanceSagas, leaveStack, passDayAndNight, sacrificeFinishedSagas } fro
 import { caresAbout, collectTriggers, flushTriggers, hasUpkeepTriggers } from './triggers.js';
 import { applyLegendRule, endUntilNextTurn, isWalker } from './walkers.js';
 import { bump, markMoment } from './turn-facts.js';
-import { bindX, dredgeDraws, emptyPools, phasingStep } from './r2-amounts.js';
+import { bindX, moreEntering, dredgeDraws, emptyPools, phasingStep } from './r2-amounts.js';
 
 function emit(events: GameEvent[], e: GameEvent): void {
   events.push(e);
@@ -353,6 +353,8 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
       putCardOntoBattlefield(state, item.card, item.controller, enter);
       emit(events, { type: 'spellResolved', player: item.controller, card: def.id });
       if (def.etb?.length && !fizzled) {
+        const here = findPermanent(state, item.card)?.perm;
+        if (here) moreEntering(state, here, def);
         runEffects(state, { controller: item.controller, sourceId: item.card, stackItemId: item.id, targets, ...how }, def.etb, 'finishResolution', events, 'spell');
       }
       return;

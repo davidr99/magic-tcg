@@ -625,7 +625,8 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       if (typeof action.card !== 'string') throw new ActionError('Missing spell card');
       const why = castBlockReason(state, player, action.card, true);
       if (why) throw new ActionError(why);
-      const def = faceDef(baseDefOf(state, action.card), action.face);
+      // Cards that may be spliced onto it are only known to its definition in hand.
+      const def = faceDef(action.extra?.some((x) => x.startsWith('Splice ')) ? defOf(state, action.card) : baseDefOf(state, action.card), action.face);
       if (castsSpecially(def)) {
         if (!castByWay(state, player, action, (v) => variantTargets(state, player, def, v), events)) return;
         triggerSpellCast(state, player, defOf(state, state.stack.at(-1)?.card ?? action.card), events);
@@ -636,7 +637,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       }
       const variant = castVariants(state, player, action.card).find((v) => (v.face ?? 0) === (action.face ?? 0) && v.x === action.x && !!v.kicked === !!action.kicked && !!v.flashback === !!action.flashback && sameModes(v.modes, action.modes));
       if (!variant) throw new ActionError('This spell cannot be cast that way');
-      const combos = variantTargets(state, player, def, { modes: variant.modes });
+      const combos = variantTargets(state, player, def, { modes: variant.modes, x: variant.x });
       const targets = action.targets ?? [];
       if (!combos.some((c) => sameTargets(c, targets))) {
         throw new ActionError(combos.length === 1 && combos[0]!.length === 0 ? 'This spell takes no targets' : 'Invalid or missing targets for this spell');

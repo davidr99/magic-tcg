@@ -4,7 +4,7 @@
 import type {
   AfterEffect, CardDef, CastExtra, ChoiceEffect, Color2, Cond, StackItem, Effect, EffectCtx, EntryChoice, GameEvent, GameState, ManaColor, Permanent, PlayerId, Query, RuleStatic, R2Effect, R2Op, TargetKind, TriggerDef, TriggerEvent,
 } from './types.js';
-import { checkCond, defOf, effectivePower, effectiveToughness, evalAmt, findPermanent, hasKeyword, isQuery, keywordsOf, permMatchesKind, opponentOf, parseQuery, permMatches, permsMatching, sumStatic } from './core.js';
+import { checkCond, defOf, effectivePower, effectiveToughness, evalAmt, findPermanent, hasKeyword, isQuery, keywordsOf, permMatchesKind, opponentOf, parseQuery, permMatches, permsMatching, sumStatic, valueOf } from './core.js';
 import { objectId, putCounters } from './amounts.js';
 import { FACE_DOWN, turnFaceUp } from './castways.js';
 import {
@@ -22,7 +22,7 @@ export const R2_EFFECTS = [
   'playMem', 'repeat', 'lifeBecomes', 'growOwn', 'attachTo', 'countUse', 'turnOver', 'chooseNumber',
   'exploit', 'keywordDone', 'gainHonor', 'pairUp', 'enlistTap', 'suspect', 'earthbend', 'empowerJace', 'combatMana', 'watchFor', 'airbend', 'phaseOut', 'dredgeDraw', 'endTurn', 'sacrificeAnyNumber',
   'chooseFromSide', 'keepSome',
-  'asIf', 'setMe', 'encode', 'paradigm', 'castCopyOf', 'dropCopy', 'lookFaceDown', 'newTargets', 'copyAbility', 'timeTravel',
+  'asIf', 'setMe', 'encode', 'paradigm', 'castCopyOf', 'dropCopy', 'lookFaceDown', 'newTargets', 'timeTravel',
 ] as const;
 export const isR2Effect = (e: Effect): e is R2Effect => (R2_EFFECTS as readonly string[]).includes(e.kind);
 
@@ -45,13 +45,13 @@ export function partnerOf(state: GameState, perm: Permanent): Permanent | undefi
   return other && other.paired === perm.id && other.controller === perm.controller && isCreature(state, other) && isCreature(state, perm) ? other : undefined;
 }
 
-const readValue = (state: GameState, x: Permanent, of: 'power' | 'toughness' | 'mv'): number => (of === 'power' ? effectivePower(state, x) : of === 'toughness' ? effectiveToughness(state, x) : defOf(state, x.id).manaValue);
+const readValue = (state: GameState, x: Permanent, of: 'power' | 'toughness' | 'mv', printed = false): number => valueOf(state, x, of, printed);
 
 /** Fields of a query this file adds. */
 export function r2PermMatch(state: GameState, perm: Permanent, q: Query, player: PlayerId, sourceId: string | undefined, printed: boolean): boolean {
   if (q.any && !q.any.some((x) => permMatches(state, perm, x, player, sourceId, printed))) return false;
   if (q.sizemin !== undefined || q.sizemax !== undefined) {
-    const n = effectivePower(state, perm) + effectiveToughness(state, perm);
+    const n = readValue(state, perm, 'power', printed) + readValue(state, perm, 'toughness', printed);
     if (n < (q.sizemin ?? -Infinity) || n > (q.sizemax ?? Infinity)) return false;
   }
   if (q.kin) {
@@ -62,20 +62,20 @@ export function r2PermMatch(state: GameState, perm: Permanent, q: Query, player:
   if (q.nid?.includes(perm.id)) return false;
   if (q.hostq) { const host = perm.attachedTo ? findPermanent(state, perm.attachedTo)?.perm : undefined; if (!host || !permMatches(state, host, q.hostq, player, sourceId, printed)) return false; }
   if (q.lim) for (const l of q.lim) {
-    const n = evalAmt(state, l.a, { controller: player, ...(sourceId ? { sourceId } : {}) }, printed), v = readValue(state, perm, l.of);
+    const n = evalAmt(state, l.a, { controller: player, ...(sourceId ? { sourceId } : {}) }, printed), v = readValue(state, perm, l.of, printed);
     if ((l.cmp !== 'min' && v > n) || (l.cmp !== 'max' && v < n)) return false;
   }
   if (q.tox && !(defOf(state, perm.id).toxic ?? 0)) return false;
   if (q.dealt && !state.turnFacts?.dealers?.includes(perm.id)) return false;
   if (q.allc !== undefined && (defOf(state, perm.id).colors.length === 5) !== q.allc) return false;
-  if (q.uneven && effectivePower(state, perm) === effectiveToughness(state, perm)) return false;
-  if (q.tough && effectiveToughness(state, perm) <= effectivePower(state, perm)) return false;
+  if (q.uneven && readValue(state, perm, 'power', printed) === readValue(state, perm, 'toughness', printed)) return false;
+  if (q.tough && readValue(state, perm, 'toughness', printed) <= readValue(state, perm, 'power', printed)) return false;
   if (q.bpow !== undefined && (defOf(state, perm.id).power ?? 0) !== q.bpow) return false;
   if (q.byme && !(sourceId && state.turnFacts?.hurtBy?.[perm.id]?.includes(sourceId))) return false;
   if (q.peak) {
     const { peak, ...rest } = q;
-    const all = PLAYERS.flatMap((p) => state.players[p].battlefield).filter((x) => permMatches(state, x, rest, player, sourceId, printed)).map((x) => readValue(state, x, peak.of));
-    if (readValue(state, perm, peak.of) !== (peak.how === 'max' ? Math.max(...all) : Math.min(...all))) return false;
+    const all = PLAYERS.flatMap((p) => state.players[p].battlefield).filter((x) => permMatches(state, x, rest, player, sourceId, printed)).map((x) => readValue(state, x, peak.of, printed));
+    if (readValue(state, perm, peak.of, printed) !== (peak.how === 'max' ? Math.max(...all) : Math.min(...all))) return false;
   }
   if (q.susp && !perm.marks?.suspected) return false;
   if (q.pair) {
@@ -310,15 +310,10 @@ export function runR2Effect(state: GameState, ctx: EffectCtx, e: R2Effect, remai
       state.players[me].exile.push(id);
       return [{ kind: 'castNow', id, cost: '' }, { kind: 'dropCopy', id }];
     }
-    case 'newTargets': case 'copyAbility': {
+    case 'newTargets': {
       const id = e.target === 'subject' ? ctx.subject : ctx.targets[0];
       const item = state.stack.find((x) => x.id === id);
-      if (!item) return [];
-      if (e.kind === 'newTargets') return item.targets.length ? [{ kind: 'retarget', item: item.id, slot: 0, by: me, ...(e.must ? { must: true } : {}) }] : [];
-      if (item.kind === 'spell') return [];
-      const copy: StackItem = { ...(JSON.parse(JSON.stringify(item)) as StackItem), id: `s${state.nextStackId++}`, controller: me };
-      state.stack.push(copy);
-      return copy.targets.length ? [{ kind: 'retarget', item: copy.id, slot: 0, by: me }] : [];
+      return item?.targets.length ? [{ kind: 'retarget', item: item.id, slot: 0, by: me, ...(e.must ? { must: true } : {}) }] : [];
     }
     case 'lookFaceDown':
       for (const perm of e.target ? targets(e.target) : []) if (perm.faceDown && !perm.seenBy?.includes(me)) (perm.seenBy ??= []).push(me);
@@ -690,6 +685,13 @@ export function extraTimes(state: GameState, source: Permanent, on: TriggerEvent
     n += st.n ?? 1;
   }
   return n;
+}
+
+/** Simple "when this enters" abilities run as the permanent enters; the additional times are triggers of their own. */
+export function moreEntering(state: GameState, perm: Permanent, def: CardDef): void {
+  for (let n = extraTimes(state, perm, 'enters', perm.id); n > 0; n--) (state.triggerQueue ??= []).push({
+    controller: perm.controller, source: perm.id, text: `${def.name} enters`, targets: (def.targets ?? []).map((t) => t.kind), chosen: [], effects: def.etb!, subject: perm.id,
+  });
 }
 
 /** The first card a player draws each turn may have miracle. Called as cards are drawn. */

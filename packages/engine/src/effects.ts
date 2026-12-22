@@ -1,5 +1,5 @@
 // Effect interpreter, pending choices, state-based actions and shared mutations.
-import { damageStays, bindLimits, manaSwaps, swapMana, keywordEvent, topOnly, answerR2Choice, dredgeDraws, isR2Effect, noteFirstDraw, r2StateChecks, runR2Effect } from './r2-amounts.js';
+import { damageStays, moreEntering, bindLimits, manaSwaps, swapMana, keywordEvent, topOnly, answerR2Choice, dredgeDraws, isR2Effect, noteFirstDraw, r2StateChecks, runR2Effect } from './r2-amounts.js';
 import { answerWayChoice, discardCard, entered, isWayEffect, noteHit, restoreCard, runWayEffect, unattachedReturns } from './castways.js';
 import type {
   Action, AfterEffect, Amt, CardDef, CardRef, Color, Color2, DamageKind, DelayedAt, Effect, EffectCtx, EffectTarget, GameEvent,
@@ -356,6 +356,7 @@ export function putCardOntoBattlefield(
   finishEntering(state, perm, events);
   if (def.cardTypes.includes('land') && opts.runEtb !== false) triggerLandfall(state, controller, perm.id, events);
   if (opts.runEtb !== false && def.etb?.length && !state.pending) {
+    moreEntering(state, perm, def);
     runEffects(state, { controller, sourceId: perm.id, targets: [] }, def.etb, 'none', events);
   }
   return perm;

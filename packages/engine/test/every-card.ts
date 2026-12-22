@@ -31,8 +31,17 @@ function board(s: GameState, p: PlayerId, def: CardDef, extra: Partial<Permanent
 }
 
 let made = 0;
+/** The kinds of things a query with alternatives asks for: `both` are the subtypes something needs all of. */
+type Form = Query & { both?: string[] };
+function forms(q: Query): Form[] {
+  if (!q.any?.length) return [q];
+  const { any, ...rest } = q;
+  return any.map((x) => ({ ...rest, ...x, ...(rest.st && x.st ? { both: [rest.st[0]!, x.st[0]!] } : {}) }));
+}
+
 /** A made-up card that matches a query. */
-function matching(q: Query): CardDef {
+function matching(asked: Form): CardDef {
+  const q = forms(asked)[0]!;
   const spellish = q.z === 'stack';
   const sub = q.st ?? [];
   const guess = sub.some((x) => ['Aura', 'Shrine'].includes(x)) ? 'enchantment' : sub.some((x) => ['Equipment', 'Treasure', 'Clue', 'Food', 'Blood', 'Vehicle'].includes(x)) ? 'artifact'
@@ -43,13 +52,14 @@ function matching(q: Query): CardDef {
   let cardTypes = types.length ? types : q.nt?.includes('creature') ? (['artifact', 'enchantment', 'instant'] as const).filter((t) => !q.nt!.includes(t)).slice(0, 1) : [guess as 'creature'];
   if (q.mc && cardTypes.length === 0) cardTypes = ['creature'];
   const colors = q.cl ? [] : q.mc ? (['G', 'W'] as const).slice() : q.c ? [q.c[0]!] : q.nc ? (['G', 'W', 'R', 'U', 'B'] as const).filter((c) => !q.nc!.includes(c)).slice(0, 1) : (['G'] as const).slice();
-  const mv = q.mvmin ?? Math.min(q.mvmax ?? 2, 2);
-  const power = q.pmin ?? Math.min(q.pmax ?? 2, 2);
+  const mv = q.mvmin ?? Math.min(q.mvmax ?? 2, q.lim ? 0 : 2);
+  const power = q.pmin ?? Math.min(q.pmax ?? 2, q.lim ? 0 : 2);
   const toughness = q.tmin ?? Math.min(q.tmax ?? 3, 3);
   return {
     id: `t${made++}`, name: q.name?.[0] ?? q.nm ?? 'Test Object', manaCost: mv ? `{${mv}}` : '{0}', manaValue: mv, colors: [...colors], typeLine: 'Test', cardTypes: [...cardTypes], supertypes: q.sup ?? (q.hist ? ['legendary'] : []),
-    subtypes: q.st ? [q.st[0]!] : [], keywords: q.k ? [q.k] : [], oracleText: '', power, toughness, ...(cardTypes.includes('planeswalker') ? { loyalty: 5 } : {}),
+    subtypes: q.both ?? (q.st ? [q.st[0]!] : q.tie === 'type' ? ['Bear'] : []), ...(q.tox ? { toxic: 1 } : {}), keywords: q.k ? [q.k] : [], oracleText: '', power, toughness, ...(cardTypes.includes('planeswalker') ? { loyalty: 5 } : {}),
     ...(spellish && !cardTypes.includes('creature') ? { spellEffects: [{ kind: 'gainLife', player: 'you', amount: 1 }] } : {}),
+    ...(spellish && q.solo ? { cardTypes: ['sorcery'], targets: [{ for: 'spell', kind: 'player' }], spellEffects: [{ kind: 'gainLife', player: 'chosen0', amount: 1 }] } : {}),
   } as CardDef;
 }
 
@@ -90,7 +100,7 @@ export function world(def: CardDef): GameState {
     s.cardDefs[VANILLA[0]!.id] ??= VANILLA[0]!;
     void id;
   }
-  for (const q of queriesOf(def)) {
+  for (const q of queriesOf(def).flatMap(forms)) {
     for (const p of ['p1', 'p2'] as const) for (let i = 0; i < 3; i++) {
       const m = matching(q);
       if (q.z === 'gy') s.players[p].graveyard.push(put(s, m));
@@ -98,6 +108,11 @@ export function world(def: CardDef): GameState {
         const id = board(s, p, m, { tapped: q.tap === true, plus1Counters: q.ctr || q.cn === '+1' || q.cn === 'any' || q.anyctr || q.mod ? 2 : q.cn === '-1' ? -1 : 0, ...(q.cn && !/^[+-]1$|^any$/.test(q.cn) ? { counters: { [q.cn]: 2 } } : {}), ...(q.raided ? { attackedTurn: s.turn } : {}), ...(q.fresh === false ? { enteredTurn: s.turn - 2 } : {}), ...(q.tok ? { isToken: true } : {}) });
         // "That was dealt damage this turn".
         if (q.hurt) ((s.turnFacts ??= {}).hurtBy ??= {})[id] = [id];
+        // "That dealt damage this turn", "suspected".
+        if (q.dealt) ((s.turnFacts ??= {}).dealers ??= []).push(id);
+        if (q.susp) findOn(s, id).marks = { suspected: 1 };
+        // "Attached to a creature".
+        if (q.hostq) { const host = board(s, p, matching(q.hostq)); findOn(s, id).attachedTo = host; findOn(s, host).attachments.push(id); }
       }
     }
     // Something enchanted or equipped.
@@ -126,6 +141,8 @@ export function world(def: CardDef): GameState {
   }
   return s;
 }
+
+const findOn = (s: GameState, id: string): Permanent => [...s.players.p1.battlefield, ...s.players.p2.battlefield].find((x) => x.id === id)!;
 
 function apply(s: GameState, p: PlayerId, action: Action): GameState {
   const r = applyAction(s, p, action);
@@ -176,15 +193,23 @@ function wake(s: GameState): GameState {
 
 const isSpell = (def: CardDef): boolean => def.cardTypes.some((t) => t === 'instant' || t === 'sorcery');
 
-function setTurn(s: GameState, def: CardDef, wantsStack: boolean): GameState {
+function setTurn(s: GameState, def: CardDef, wantsStack: boolean, part?: object): GameState {
   if (!wantsStack) return s;
   // Give a counterspell something to counter: the opponent casts a matching spell on their own turn.
-  const q = queriesOf(def).find((x) => x.z === 'stack');
+  const q = [...(part ? queriesOf(part as CardDef) : []), ...queriesOf(def)].find((x) => x.z === 'stack');
   // (Or we do, when it has to be our own.)
   const caster: PlayerId = q?.ctl === 'you' ? 'p1' : 'p2';
   s.activePlayer = caster;
   s.priority = caster;
   s.combat = null;
+  // Or an ability, of the kind that is asked for.
+  if (q?.ab && q.ab !== 'also') {
+    const from = s.players[caster].battlefield.find((x) => s.cardDefs[s.cardOf[x.id]!]!.cardTypes.includes('artifact'))!;
+    const card = q.ab === 'loyalty' ? board(s, caster, { ...matching({ t: ['planeswalker'] }), activated: [{ name: 'Gain', cost: { loyalty: 1 }, sorcery: true, targets: [], effects: [{ kind: 'gainLife', player: 'you', amount: 1 }] }] } as CardDef) : from.id;
+    s.stack = [{ id: 's900', kind: 'ability', controller: caster, card, targets: ['p1'], targetKinds: ['player'], effects: [{ kind: 'gainLife', player: 'chosen0', amount: 1 }], ...(q.ab === 'triggered' ? {} : { abilityIndex: 0 }) }];
+    s.priority = 'p1';
+    return s;
+  }
   const id = put(s, q ? matching(q) : VANILLA[0]!);
   s.players[caster].hand.push(id);
   const legacy = (def.targets ?? []).some((t) => t.kind === 'noncreatureSpell');
@@ -213,7 +238,7 @@ export function exercise(def: CardDef): string[] {
   for (const yes of def.faceOf ? [] : [true, false]) attempt('play', () => {
     let s = world(def);
     if (def.cast?.alt?.if) s.turnFacts = { damaged: ['p2'] };
-    s = setTurn(s, def, wantsStack(def.targets) || (wantsStack(def.cast?.modes) && isSpell(def)));
+    s = setTurn(s, def, wantsStack([def.targets, def.faces?.map((f) => isSpell(f) && f.targets)]) || (wantsStack(def.cast?.modes) && isSpell(def)));
     const id = put(s, def);
     s.players.p1.hand.push(id);
     const ways = new Map<string, Action>();
@@ -309,7 +334,7 @@ export function exercise(def: CardDef): string[] {
     let id: string;
     const counter = ab.cost.counter ?? { name: ab.cost.counterX ?? 'charge', count: 0 };
     if (zone) { id = put(s, def); s.players.p1[zone].push(id); } else {
-      id = board(s, 'p1', def, { plus1Counters: counter.name === '-1' ? -counter.count : Math.max(3, counter.count), counters: { [counter.name]: Math.max(5, counter.count), ...(typeof ab.cost.loyalty === 'number' ? { loyalty: Math.max(def.loyalty ?? 0, -ab.cost.loyalty) } : {}) } });
+      id = board(s, 'p1', def, { ...(ab.cost.untap ? { tapped: true } : {}), plus1Counters: counter.name === '-1' ? -counter.count : Math.max(3, counter.count), counters: { [counter.name]: Math.max(5, counter.count), ...(typeof ab.cost.loyalty === 'number' ? { loyalty: Math.max(def.loyalty ?? 0, -ab.cost.loyalty) } : {}) } });
       if (def.subtypes.includes('Aura')) attachTo(s, id);
       // A later level keeps its abilities only with enough counters.
       const base = def.faceOf ? s.cardDefs[def.faceOf] ?? ALL_CARDS.find((c) => c.id === def.faceOf) : undefined;
@@ -325,7 +350,7 @@ export function exercise(def: CardDef): string[] {
       s.combat!.attackers.push(id);
       for (const x of s.players.p2.battlefield) if (s.cardDefs[s.cardOf[x.id]!]!.cardTypes.includes('creature')) s.combat!.blocks[x.id] = id;
     }
-    s = setTurn(s, def, wantsStack(ab.sorcery || ab.cost.loyalty !== undefined ? ab.targets : ab));
+    s = setTurn(s, def, wantsStack(ab.sorcery || ab.cost.loyalty !== undefined ? ab.targets : ab), ab);
     let acts = getLegalActions(s, 'p1').filter((a) => a.type === 'activateAbility' && a.permanent === id && a.ability === idx);
     if (acts.length === 0 && zone) for (const m of moments(def)) {
       const other = put(m, def);
@@ -349,10 +374,15 @@ export function exercise(def: CardDef): string[] {
       let s = world(def);
       const id = board(s, 'p1', def, { plus1Counters: 3 });
       if (def.subtypes.includes('Aura') || def.subtypes.includes('Equipment')) attachTo(s, id);
+      if (/"pair"/.test(st.to)) { const mate = s.players.p1.battlefield[0]!; findPerm(s, id).paired = mate.id; mate.paired = id; }
       refreshDerived(s);
       s = setTurn(s, def, wantsStack(st.activated));
       const has = s.players.p1.battlefield.filter((x) => s.derived?.[x.id]?.activated?.some((a) => st.activated!.some((b) => b.name === a.name)));
       if (has.length === 0) { if (st.if) return; throw new Error('nothing has it'); }
+      for (const x of has) {
+        if (st.activated.some((a) => a.cost.untap)) x.tapped = true;
+        if (st.activated.some((a) => a.cost.loyalty !== undefined)) x.counters = { ...x.counters, loyalty: 10 };
+      }
       const act = getLegalActions(s, 'p1').find((a) => a.type === 'activateAbility' && has.some((x) => x.id === a.permanent) && st.activated!.some((b) => b.name === s.derived![a.permanent]!.activated![a.ability]!.name));
       if (!act) {
         const why = activationBlockReason(s, 'p1', has[0]!.id, s.derived![has[0]!.id]!.activated!.findIndex((a) => a.name === st.activated![0]!.name));
@@ -379,7 +409,7 @@ export function exercise(def: CardDef): string[] {
     }
     if (t.on === 'cast') subject = VANILLA_ID(s);
     const part = t.modes ? { ...t.modes[mode]! } : t;
-    s = setTurn(s, def, wantsStack(part.targets));
+    s = setTurn(s, def, wantsStack(part.targets), part);
     s.triggerQueue = [{ controller: 'p1', source: id, text: 'test', targets: part.targets ?? [], chosen: [], effects: part.effects, subject, subjectPlayer: 'p2', amount: 2, ...(t.upTo ? { upTo: true } : {}) }];
     const events: GameEvent[] = [];
     flushTriggers(s, events);
