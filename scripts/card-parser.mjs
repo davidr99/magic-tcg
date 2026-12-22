@@ -1457,6 +1457,8 @@ export function makeParser(subtypes) {
     if (!fixed.sound(def)) return null;
     if (!zones.linkUp(def, spell)) return null;
     def.keywords = [...new Set(def.keywords)];
+    // Combat keywords printed on an instant or sorcery change how its damage works.
+    if (spell && def.keywords.some((k) => k === 'trample' || k === 'wither')) { parser.rejected = `${def.keywords.join(', ')} on a spell`; return null; }
     if (!tidy(def, spell)) { parser.rejected = '(what "other" means)'; return null; }
     noteTokens(def, spell);
     def.autoConverted = true;

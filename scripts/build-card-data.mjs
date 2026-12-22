@@ -598,8 +598,8 @@ const autoStats = { parsed: 0, creature: 0, spell: 0, land: 0 };
 const autoRejected = { creature: 0, spell: 0, land: 0 };
 for (const [name, c] of canonical) {
   if (curatedNames.has(name)) continue;
-  if (c.layout !== 'normal' && !isMultipart(c)) continue;
-  if (!(c.legalities?.vintage === 'legal' || c.legalities?.legacy === 'legal' || c.legalities?.commander === 'legal')) continue;
+  if (c.layout !== 'normal' && !isMultipart(c)) { rejectedLines.push([name, '@layout ' + c.layout]); continue; }
+
   if (isMultipart(c)) {
     const def = multipart.convert(c);
     if (!def) { rejectedLines.push([name, multipart.rejected]); continue; }
@@ -612,9 +612,9 @@ for (const [name, c] of canonical) {
   const meta = baseMeta(c, parsed);
   // Mana cost must use only supported symbols (no phyrexian, snow or {2/W} hybrid).
   const cost = meta.manaCost;
-  if (cost && !/^(?:\{(?:[WUBRGCX]|\d+|[WUBRG]\/[WUBRG])\})+$/.test(cost)) continue;
+  if (cost && !/^(?:\{(?:[WUBRGCX]|\d+|[WUBRG]\/[WUBRG])\})+$/.test(cost)) { rejectedLines.push([name, `@cost ${cost}`]); continue; }
   const simpleCost = !cost || /^(?:\{[WUBRGC0-9]+\})+$/.test(cost);
-  if (parsed.cardTypes.length === 0) continue;
+  if (parsed.cardTypes.length === 0) { rejectedLines.push([name, '@no type']); continue; }
   let def = null;
   if (!simpleCost) { /* only the clause parser handles these */ } else if (parsed.cardTypes.includes('creature')) {
     def = convertCreature(c, parsed, meta);
