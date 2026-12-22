@@ -1,6 +1,7 @@
 // Continuous effects that change what permanents are: types, colours, abilities and base power and toughness, plus the
 // choices made as a permanent entered. The changed definitions are kept in `state.derived`, which `defOf` reads, so every
 // rule that looks at a permanent's definition sees them. Nothing is stored while no such effect is in play.
+import { joinMana } from './r2-mana.js';
 import type { CardDef, CardType, ChangeStatic, Color, GameState, Keyword, Permanent, StaticEffect } from './types.js';
 import { CREATURE_TYPES } from './creature-types.js';
 import { checkCond, defOf, evalAmt, findPermanent, parseQuery, perContext, permMatches } from './core.js';
@@ -59,7 +60,7 @@ type Stage = (typeof STAGES)[number];
 
 function inStage(st: ChangeStatic, stage: Stage): boolean {
   switch (stage) {
-    case 'types': return !!(st.types || st.addTypes || st.notTypes || st.subs || st.addSubs || st.everyCreatureType);
+    case 'types': return !!(st.types || st.addTypes || st.notTypes || st.subs || st.addSubs || st.addSups || st.everyCreatureType);
     case 'colors': return !!(st.colors || st.addColors);
     case 'abilities': return !!(st.lose || st.mana || st.activated || st.triggers || st.statics);
     case 'size': return st.power !== undefined || st.toughness !== undefined;
@@ -74,6 +75,7 @@ export function refreshDerived(state: GameState): void {
     all.push(perm);
     if (perm.chosen || perm.changes || hasChanges(state.cardDefs[state.cardOf[perm.id]!]!)) any = true;
   }
+  for (const p of ['p1', 'p2'] as const) if (state.players[p].emblems?.some((x) => hasChanges(state.cardDefs[state.cardOf[x.id]!]!))) any = true;
   if (!any) {
     if (state.derived) delete state.derived;
     return;
@@ -86,6 +88,7 @@ export function refreshDerived(state: GameState): void {
     for (const st of defOf(state, perm.id).static ?? []) if (st.kind === 'change') ops.push({ st, src: perm, stamp: perm.stamp ?? 0 });
     for (const x of perm.changes ?? []) ops.push({ st: x.st, src: perm, stamp: x.stamp, targets: [perm], key: JSON.stringify(x.st) });
   }
+  for (const p of ['p1', 'p2'] as const) for (const x of state.players[p].emblems ?? []) for (const st of defOf(state, x.id).static ?? []) if (st.kind === 'change') ops.push({ st, src: x, stamp: x.stamp ?? 0 });
   if (ops.length === 0) return;
   ops.sort((a, b) => a.stamp - b.stamp);
   const keys = new Map<string, string>();
@@ -144,6 +147,7 @@ function applyStage(def: CardDef, { st, stamp }: Op, stage: Stage, perm: Permane
       def.subtypes = union(def.subtypes, st.addSubs);
       for (const x of st.addSubs) if (BASIC_MANA[x] && def.cardTypes.includes('land')) addMana(def, [BASIC_MANA[x]!]);
     }
+    if (st.addSups) def.supertypes = union(def.supertypes, st.addSups);
     if (st.everyCreatureType) def.keywords = union(def.keywords, ['changeling']);
     if (def.cardTypes.includes('creature')) { def.power ??= 0; def.toughness ??= 0; }
     def.typeLine = `${[...def.supertypes, ...def.cardTypes].map(cap).join(' ')}${def.subtypes.length ? ` — ${def.subtypes.join(' ')}` : ''}`;
@@ -158,7 +162,7 @@ function applyStage(def: CardDef, { st, stamp }: Op, stage: Stage, perm: Permane
     }
     if (st.mana) {
       if (!def.mana) def.mana = st.mana;
-      else if (!def.mana.units && !st.mana.units && !def.mana.sacrifice && !st.mana.sacrifice) addMana(def, st.mana.colors);
+      else if (joinMana(def.mana, st.mana)) def.mana = joinMana(def.mana, st.mana)!;
       else {
         // Two mana abilities that can't be merged: the granted one is used by hand.
         const { colors, units, sacrifice } = st.mana;
@@ -180,9 +184,10 @@ function applyStage(def: CardDef, { st, stamp }: Op, stage: Stage, perm: Permane
 }
 
 function addMana(def: CardDef, colors: readonly (Color | 'C' | 'any')[]): void {
-  if (def.mana?.units || def.mana?.sacrifice) {
+  const joined = def.mana ? joinMana(def.mana, { colors: [...colors] }) : { colors: [...colors] };
+  if (!joined) {
     def.activated = [...(def.activated ?? []), ...colors.filter((c): c is Color | 'C' => c !== 'any').map((c) => ({ name: `Add {${c}}`, cost: { tap: true }, effects: [{ kind: 'addMana' as const, mana: [c] }] }))];
-  } else def.mana = { colors: union(def.mana?.colors ?? [], colors) };
+  } else def.mana = joined;
 }
 
 function loseAbilities(def: CardDef, at: number): void {

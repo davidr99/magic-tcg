@@ -149,6 +149,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
       if (e.step === 'main1' || e.step === 'main2' || e.step === 'endCombat') return [{ on: e.step, player: e.player }];
       return [];
     case 'tapped': return [{ on: 'taps', subject: e.permanentId, player: e.player }];
+    case 'tappedForMana': return [{ on: 'tapsForMana', subject: e.permanentId, player: e.player }];
     case 'untapped': return [{ on: 'untaps', subject: e.permanentId, player: e.player }];
     case 'countersPut': return [{ on: 'countersPut', subject: e.permanentId, player: e.player, amount: e.count, what: e.name ?? '+1' }];
     case 'scryed': return [{ on: e.surveil ? 'surveil' : 'scry', player: e.player, amount: e.count }];
@@ -192,6 +193,11 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
       return e.full ? [door, { ...door, nth: 3 }] : [door];
     }
     case 'explored': return [{ on: 'explored', subject: e.permanentId, player: e.player }];
+    case 'speedChanged': return [];
+    case 'ringTempted': return [{ on: 'ringTempts', player: e.player, ...(e.bearer ? { subject: e.bearer } : {}) }];
+    case 'energyGained': return [{ on: 'getEnergy', player: e.player, amount: e.count }];
+    case 'becameReady': return [{ on: e.how === 'crew' ? 'becomesCrewed' : 'becomesSaddled', subject: e.permanentId, player: e.player }];
+    case 'helped': return e.how === 'station' ? [] : e.by.map((id) => ({ on: e.how === 'crew' ? 'crews' as const : 'saddles' as const, subject: id, other: e.permanentId, player: e.player }));
     case 'coinFlipped': return e.won ? [{ on: 'coinWon', player: e.player }] : [];
     case 'spellCopied': return [{ on: 'cast', copied: true, subject: state.stack.find((x) => x.id === e.stackId)?.card, player: e.player, ...(state.cardDefs[e.card] ? { card: state.cardDefs[e.card]! } : {}) }];
     case 'turnedFaceUp': return [{ on: 'turnedUp', subject: e.permanentId, player: e.player }];
@@ -202,9 +208,10 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
 const PLAYER_EVENTS: TriggerEvent[] = [
   'upkeep', 'endStep', 'beginCombat', 'cast', 'gainLife', 'draw', 'discard', 'youAttack', 'main1', 'dayChanges', 'playerDamaged', 'loseLife', 'scry', 'surveil', 'gyLeave',
   'crime', 'expend', 'youBlocked', 'drawStep', 'main2', 'endCombat', 'cycle', 'coinWon',
+  'ringTempts', 'getEnergy',
 ];
 /** Events about a permanent where `player` says who did it (or who was hit). */
-const ACTOR_EVENTS: TriggerEvent[] = ['combatDamagePlayer', 'damagePlayer', 'targeted'];
+const ACTOR_EVENTS: TriggerEvent[] = ['combatDamagePlayer', 'damagePlayer', 'targeted', 'tapsForMana'];
 /** Player events that may be about a card matching `who`. */
 const CARD_EVENTS: TriggerEvent[] = ['cast', 'discard', 'cycle', 'gyLeave'];
 

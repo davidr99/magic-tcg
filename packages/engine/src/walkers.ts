@@ -134,16 +134,16 @@ export function finishLegendRule(state: GameState, ids: string[], keep: string[]
 // ---------------------------------------------------------------------------
 
 export function createEmblem(state: GameState, player: PlayerId, source: CardDef | undefined, e: Extract<Effect, { kind: 'emblem' }>, events: GameEvent[]): void {
-  const cardId = `emblem:${source?.name ?? ''}:${e.text}`;
+  const cardId = `emblem:${e.name ?? source?.name ?? ''}:${e.text}`;
   state.cardDefs[cardId] ??= {
-    id: cardId, name: `${source?.name ?? 'Planeswalker'} emblem`, manaCost: null, manaValue: 0, colors: [], typeLine: 'Emblem',
+    id: cardId, name: e.name ?? `${source?.name ?? 'Planeswalker'} emblem`, manaCost: null, manaValue: 0, colors: [], typeLine: 'Emblem',
     cardTypes: [], supertypes: [], subtypes: [], keywords: [], oracleText: e.text, isToken: true, ...(source ? { art: source.art ?? source.id } : {}),
     ...(e.triggers ? { triggers: e.triggers } : {}), ...(e.static ? { static: e.static } : {}),
   };
   const id = `k${state.nextInstance++}`;
   state.cardOf[id] = cardId;
   (state.players[player].emblems ??= []).push({
-    id, owner: player, controller: player, tapped: false, summoningSick: false, enteredTurn: state.turn, damage: 0, plus1Counters: 0, attachments: [],
+    id, owner: player, controller: player, tapped: false, summoningSick: false, enteredTurn: state.turn, damage: 0, plus1Counters: 0, attachments: [], stamp: (state.clock = (state.clock ?? 0) + 1),
     ...(e.until ? { lasting: { card: cardId, until: e.until === 'endOfTurn' ? 'endOfTurn' : player } } : {}),
   });
   events.push({ type: 'emblemCreated', player, card: cardId, permanentId: id, text: e.text });

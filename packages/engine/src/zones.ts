@@ -9,6 +9,8 @@ import type {
   StackItem, Zone, ZoneEffect, ZoneOp, AfterEffect, ChoiceEffect,
 } from './types.js';
 import { splitPaid } from './castways.js';
+import { useNext } from './r2-costs.js';
+import { spellSpending, spendingOn } from './r2-mana.js';
 import {
   canPayMana, cardInZoneMatches, cardNameOf, checkCond, defOf, evalAmt, findPermanent, hasKeyword, hasX, isQuery, opponentOf, parseQuery, permsMatching, targetCandidates,
 } from './core.js';
@@ -63,7 +65,7 @@ export function needsEntryChoice(def: CardDef): boolean {
 }
 
 /** What an Aura put onto the battlefield by `player` could enchant (this does not target). */
-function auraHosts(state: GameState, id: string, player: PlayerId): string[] {
+export function auraHosts(state: GameState, id: string, player: PlayerId): string[] {
   const def = defOf(state, id);
   const kind = def.targets?.[0]?.kind;
   if (!kind) return [];
@@ -666,8 +668,10 @@ export function canCastFree(state: GameState, player: PlayerId, id: string): boo
 function castFreely(state: GameState, ctx: EffectCtx, e: Extract<ZoneEffect, { kind: 'castFree' }>, op: Extract<ZoneOp, { op: 'castModes' | 'castTarget' | 'castPay' }>, pay: string[], events: GameEvent[]): void {
   const player = ctx.controller;
   const def = defOf(state, op.card);
+  const spending = spellSpending(state, player, op.card);
   const at = pull(state, op.card);
   if (!at) return;
+  spendingOn(spending, () => useNext(state, player, op.card, def));
   const targets = op.op === 'castModes' ? [] : [...op.targets];
   while (targets.length && targets.at(-1) === '') targets.pop();
   const modes = op.op === 'castModes' ? undefined : op.modes;

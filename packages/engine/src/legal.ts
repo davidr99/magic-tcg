@@ -1,4 +1,7 @@
 // Legality checks shared by action validation, auto-pass logic, the views and the bot.
+import { abilityPrice, priced, pricedTargets, prices, reducePips } from './r2-costs.js';
+import { spellSpending, spendingHow, spendingOn } from './r2-mana.js';
+import { helpingPower, type HelpKind } from './r2-mechanics.js';
 import { abilityCostPayable, aimedTargets, castSources, castsSpecially, specialActions, wayParts, wayVariants } from './castways.js';
 import type {
   Action, ActivatedAbility, AbilityCost, CardDef, Color, Effect, GameState, Permanent, PlayerId, StaticEffect, TargetKind,
@@ -78,7 +81,7 @@ export function targetCombos(
 /** Shift chosenN / controllerOfN references, for modes whose targets follow others. */
 export function rebaseTargets(effects: Effect[], by: number): Effect[] {
   if (by === 0) return effects;
-  return JSON.parse(JSON.stringify(effects).replace(/"(chosen|controllerOf)(\d)"/g, (_m, w: string, d: string) => `"${w}${Number(d) + by}"`)) as Effect[];
+  return JSON.parse(JSON.stringify(effects).replace(/"(chosen|controllerOf|worn:chosen)(\d)(?=[":])/g, (_m, w: string, d: string) => `"${w}${Number(d) + by}`)) as Effect[];
 }
 
 /** The targets and effects of a spell cast with the given modes. */
@@ -105,6 +108,8 @@ export interface CastVariant {
   way?: string; extra?: string[];
   /** The price holds only when it targets what makes it cheaper (not part of the action). */
   aimed?: boolean;
+  /** The same for effects that change the price by target (see r2-costs.ts). */
+  price?: string;
 }
 
 export function modeSets(def: CardDef, kicked = false, extra: readonly string[] = []): (number[] | undefined)[] {
@@ -122,7 +127,7 @@ export function modeSets(def: CardDef, kicked = false, extra: readonly string[] 
 
 /** Values of X the player can pay for (at least 1). */
 function xValues(state: GameState, player: PlayerId, cost: string, exclude: readonly string[] = [], final: (c: string) => string = (c) => c, help?: 'convoke' | 'improvise'): number[] {
-  const most = manaSources(state, player, exclude).reduce((n, src) => n + src.units.length, 0) + (state.players[player].mana?.length ?? 0);
+  const most = manaSources(state, player, exclude).reduce((n, src) => n + src.units.length, 0) + (state.players[player].mana?.length ?? 0) + (state.players[player].tiedMana?.length ?? 0);
   const out: number[] = [];
   for (let x = 1; x <= Math.min(most + (help ? 10 : 5), 30); x++) {
     if (!canPayMana(state, player, final(costWithX(cost, x)), exclude, help)) break;
@@ -133,6 +138,9 @@ function xValues(state: GameState, player: PlayerId, cost: string, exclude: read
 
 /** Every affordable way to cast the card from where it is (targets not considered). */
 export function castVariants(state: GameState, player: PlayerId, instanceId: string): CastVariant[] {
+  return spendingOn(spellSpending(state, player, instanceId), () => castVariantsNow(state, player, instanceId));
+}
+function castVariantsNow(state: GameState, player: PlayerId, instanceId: string): CastVariant[] {
   if (castsSpecially(defOf(state, instanceId)) && !hasCastFaces(defOf(state, instanceId))) return wayVariants(state, player, instanceId);
   const ways = castWays(state, player, instanceId);
   if (!hasCastFaces(defOf(state, instanceId))) return ways.flatMap((w) => faceVariants(state, player, instanceId, w));
@@ -144,10 +152,21 @@ function faceVariants(state: GameState, player: PlayerId, instanceId: string, { 
   const final = (c: string): string => adjustCost(state, player, instanceId, c, def);
   const help = def.cast?.help as 'convoke' | 'improvise' | undefined;
   const out: CastVariant[] = [];
+  spendingHow({ def, flashback: !!flashback, kicked: false, faceDown: false });
   // Evoke, dash and the like replace the mana cost; the choice travels as "kicked".
   const alt = !flashback && def.cast?.alt && checkCond(state, def.cast.alt.if, { controller: player, sourceId: instanceId }) ? def.cast.alt.cost : undefined;
   for (const kicked of def.cast?.kicker || alt !== undefined ? [false, true] : [false]) {
     const cost = kicked ? alt ?? addCosts(base, def.cast!.kicker) : base;
+    spendingHow({ kicked: kicked && !!def.cast?.kicker });
+    const byTarget = (modes: number[] | undefined) => prices(state, player, def, () => { const p = spellParts(def, modes, {}); return targetCombos(state, player, p.kinds, undefined, p.optional, def.colors, def); });
+    if (byTarget(modeSets(def, kicked)[0])[0] !== undefined || modeSets(def, kicked).some((m) => byTarget(m)[0] !== undefined)) {
+      for (const modes of modeSets(def, kicked)) for (const price of byTarget(modes)) {
+        const pay = (c: string): string => priced(final(c), price);
+        const list: { x?: number; cost: string }[] = hasX(cost) ? xValues(state, player, cost, [], pay, help).map((x) => ({ x, cost: pay(costWithX(cost, x)) })) : canPayMana(state, player, pay(cost), [], help) ? [{ cost: pay(cost) }] : [];
+        for (const v of list) out.push({ ...v, ...(modes ? { modes } : {}), ...(kicked ? { kicked: true } : {}), ...(flashback ? { flashback: true } : {}), ...(face ? { face } : {}), ...(price !== undefined ? { price } : {}) });
+      }
+      continue;
+    }
     const paid: { x?: number; cost: string }[] = hasX(cost)
       ? xValues(state, player, cost, [], final, help).map((x) => ({ x, cost: final(costWithX(cost, x)) }))
       : canPayMana(state, player, final(cost), [], help) ? [{ cost: final(cost) }] : [];
@@ -158,21 +177,21 @@ function faceVariants(state: GameState, player: PlayerId, instanceId: string, { 
   return out;
 }
 
-export function variantTargets(state: GameState, player: PlayerId, def: CardDef, v: Pick<CastVariant, 'modes' | 'face' | 'way' | 'extra' | 'aimed'>): string[][] {
+export function variantTargets(state: GameState, player: PlayerId, def: CardDef, v: Pick<CastVariant, 'modes' | 'face' | 'way' | 'extra' | 'aimed' | 'price'>): string[][] {
   def = faceDef(def, v.face);
   const { kinds, optional } = spellParts(def, v.modes, v);
   return aimedTargets(state, player, def, v, targetCombos(state, player, kinds, undefined, optional, def.colors, def));
 }
 
-export function totalPower(state: GameState, ids: readonly string[]): number {
-  return ids.reduce((n, id) => n + Math.max(0, effectivePower(state, findPermanent(state, id)!.perm)), 0);
+export function totalPower(state: GameState, ids: readonly string[], how: HelpKind = 'crew'): number {
+  return ids.reduce((n, id) => n + helpingPower(state, id, how), 0);
 }
 
 /** What may be sacrificed or discarded for a cost, and how many are needed; null when the cost has no such choice. */
 export function costChoices(state: GameState, player: PlayerId, cost: AbilityCost | undefined, card: string): { ids: string[]; count: number; power?: number; zone: 'battlefield' | 'hand' | 'graveyard'; prompt: string; how?: 'tap' | 'bounce' | 'exile' | 'counter' } | null {
   if (cost?.crew !== undefined) {
     const ids = state.players[player].battlefield.filter((x) => x.id !== card && !x.tapped && defOf(state, x.id).cardTypes.includes('creature')).map((x) => x.id);
-    return { ids, count: 1, power: cost.crew, zone: 'battlefield', prompt: `Crew ${cost.crew}: tap creatures with total power ${cost.crew} or more (choose none to cancel).` };
+    return { ids, count: 1, power: cost.crew, zone: 'battlefield', prompt: `${cost.saddle ? 'Saddle' : 'Crew'} ${cost.crew}: tap creatures with total power ${cost.crew} or more (choose none to cancel).` };
   }
   if (cost?.craft) return { ids: craftMaterials(state, player, cost.craft, card), count: 1, zone: 'battlefield', prompt: 'Exile one of these to craft (choose none to cancel).' };
   if (cost?.sac) {
@@ -208,7 +227,7 @@ export function costChoices(state: GameState, player: PlayerId, cost: AbilityCos
 
 /** Abilities that just make mana resolve at once and never give a reason to stop and wait. */
 export function isManaAbility(a: ActivatedAbility): boolean {
-  return a.effects[0]?.kind === 'addMana' && !a.targets?.length && a.cost.loyalty === undefined;
+  return (a.effects[0]?.kind === 'addMana' || a.effects[0]?.kind === 'manaChoice') && !a.targets?.length && a.cost.loyalty === undefined;
 }
 
 /** The permanents whose tapping costs the least mana. */
@@ -228,7 +247,7 @@ export function costBlockReason(state: GameState, player: PlayerId, cost: Abilit
   if (cost?.life && (state.players[player].life < cost.life || hasRule(state, player, 'lifeLocked'))) return 'Not enough life';
   if (cost?.take) return abilityCostPayable(state, player, cost, card, '', 1) ? null : 'The cost cannot be paid';
   const need = costChoices(state, player, cost, card);
-  if (need?.power !== undefined && totalPower(state, need.ids) < need.power) return 'Not enough power to crew';
+  if (need?.power !== undefined && totalPower(state, need.ids, cost?.saddle ? 'saddle' : 'crew') < need.power) return `Not enough power to ${cost?.saddle ? 'saddle' : 'crew'}`;
   if (need && need.ids.length < need.count) return need.zone === 'hand' ? 'Not enough cards to discard' : need.how ? 'Nothing to pay the cost with' : 'Nothing to sacrifice';
   if (need?.how === 'tap' && need.count > 1 && cost?.mana && !canPayMana(state, player, costWithX(cost.mana, hasX(cost.mana) ? 1 : 0), [...leastUseful(state, need.ids, need.count), ...(cost.tap ? [card] : [])])) return 'Not enough mana';
   return null;
@@ -398,33 +417,26 @@ function cheaper(state: GameState, player: PlayerId, permId: string, ability: Ac
     if (!checkCond(state, l.if, ctx)) continue;
     if (l.to !== undefined) mana = l.to;
     n += (l.n ?? 0) * evalAmt(state, l.per, ctx);
+    if (l.pips) mana = reducePips(mana, l.pips, evalAmt(state, l.per, ctx), true);
   }
   return reduceGeneric(mana, n);
 }
 
-/** An ability's mana cost after effects that make abilities cheaper. */
-function abilityReduction(state: GameState, player: PlayerId, permId: string, ability: ActivatedAbility): string {
-  const mana = cheaper(state, player, permId, ability);
-  const generic = /\{(\d+)\}/.exec(mana);
-  const perm = generic ? findPermanent(state, permId)?.perm : undefined;
-  if (!generic || !perm) return mana;
-  let less = 0, least = 0;
-  for (const source of state.players[player].battlefield) for (const st of defOf(state, source.id).static ?? []) {
-    if (st.kind !== 'abilityLess' || (st.equip && ability.name !== 'Equip')) continue;
-    if (!permMatches(state, perm, parseQuery(st.q), player, source.id) || !checkCond(state, st.if, { controller: player, sourceId: source.id })) continue;
-    less += st.n;
-    least = Math.max(least, st.min);
-  }
-  if (less === 0) return mana;
-  const pips = (mana.match(/\{/g)?.length ?? 1) - 1;
-  const n = Number(generic[1]);
-  const now = Math.min(n, Math.max(0, n - less, least - pips));
-  return mana.replace(generic[0], now > 0 || pips === 0 ? `{${now}}` : '');
-}
-
 /** Payable mana costs of an ability, one per value of X. */
-export function abilityCosts(state: GameState, player: PlayerId, permId: string, ability: ActivatedAbility): { x?: number; mana: string }[] {
-  const mana = abilityReduction(state, player, permId, ability);
+export function abilityCosts(state: GameState, player: PlayerId, permId: string, ability: ActivatedAbility): AbilityPrice[] {
+  const def = defOf(state, permId);
+  return spendingOn({ kind: ability.effects[0]?.kind === 'unlock' ? 'unlock' : ability.effects[0]?.kind === 'mark' ? 'level' : 'ability', player, def, id: permId, ability }, () => {
+    const mana = abilityPrice(state, player, permId, ability, cheaper(state, player, permId, ability));
+    return prices(state, player, def, () => targetCombos(state, player, abilityTargetKinds(ability), permId, undefined, def.colors), { a: ability, id: permId })
+      .flatMap((price) => costsAt(state, player, permId, ability, priced(mana, price)).map((c) => (price === undefined ? c : { ...c, price })));
+  });
+}
+export interface AbilityPrice { x?: number; mana: string; /** Only for targets that lead to this price. */ price?: string }
+/** The target choices of an ability that go with one of its prices. */
+export function abilityTargets(state: GameState, player: PlayerId, permId: string, ability: ActivatedAbility, price: string | undefined, combos: string[][]): string[][] {
+  return pricedTargets(state, player, defOf(state, permId), price, combos, { a: ability, id: permId });
+}
+function costsAt(state: GameState, player: PlayerId, permId: string, ability: ActivatedAbility, mana: string): { x?: number; mana: string }[] {
   const exclude = ability.cost.tap ? [permId] : [];
   if (ability.cost.loyalty === 'X') {
     const perm = findPermanent(state, permId)?.perm;

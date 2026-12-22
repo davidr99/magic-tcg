@@ -1185,7 +1185,7 @@ export function makeZones(p) {
 
   /** Lets the abilities that exile something remember it for the ones that speak of "the exiled card". */
   function linkUp(def, spell) {
-    if (!/"kind":"recall"/.test(JSON.stringify(def))) return true;
+    if (!/"kind":"recall"|"zone":"linked"/.test(JSON.stringify(def))) return true;
     if (spell) return false;
     let found = 0;
     const walk = (list) => {

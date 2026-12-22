@@ -14,6 +14,7 @@ import { makeStatics } from './parser-statics.mjs';
 import { makeZones } from './parser-zones.mjs';
 
 import { makeWays } from './parser-castways.mjs';
+import { makeR2Mana } from './parser-r2-mana.mjs';
 
 const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fifteen: 15, twenty: 20 };
 const N = '(a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fifteen|twenty|\\d+)';
@@ -54,7 +55,7 @@ export function makeParser(subtypes) {
 
   /** Parse a noun phrase such as "nonblack creature with power 3 or less an opponent controls". */
   function noun(text, { zone } = {}) {
-    const ex = A.noun(text);
+    const ex = A.noun(text) ?? R2.noun(text);
     if (ex) { const plain = noun(ex.text, { zone }); return plain && { ...plain, ...ex.q }; }
     const start = fixed.noun(text.trim().replace(/\b(creatures?|artifacts?|lands?) and (?:each )?(planeswalkers?)\b/, '$1 or $2').replace(/^((?:[a-z]+s, )+)and ([a-z]+s)\b/, '$1or $2'));
     let s = ` ${start.text} `;
@@ -124,7 +125,7 @@ export function makeParser(subtypes) {
   }
 
   /** A number read from the game: "the number of ...", "its power". */
-  function amount(text, env) { return plainAmount(text, env) ?? A.amount(text, env) ?? zones.amount(text.trim(), env); }
+  function amount(text, env) { return plainAmount(text, env) ?? A.amount(text, env) ?? zones.amount(text.trim(), env) ?? R2.words.amount(text, env); }
   function plainAmount(text, env) {
     const s = text.trim();
     let m;
@@ -148,7 +149,7 @@ export function makeParser(subtypes) {
     }
     return fixed.amount(s, env);
   }
-  const each = (text, env = {}) => (/ on it$/.test(text) && env.targets && env.it !== 'self' && (env.it || env.targets.length || !env.permanent) ? null : plainEach(text, env)) ?? A.each(text, env) ?? zones.each(text.trim(), env);
+  const each = (text, env = {}) => (/ on it$/.test(text) && env.targets && env.it !== 'self' && (env.it || env.targets.length || !env.permanent) ? null : plainEach(text, env)) ?? A.each(text, env) ?? zones.each(text.trim(), env) ?? R2.words.each(text, env);
   const plainEach = (text, env) => { // "for each creature you control"
     const s = text.trim();
     let m;
@@ -340,8 +341,11 @@ export function makeParser(subtypes) {
     if (more) return more;
     restore(env, before);
     const last = A.clause(text.trim().replace(/^then /, ''), env);
-    if (!last) restore(env, before);
-    return last;
+    if (last) return last;
+    restore(env, before);
+    const r2 = R2.clause(text.trim().replace(/^then /, ''), env);
+    if (!r2) restore(env, before);
+    return r2;
   }
 
   function clauseOne(text, env) {
@@ -676,7 +680,7 @@ export function makeParser(subtypes) {
     return null;
   }
 
-  function condition(text, env) { return plainCondition(text, env) ?? A.condition(text.trim(), env) ?? zones.condition(text.trim(), env ?? {}); }
+  function condition(text, env) { return plainCondition(text, env) ?? A.condition(text.trim(), env) ?? zones.condition(text.trim(), env ?? {}) ?? R2.words.condition(text, env ?? {}); }
   function plainCondition(text, env) {
     return conditionOne(text, env) ?? tx.condition(text, env);
   }
@@ -717,7 +721,7 @@ export function makeParser(subtypes) {
     if (table !== undefined) return table;
     const before = snapshot(env);
     for (const zoned of [false, true]) { const e = effectsOne(text, env, zoned); if (e) return e; restore(env, before); }
-    return null;
+    return R2.effects(text, env);
   }
   /** `zoned`: read with the zone patterns first, instead of the fixed patterns below. */
   function effectsOne(text, env, zoned) {
@@ -811,6 +815,7 @@ export function makeParser(subtypes) {
       const prev = out[out.length - 1];
       if (/^(?:those creatures|they|those permanents) don't untap during their controllers?'?s? next untap steps?$/.test(line)) { if (!env.many || !out.length || out.some((e) => e.kind !== 'tap')) return null; for (const e of out) e.stun = true; continue; }
       if (fixed.follows(line, prev, out, env)) continue;
+      if (R2.follow(line, prev, env, { cardName: env.cardName, quotes: env.quotes })) continue;
       if (cantTrip(line)) return null;
       if (A.follow(line, prev, env, out, list.indexOf(line))) continue;
       env.prior = [...earlier, ...out];
@@ -857,7 +862,7 @@ export function makeParser(subtypes) {
   // Triggers
   // -------------------------------------------------------------------------
   /** Returns the engine events a trigger phrase stands for, plus how pronouns resolve. */
-  function eventOf(text) { return eventOne(text) ?? zones.eventOf(text.trim()); }
+  function eventOf(text) { return eventOne(text) ?? zones.eventOf(text.trim()) ?? R2.event(text.trim()); }
   function eventOne(text) {
     if (/ damage to a player or planeswalker$/.test(text.trim())) return eventOf(text.trim().replace(/ or planeswalker$/, ''))?.map((ev) => ({ ...ev, walkers: true })) ?? null;
     { const w = walkers.event(text.trim()); if (w) return w; }
@@ -995,7 +1000,7 @@ export function makeParser(subtypes) {
   // -------------------------------------------------------------------------
   // Activated abilities
   // -------------------------------------------------------------------------
-  const MANA = /^(?:\{(?:[wubrgcx]|\d+|[wubrg]\/[wubrg])\})+$/;
+  const MANA = /^(?:\{(?:[wubrgcxs]|\d+|[wubrg]\/[wubrg])\})+$/;
 
   function costOf(text) {
     const cost = {};
@@ -1023,12 +1028,15 @@ export function makeParser(subtypes) {
     return fixed.mana(text);
   }
 
-  function activated(line, base) {
+  function activated(line, base) { return activatedOne(line, base) ?? activatedOne(line, base, true); }
+  function activatedOne(line, base, late) {
     let ahead;
     [line, ahead] = A.prefix(line);
     const at = line.indexOf(': ');
     if (at < 0 || /["“]/.test(line.slice(0, at))) return null;
     let body = A.stash(line.slice(at + 2)).replace(/\.$/, '');
+    const price = late ? R2.abilityPrice(body) : null;
+    if (price) body = price.body;
     const c = costOf(line.slice(0, at).replace(/^channel — /, ''));
     if (!c) return null;
     const flags = {};
@@ -1057,12 +1065,15 @@ export function makeParser(subtypes) {
     if (c.cost.counterX && /X/.test(c.cost.mana ?? '')) return null;
     if (c.zone && (flags.once || flags.times || flags.onceEver || ['counter', 'counterX', 'addCounter', 'bounceSelf', 'exileHere', 'sacrifice'].some((k) => c.cost[k]))) return null;
     if (!c.zone && /^return ~ from your graveyard to /.test(body) && !c.cost.tap && !c.cost.sacrifice) c.zone = 'graveyard';
+    if (price) Object.assign(flags, price.flags);
+    if (late && !price) return /^add /.test(body) ? R2.mana(body, c, flags, base) : null;
     const mana = manaOf(body);
     if (/^add /.test(body) && !mana && !c.zone && !flags.sorcery && !flags.any) {
       const [first, ...tail] = body.split('. ');
       const env = { targets: [], permanent: true, manual: true, cardName: base.cardName, it: 'self', itKind: 'perm', selfGone: !!c.cost.sacrifice, hasX: /X/.test(c.cost.mana ?? '') || !!c.cost.counterX };
       const sets = A.mana(first, env);
       const more = sets && tail.length ? effects(tail.join('. '), env) : [];
+      if (sets?.length > 1 && (flags.once || flags.times || flags.onceEver)) return null;
       if (sets && more && !env.targets.length && (!env.hasX || JSON.stringify(sets).includes('{"n":"x"}'))) return { abilities: sets.map((e) => ({ name: sets.length > 1 ? `Add ${e[0].mana.map((x) => `{${x}}`).join('')}${e[0].per ? ' for each' : ''}` : pretty(first, base), cost: c.cost, effects: [...e, ...more], ...flags })) };
       if (sets) return null;
     }
@@ -1072,6 +1083,7 @@ export function makeParser(subtypes) {
       const [first, ...tail] = body.split('. ');
       const what = manaOf(first);
       if (!what) return null;
+      if (flags.once && !what.units && (what.colors.length > 1 || what.colors[0] === 'any')) return null;
       const units = what.units ? [what.units] : (what.colors[0] === 'any' ? ['W', 'U', 'B', 'R', 'G'] : what.colors).map((x) => [x]);
       const env = { targets: [], permanent: true, cardName: base.cardName, it: 'self', itKind: 'perm', selfGone: !!c.cost.sacrifice };
       const more = tail.length ? effects(tail.join('. '), env) : [];
@@ -1314,16 +1326,17 @@ export function makeParser(subtypes) {
         }
       }
       const mine = ways.line(bare, def, base, env, () => (/^(?:•|\+ )/.test(lines[i + 1] ?? '') ? lines[++i] : undefined));
-      if (mine === false) return null;
+      if (mine === false) { if (!bullets.length && R2.castLine(bare, def, base)) continue; return null; }
       if (mine) continue;
       if (extraCost) return null;
       let m;
       // Keywords.
       const kw = /^this spell costs /.test(line) ? [bare] : splitKeywords(line);
       const saved = JSON.stringify(def);
-      if (!bullets.length && kw.every((p) => keywordAbility(p, def, base) || A.keyword(p, def, base))) continue;
+      if (!bullets.length && kw.every((p) => keywordAbility(p, def, base) || A.keyword(p, def, base) || R2.keyword(p, def, base))) continue;
       for (const k of Object.keys(def)) delete def[k];
       Object.assign(def, JSON.parse(saved));
+      if (!bullets.length && R2.castLine(bare, def, base)) continue;
       if (spell) {
         if ((m = bare.replace(/^(choose one)\. if .+ instead$/, base.modesPaid || base.noCommander ? '$1' : '$&').match(/^choose (one|two|one or both|one or more)(?: —)?$/)) && bullets.length) {
           if (env.targets.length || spellEffects.length) return null;
@@ -1408,6 +1421,9 @@ export function makeParser(subtypes) {
       if (bullets.length) return null;
       const a = activated(line, base);
       if (a?.mana) {
+        const joined = R2.joinInto(def, a.mana);
+        if (joined === null) return null;
+        if (joined) continue;
         // Several plain mana abilities act as one source offering either colour.
         if (a.mana.units || def.mana?.units || a.mana.sacrifice || def.mana?.sacrifice) { if (def.mana) return null; def.mana = a.mana; continue; }
         for (const c of [...(def.mana?.colors ?? []), ...a.mana.colors]) manaColors.add(c);
@@ -1419,6 +1435,7 @@ export function makeParser(subtypes) {
       const st = statics(line, base);
       if (st) { (def.static ??= []).push(...st); continue; }
       if (fixed.line(line, bullets, base, def)) continue;
+      if (R2.line(line, bullets, def, base)) continue;
       return null;
     }
     parser.rejected = null;
@@ -1434,7 +1451,7 @@ export function makeParser(subtypes) {
     if (types.includes('land')) {
       const basics = { Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G' };
       const own = subs.filter((x) => basics[x]).map((x) => basics[x]);
-      if (own.length) { if (def.mana?.units || def.mana?.sacrifice) return null; def.mana = { colors: [...new Set([...own, ...(def.mana?.colors ?? [])])] }; }
+      if (own.length && def.mana && !R2.plain(def.mana)) { if (!R2.joinInto(def, { colors: own })) return null; } else if (own.length) { def.mana = { colors: [...new Set([...own, ...(def.mana?.colors ?? [])])] }; }
     }
     if (spell) {
       if (spellEffects.length) def.spellEffects = spellEffects;
@@ -1521,7 +1538,7 @@ export function makeParser(subtypes) {
     if (Array.isArray(x)) x.forEach((e, i) => {
       if (e?.kind !== 'createTokens' && e?.kind !== 'namedToken') return;
       for (const later of x.slice(i + 1)) {
-        if (/"(?:target|of|a|b|to|source)":"mem"|"n":"mem"/.test(JSON.stringify(later)) || (spell && /\\"oth\\":true/.test(JSON.stringify(later)))) { e.note = true; break; }
+        if (/"(?:target|of|a|b|to|source|host|what)":"mem"|"n":"mem"/.test(JSON.stringify(later)) || (spell && /\\"oth\\":true/.test(JSON.stringify(later)))) { e.note = true; break; }
         if (['gather', 'gatherUntil', 'take', 'copyToken', 'manifest', 'createTokens', 'namedToken', 'recall', 'drawReveal'].includes(later?.kind)) break;
       }
     });
@@ -1558,6 +1575,8 @@ export function makeParser(subtypes) {
     return e?.length === 1 && !e[0].per && ['damage', 'pump', 'addCounters', 'draw', 'gainLife', 'loseLife', 'mill', 'createTokens', 'namedToken', 'copyToken'].includes(e[0].kind) && !(e[0].kind === 'pump' && e[0].keywords) ? [{ ...e[0], per }] : null;
   };
   const zones = makeZones({ num, query, N, COUNTERS, COLORS, singular, noun, obj, player, addTarget, amount, each, clause, parseSentence, effects, condition, sentence, keywordList, scaled, selfName: () => parser.cardName });
+  const R2 = makeR2Mana({ noun, num, N, amount, each, condition, effects: (t, e) => effects(t, e), trigger, singular, A, keywordList, pretty, query, player, statics: (l, b) => statics(l, b), castLine: (l, d, b) => ways.line(l, d, b, {}, () => undefined), obj, costOf, eventOf, nested });
   const parser = { convert, noun, effects, statics, rejected: null, part: null, cardName: '' };
+  parser.convert = R2.wrap(convert, parser);
   return parser;
 }

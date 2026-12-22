@@ -3,7 +3,7 @@
 import {
   applyAction, canAttackNow, canBlockNow, defOf, effectivePower, effectiveToughness, findPermanent, getLegalActions, hasKeyword,
   keywordsOf, isWalker, loyaltyOf, manaSources, opponentOf, blockerBlockReason, checkDeclareAttackers, checkDeclareBlockers, evasionReason, isManaAbility, leastUseful, requiredAttackers, faceDef,
-  completeBlocks,
+  completeBlocks, helpingPower,
   blockFloor, combatPower,
   type Action, type CardDef, type GameState, type Permanent, type PlayerId, type PendingChoice,
 } from '@magic-tcg/engine';
@@ -122,6 +122,7 @@ function answerChoice(state: GameState, player: PlayerId, pending: PendingChoice
       const rest = (pending.min ?? 0) > good.length ? ids.filter((id) => !good.includes(id)).slice(0, (pending.min ?? 0) - good.length) : [];
       return respond({ selected: [...good, ...rest].slice(0, pending.max ?? 1) });
     }
+    if (eff.kind === 'edict' && (eff.act === 'bearer' || eff.act === 'attach' || eff.act === 'note')) return respond({ selected: ids.reverse().slice(0, pending.max ?? 1) });
     if (eff.kind === 'edict') return respond({ selected: ids.slice(0, pending.min ?? 1) });
     if (eff.kind === 'payCost') {
       if (eff.count > 0) {
@@ -130,13 +131,14 @@ function answerChoice(state: GameState, player: PlayerId, pending: PendingChoice
         return respond({ selected: cost?.tapOther ? leastUseful(state, ids, eff.count) : ids.slice(0, eff.count) });
       }
       // Crew: the smallest creatures that are strong enough together.
-      const need = (eff.action.type === 'activateAbility' ? defOf(state, eff.action.permanent).activated?.[eff.action.ability]?.cost.crew : 0) ?? 0;
+      const cost = eff.action.type === 'activateAbility' ? defOf(state, eff.action.permanent).activated?.[eff.action.ability]?.cost : undefined;
+      const need = cost?.crew ?? 0;
       const picked: string[] = [];
       let total = 0;
       for (const id of ids) {
         if (total >= need) break;
         picked.push(id);
-        total += Math.max(0, effectivePower(state, findPermanent(state, id)!.perm));
+        total += helpingPower(state, id, cost?.saddle ? 'saddle' : 'crew');
       }
       return respond({ selected: picked });
     }

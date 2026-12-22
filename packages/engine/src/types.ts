@@ -17,6 +17,8 @@ export type Keyword =
   /** Damage dealt to it / by it is prevented. */
   | 'unharmed' | 'harmless'
   | 'cantAttack' | 'mustAttack' | 'doesntUntap' | 'blocksOnlyFlying' | 'uncounterable'
+  /** Start your engines! */
+  | 'startEngines'
   | 'fear' | 'intimidate' | 'shadow' | 'horsemanship' | 'skulk' | 'changeling' | 'infect' | 'wither'
   | 'plainswalk' | 'islandwalk' | 'swampwalk' | 'mountainwalk' | 'forestwalk'
   | 'proW' | 'proU' | 'proB' | 'proR' | 'proG'
@@ -33,7 +35,7 @@ export type Keyword =
  * opponents' matching sources, "shroudfrom" by anyone's; "cantBlock" can't block matching creatures; "notBy" / "onlyBy" what can('t) block it;
  * "minBlockers" / "maxBlockers"; "ward" a cost.
  */
-export type ParamKeyword = `${'pro' | 'hexfrom' | 'shroudfrom' | 'cantBlock' | 'notBy' | 'onlyBy' | 'minBlockers' | 'maxBlockers' | 'ward'}:${string}`;
+export type ParamKeyword = `${'pro' | 'hexfrom' | 'shroudfrom' | 'cantBlock' | 'notBy' | 'onlyBy' | 'minBlockers' | 'maxBlockers' | 'ward' | 'helps'}:${string}`;
 
 export type ManaColor = Color | 'C' | 'any';
 
@@ -44,9 +46,51 @@ export interface ManaProduction {
   units?: Color2[];
   /** The source is sacrificed when tapped for mana (Treasure). */
   sacrifice?: boolean;
+  /** This many mana: all of one colour, or with `each` in any combination of `colors`. */
+  count?: number;
+  each?: boolean;
+  same?: boolean;
+  /** Multiplies the amount. */
+  per?: Amt;
+  /** Usable only while this holds. */
+  if?: Cond;
+  /** What it may be spent on, and what happens when it is. */
+  only?: ManaLimit;
+  rider?: ManaRider;
+  /** `colors` are the ones these permanents (lands by default) could produce, or with `ofColors` have. */
+  from?: { who: 'you' | 'opp' | 'any'; q?: QueryKind; attached?: boolean; colorsOnly?: boolean; ofColors?: boolean; /** Cards exiled with it, or in your graveyard. */ zone?: 'linked' | 'graveyard' };
+  /** Other mana abilities of the same permanent with a plain {T} cost. */
+  more?: ManaProduction[];
 }
 
 export type Color2 = Color | 'C';
+
+/** Something mana can be spent on. */
+export interface ManaPurpose {
+  /** Casting a spell like this... */
+  spell?: QueryKind;
+  /** ...from there, or in this way, */
+  way?: 'graveyard' | 'exile' | 'hand' | 'notHand' | 'kicked' | 'flashback' | 'faceDown' | 'notOwned' | 'second';
+  /** ...with (or without) {X} in its cost, without any text, with this many colours. */
+  x?: boolean; noX?: boolean; plain?: boolean; colors?: number;
+  /** Activating an ability of a source like this, `named` like this (lower case). */
+  ability?: QueryKind; named?: string;
+  /** A cost that contains this symbol. */
+  symbol?: string;
+  special?: ('faceUp' | 'foretell' | 'cumulative' | 'unlock' | 'level')[];
+}
+/** Mana that may only be spent on some things, or not on some. */
+export interface ManaLimit { for?: ManaPurpose[]; not?: ManaPurpose[] }
+/** What happens when mana is spent on one of these purposes. */
+export interface ManaRider {
+  for?: ManaPurpose[];
+  uncounterable?: boolean;
+  /** The permanent it becomes gets this. */
+  enters?: { plus1?: number; keywords?: Keyword[]; until?: 'endOfTurn' | 'yourNextTurn' };
+  text?: string; targets?: TargetKind[]; effects?: Effect[];
+}
+/** Unspent mana that is not just mana. */
+export interface TiedMana { c: Color2; only?: ManaLimit; rider?: ManaRider; src?: string; /** Lasts until end of turn. */ keep?: boolean; /** Where it came from: snow, Treasure, Cave. */ kinds?: string[] }
 
 /**
  * Object filter used by targets, groups, costs, triggers and counts. Encoded in effect data as the
@@ -106,6 +150,8 @@ export interface Query {
   pcmp?: 'gt' | 'lt';
   /** Target slots only: from the same graveyard as the first target. */
   one?: boolean;
+  /** Saddled now; its controller's Ring-bearer; crewed or saddled the source this turn. */
+  saddled?: boolean; bearer?: boolean; helped?: boolean;
 }
 export type QueryKind = `q:${string}`;
 
@@ -133,7 +179,13 @@ export type Amt =
   | { n: 'greatest' | 'total'; of: 'power' | 'toughness' | 'mv' | 'counters'; q: QueryKind }
   /** How many different names, powers or colours matching permanents have. */
   | { n: 'distinct'; of: 'name' | 'power' | 'color' | 'mv'; q: QueryKind }
+  /** Your speed; how often the Ring has tempted you. */
+  | { n: 'speed' } | { n: 'ringTempted' }
   | { n: 'devotion'; c: Color[] } | { n: 'domain' } | { n: 'party' }
+  /** The greatest number of matching creatures with a creature type in common. */
+  | { n: 'commonType'; q: QueryKind }
+  /** 1 while this holds, otherwise 0. */
+  | { n: 'when'; if: Cond }
   /** Card types among cards in your graveyard. */
   | { n: 'cardTypes' }
   /** Matching spells cast this turn. */
@@ -155,7 +207,7 @@ export type Amt =
   /** Coins won or lost by the last flip, the last die roll, votes for an option. */
   | { n: 'wins' } | { n: 'losses' } | { n: 'rolled' } | { n: 'votes'; i: number }
   /** Matching cards in that player's zone; matching permanents that player controls. */
-  | { n: 'cardsIn'; zone: 'hand' | 'graveyard' | 'library'; of: EffectTarget; q?: QueryKind }
+  | { n: 'cardsIn'; zone: 'hand' | 'graveyard' | 'library' | 'exile'; of: EffectTarget; q?: QueryKind }
   | { n: 'controls'; of: EffectTarget; q: QueryKind }
   /** a * times + plus. */
   | { n: 'plus'; a: Amt; plus: number; times?: number };
@@ -168,7 +220,9 @@ export type Amt =
 export type TurnFact =
   | 'gained' | 'lost' | 'left' | 'died' | 'descended' | 'gyLeft' | 'crime' | 'drawn' | 'discarded' | 'sacrificed' | 'tokens'
   | 'cast' | 'castCreature' | 'castNoncreature' | 'castSpell' | 'castHand'
-  | 'in' | 'inCreature' | 'inArtifact' | 'inEnchantment' | 'inLand' | 'inNonland' | 'leftNonland' | 'attackers';
+  | 'in' | 'inCreature' | 'inArtifact' | 'inEnchantment' | 'inLand' | 'inNonland' | 'leftNonland' | 'attackers'
+  /** Sacrificed permanents by type (lower case), creatures that left, creature cards put into your graveyard, spells cast for a warp cost, noncombat damage taken. */
+  | `sac:${string}` | 'leftCreature' | 'gyCreature' | 'warped' | 'noncombat';
 
 export type AmtObject = 'self' | 'subject' | 'attachedTo' | 'chosen0' | 'chosen1' | 'chosen2';
 export type DoneFact = 'lifeLost' | 'lifeGained' | 'damage' | 'discarded' | 'milled' | 'left' | 'destroyed' | 'counters' | 'drawn'
@@ -206,6 +260,10 @@ export type Cond =
   | { k: 'step'; at: Step[] }
   /** Before attackers are declared, on any turn. */
   | { k: 'beforeAttacks' }
+  /** Your speed can still go up. */
+  | { k: 'mayAccelerate' }
+  /** You were not the starting player. */
+  | { k: 'wentSecond' }
   /** Never true here (a commander is needed). */
   | { k: 'never' }
   /** An object the ability knows about matches, as it is or last was. */
@@ -277,7 +335,9 @@ export interface Side { side?: EffectTarget }
 export type PermanentEffectTarget =
   | 'chosen0' | 'chosen1' | 'chosen2' | 'chosen3' | 'chosen4' | 'chosen5' | 'self' | 'triggerCreature'
   | 'allCreatures' | 'allOtherCreatures' | 'eachCreature' | 'opponentsCreatures' | 'creaturesYouControl' | 'otherCreaturesYouControl'
-  | 'allArtifacts' | 'allEnchantments' | 'allNonlandPermanents' | 'subject' | 'attachedTo' | 'mem' | QueryKind;
+  | 'allArtifacts' | 'allEnchantments' | 'allNonlandPermanents' | 'subject' | 'attachedTo' | 'mem' | QueryKind
+  /** The attachments of an object with these subtypes: "worn:chosen0:Equipment+Aura". */
+  | `worn:${string}:${string}`;
 
 /** `per` multiplies the printed number by a value read from the game. */
 export type Effect =
@@ -298,10 +358,10 @@ export type Effect =
   | { kind: 'loseLife'; player: EffectTarget; amount: number; per?: Amt }
   | { kind: 'mill'; player: EffectTarget; count: number; per?: Amt; exile?: boolean }
   | { kind: 'scry'; player: EffectTarget; count: number; per?: Amt; surveil?: boolean }
-  | { kind: 'createTokens'; /** Later effects speak of these tokens ('mem'). */ note?: boolean; attachSource?: boolean; count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[]; artifact?: boolean; enchantment?: boolean; tapped?: boolean; attacking?: boolean; per?: Amt; forPlayer?: EffectTarget; abilities?: TokenAbilities; text?: string; hasteNow?: boolean; atEnd?: 'sacrifice' | 'exile'; endAt?: DelayedAt; perPower?: Amt; legendary?: boolean }
+  | { kind: 'createTokens'; /** Later effects speak of these tokens ('mem'). */ note?: boolean; attachSource?: boolean; count: number; power: number; toughness: number; colors: Color[]; subtypes: string[]; name?: string; keywords?: Keyword[]; artifact?: boolean; enchantment?: boolean; /** Equipment and Vehicles. */ noncreature?: boolean; tapped?: boolean; attacking?: boolean; per?: Amt; forPlayer?: EffectTarget; abilities?: TokenAbilities; text?: string; hasteNow?: boolean; atEnd?: 'sacrifice' | 'exile'; endAt?: DelayedAt; perPower?: Amt; legendary?: boolean }
   | { kind: 'namedToken'; name: 'Treasure' | 'Food' | 'Clue' | 'Blood' | 'Gold' | 'Map' | 'Lander' | 'Junk' | 'Mutagen'; count: number; note?: boolean; tapped?: boolean; per?: Amt; forPlayer?: EffectTarget }
   | { kind: 'searchLand'; count: number; tapped: boolean; oneToHand?: boolean }
-  | { kind: 'search'; q: QueryKind; count: number; to: 'hand' | 'battlefield' | 'top'; tapped?: boolean }
+  | { kind: 'search'; q: QueryKind; count: number; to: 'hand' | 'battlefield' | 'top'; tapped?: boolean; /** Another player searches their own library. */ who?: EffectTarget }
   /** `reveal`: everyone sees all of them, or just the cards taken. */
   | { kind: 'dig'; count: number; take: number; q?: QueryKind; rest: 'bottom' | 'graveyard' | 'top'; optional?: boolean; reveal?: 'all' | 'taken' }
   | { kind: 'counterSpell'; target: 'chosen0' | 'subject'; exile?: boolean }
@@ -311,14 +371,16 @@ export type Effect =
   | { kind: 'exileGraveyard'; player: EffectTarget }
   | { kind: 'sacrifice'; target: PermanentEffectTarget }
   /** The player chooses permanents they control and sacrifices them (or does something else with them). */
-  | { kind: 'edict'; player: EffectTarget; q: QueryKind; count: number; act?: PickAct; per?: Amt; upTo?: boolean; any?: boolean }
+  | { kind: 'edict'; player: EffectTarget; q: QueryKind; count: number; act?: PickAct; per?: Amt; upTo?: boolean; any?: boolean; /** For the act 'attach': what they are attached to. */ host?: PermanentEffectTarget }
   | { kind: 'attach'; target: 'chosen0' | 'subject' }
   | { kind: 'gainControl'; target: PermanentEffectTarget; untilEndOfTurn?: boolean } & Side
   | { kind: 'loseGame'; player: EffectTarget }
   | { kind: 'setLife'; player: EffectTarget; amount: number }
   | { kind: 'regenerate'; target: PermanentEffectTarget }
-  | { kind: 'addMana'; mana: Color2[]; per?: Amt }
+  | { kind: 'addMana'; mana: Color2[]; per?: Amt; player?: EffectTarget; only?: ManaLimit; rider?: ManaRider; /** Lasts until end of turn. */ keep?: boolean }
   /** `who` decides (and pays) instead of the controller. */
+  /** Add mana whose colours are chosen as it is made. */
+  | { kind: 'manaChoice'; m: ManaProduction; keep?: boolean; player?: EffectTarget }
   | { kind: 'may'; prompt: string; cost?: string; who?: EffectTarget; effects: Effect[]; otherwise?: Effect[] }
   /** `who` may pay; `effects` happen if they do not, `then` if they do. */
   | { kind: 'unless'; who: EffectTarget; pay: Payment; prompt: string; effects: Effect[]; then?: Effect[] }
@@ -358,7 +420,7 @@ export type Effect =
   /** Each target place stands for one damage or one counter; the same target may fill several. */
   | { kind: 'divide'; what: 'damage' | 'counters'; targets: PermanentEffectTarget[]; name?: string }
   /** Cumulative upkeep: add an age counter, then pay the cost once per age counter or sacrifice it. */
-  | { kind: 'cumulative'; cost?: string; life?: number }
+  | { kind: 'cumulative'; cost?: string; life?: number; /** Or something done, or paid, once for each age counter. */ does?: Effect[]; pay?: Payment; text?: string }
   /** Turn into another card definition for good (an Incubator transforms). */
   | { kind: 'become'; def: 'phyrexian' }
   /** Exchange power and toughness, or set them, until end of turn. */
@@ -367,11 +429,19 @@ export type Effect =
   /** Create an Aura token attached to a creature. */
   | { kind: 'roleToken'; role: string; target: PermanentEffectTarget }
   /** Pay {X}: choose X, then the effects use it. */
-  | { kind: 'payX'; prompt: string; cost: string; effects: Effect[] }
+  | { kind: 'payX'; prompt: string; cost: string; effects: Effect[]; /** X energy instead of mana. */ energy?: boolean }
   | { kind: 'energy'; count: number; per?: Amt; player?: 'opponent' }
+  /** Change your speed, if you have any. */
+  | { kind: 'speed'; count: number; per?: Amt; player?: 'opponent' }
+  /** The Ring tempts you; and the event after a Ring-bearer was chosen. */
+  | { kind: 'ringTempts' } | { kind: 'ringTempted' }
+  /** It becomes saddled until end of turn; the source became crewed. */
+  | { kind: 'saddle'; target: PermanentEffectTarget } | { kind: 'crewed' }
+  /** Attach these permanents to another one, where that is possible; or take them off what they are on. */
+  | { kind: 'attachThese'; what: PermanentEffectTarget; to: PermanentEffectTarget } | { kind: 'unattach'; target: PermanentEffectTarget; st?: string[] }
   | { kind: 'monarch' }
   /** With `until`, a triggered ability that only lasts for a while. */
-  | { kind: 'emblem'; text: string; until?: 'endOfTurn' | 'yourNextTurn'; player?: EffectTarget; triggers?: TriggerDef[]; static?: StaticEffect[] }
+  | { kind: 'emblem'; text: string; name?: string; until?: 'endOfTurn' | 'yourNextTurn'; player?: EffectTarget; triggers?: TriggerDef[]; static?: StaticEffect[]; /** Multiplies the cost change of its first static, read as this happens. */ scale?: Amt }
   /** Until end of turn it is also a creature with this size (its printed size when omitted). */
   /** Until end of turn it has another colour, base size or set of abilities; see layers.ts. */
   | { kind: 'change'; target: PermanentEffectTarget; change: Omit<ChangeStatic, 'kind' | 'to' | 'if' | 'per'> }
@@ -414,7 +484,9 @@ export type Effect =
   | { kind: 'noop' };
 
 /** What a chosen permanent is made to do by `edict`. */
-export type PickAct = 'hand' | 'tap' | 'untap' | 'exile' | 'counter' | 'destroy';
+export type PickAct = 'hand' | 'tap' | 'untap' | 'exile' | 'counter' | 'destroy'
+  /** Attach it to `host`; make it your Ring-bearer; only remember it for the effects after this ('mem'). */
+  | 'attach' | 'bearer' | 'note';
 
 /** When a delayed effect happens: the next end step (default), any upkeep, your next upkeep, the end of combat, your next end step. */
 export type DelayedAt = 'upkeep' | 'yourUpkeep' | 'endCombat' | 'yourEnd';
@@ -522,6 +594,8 @@ export type TriggerEvent =
   | 'main1' | 'transforms' | 'dayChanges' | 'chapter' | 'levels' | 'unlocked'
   /** The card itself: cast, cycled. */
   | 'castSelf' | 'cycle'
+  /** Tapped for mana; `player` is who did it. */
+  | 'tapsForMana'
   | 'taps' | 'untaps' | 'targeted' | 'countersPut'
   /** One for each pair of creatures; `other` is the creature on the other side. */
   | 'blocksCreature' | 'blockedBy' | 'damageCreature' | 'combatDamageCreature'
@@ -532,6 +606,8 @@ export type TriggerEvent =
   /** Goes off whenever `when` is true and it is not already waiting to resolve. */
   | 'state'
   | 'explored' | 'coinWon'
+  /** Crewed or saddled something (`other`); became crewed or saddled; the Ring tempted you (about the Ring-bearer); you got energy. */
+  | 'crews' | 'saddles' | 'becomesCrewed' | 'becomesSaddled' | 'ringTempts' | 'getEnergy'
   | 'turnedUp';
 
 export interface AbilityMode { text: string; targets?: TargetKind[]; effects: Effect[] }
@@ -594,7 +670,18 @@ export type StaticEffect =
   /** Bonus to what this is attached to, to itself, or to every permanent matching `q`. */
   | { kind: 'bonus'; to: 'attached' | 'self' | QueryKind; power: number; toughness: number; keywords?: Keyword[]; per?: Amt; if?: Cond; cda?: boolean }
   /** Spells cost less generic mana (more when negative). */
-  | { kind: 'costLess'; q: QueryKind; n: number; who: 'you' | 'opp' | 'any'; if?: Cond; per?: Amt; add?: string }
+  | { kind: 'costLess'; q: QueryKind; n: number; who: 'you' | 'opp' | 'any'; if?: Cond; per?: Amt; add?: string } & CostScope & {
+    /** Coloured mana less; what does not fit is lost, or with `spill` comes off generic mana. */
+    pips?: string; spill?: boolean;
+    /** Costs at least this much mana in the end. */
+    floor?: number;
+    /** Only spells cast from there, or in this way. */
+    how?: 'graveyard' | 'exile' | 'hand' | 'notHand' | 'kicked' | 'faceDown' | 'notOwned';
+    /** Only the next such spell: the emblem holding this ends when it is cast. */
+    next?: boolean;
+    /** Only spells with {X} in their cost. */
+    x?: boolean;
+  }
   | { kind: 'extraLand'; n: number; if?: Cond }
   | { kind: 'noMaxHand' }
   /** You may play matching cards from your graveyard or the top of your library (`oncePerTurn`: once during each of your turns). */
@@ -607,11 +694,41 @@ export type StaticEffect =
   | { kind: 'openHand'; who: 'you' | 'opp' | 'all' }
   /** You control what this is attached to. */
   | { kind: 'control' }
+  /** Tapping one of these permanents for mana gives more: `times` as much, one more of the same type, or this mana. */
+  | { kind: 'tapMana'; to: 'attached' | QueryKind; who: 'you' | 'opp' | 'any'; times?: number; sameType?: boolean; colors?: ManaColor[]; units?: Color2[]; count?: number; each?: boolean; per?: Amt; if?: Cond }
+  /** Unspent mana (of these colours) is kept as steps end, or becomes another kind. */
+  | { kind: 'keepMana'; who: 'you' | 'opp' | 'any'; from?: Color2[]; become?: Color2; if?: Cond }
+  /** Mana (of these colours) may be spent as though it were any colour, on these purposes; `mine`: only on this permanent's own abilities. */
+  | { kind: 'manaAsAny'; who: 'you' | 'any'; from?: Color2[]; for?: ManaPurpose[]; mine?: boolean; if?: Cond }
   | ChangeStatic
   | RuleStatic
   | ReplaceStatic
   /** Activated abilities of matching permanents cost less generic mana, but at least `min` mana. */
-  | { kind: 'abilityLess'; q: QueryKind; n: number; min: number; equip?: boolean; if?: Cond };
+  | { kind: 'abilityLess'; q: QueryKind | 'attached'; n: number; min: number; equip?: boolean; if?: Cond } & CostScope & {
+    who?: 'you' | 'opp' | 'any'; per?: Amt;
+    /** Only abilities with a name that starts like this (lower case); not mana abilities; of cards there. */
+    named?: string; noMana?: boolean; zone?: 'graveyard' | 'hand' | 'any';
+  };
+
+/** Less mana (more when negative) when it targets something like this ('any': whatever it targets). */
+export interface AimPrice {
+  n: number;
+  pips?: string;
+  aim: TargetKind | 'any' | TargetKind[];
+  /** For each such target; only with two of them; times this amount read from the targets; for each colour of the target. */
+  each?: boolean; two?: boolean; per?: Amt; colors?: boolean;
+}
+/** When a cost change applies. */
+export interface CostScope {
+  /** Only the nth such spell or ability of the player's turn count. */
+  nth?: number;
+  /** Only when it targets the source, or something like this. */
+  aim?: 'self' | 'attached' | 'any' | TargetKind;
+  /** Once for each such target. */
+  eachAim?: boolean;
+  /** Only during the caster's own turn, or only during other turns. */
+  whoseTurn?: 'own' | 'other';
+}
 
 /** Changes what permanents are or which abilities they have (see layers.ts). */
 export interface ChangeStatic {
@@ -620,6 +737,7 @@ export interface ChangeStatic {
   if?: Cond;
   /** Card types, subtypes, supertypes and colours: replaced, added or removed. */
   types?: CardType[]; addTypes?: CardType[]; notTypes?: CardType[];
+  addSups?: string[];
   subs?: string[]; addSubs?: string[]; everyCreatureType?: boolean;
   colors?: Color[]; addColors?: Color[];
   /** Loses all abilities, or just these keywords; with `forever` it can't have them at all. */
@@ -635,7 +753,9 @@ export interface ChangeStatic {
 export interface RuleStatic {
   kind: 'rule';
   rule: 'cantCast' | 'maxSpells' | 'cantPlayLand' | 'cantGain' | 'uncounterable' | 'flash' | 'hexproof' | 'shroud' | 'skipDraw' | 'lifeLocked'
-    | 'cantLose' | 'noPrevent' | 'attackTax' | 'handSize';
+    | 'cantLose' | 'noPrevent' | 'attackTax' | 'handSize'
+    /** Your speed can go beyond 4. */
+    | 'overdrive';
   who: 'you' | 'opp' | 'any';
   q?: QueryKind;
   n?: number;
@@ -648,7 +768,7 @@ export interface RuleStatic {
 /** "If ... would ..., instead": consulted by every damage, life, draw, token, counter, enter and leave (see replace.ts). */
 export interface ReplaceStatic {
   kind: 'replace';
-  on: 'damage' | 'gainLife' | 'loseLife' | 'draw' | 'token' | 'counter' | 'graveyard' | 'enter';
+  on: 'damage' | 'gainLife' | 'loseLife' | 'draw' | 'token' | 'counter' | 'graveyard' | 'enter' | 'energy';
   /** Whose life, draw, token...; default the controller. */
   who?: 'you' | 'opp' | 'any';
   /** What the event happens to: permanents, and for damage also players. */
@@ -717,6 +837,8 @@ export interface AbilityCost {
   exileHere?: boolean;
   /** Tap other untapped creatures with this much total power. */
   crew?: number;
+  /** The same for a Mount: it becomes saddled. */
+  saddle?: boolean;
   /** A loyalty ability: change this planeswalker's loyalty by this much ('X' removes X). */
   loyalty?: number | 'X';
   /** Other cards or permanents used up to pay (chosen while paying). */
@@ -792,6 +914,8 @@ export interface CastNowStep { how?: number; targets?: string[]; pay?: string[];
 
 /** An extra or alternative way to cast a card. */
 export interface CastOptions {
+  /** Mana for each target beyond the first (strive). */
+  strive?: string;
   modes?: {
     min: number; max: number; list: AbilityMode[]; repeat?: boolean; kickedMax?: number;
     /** Mana for each chosen mode (spree). */
@@ -808,7 +932,9 @@ export interface CastOptions {
   alt?: { name: string; cost: string; if?: Cond };
   flashback?: string;
   /** Generic mana the spell costs less. */
-  less?: { n: number; per?: Amt; if?: Cond; /** Only when it targets something like this. */ aim?: TargetKind }[];
+  less?: { n: number; per?: Amt; if?: Cond; /** Coloured mana less. */ pips?: string; /** Only when it targets something like this. */ aim?: TargetKind }[];
+  /** Prices that depend on what it targets. */
+  aims?: AimPrice[];
   /** Creatures (convoke) or artifacts (improvise) may be tapped, or graveyard cards exiled (delve), to help pay. */
   help?: 'convoke' | 'improvise' | 'delve';
   /** Additional cost paid while casting. */
@@ -846,7 +972,9 @@ export interface ActivatedAbility {
   instantIf?: Cond;
   once?: boolean;
   /** Makes activating it cheaper; `to` replaces the mana cost. */
-  less?: { n?: number; per?: Amt; if?: Cond; to?: string }[];
+  less?: { n?: number; per?: Amt; if?: Cond; to?: string; /** Coloured mana less. */ pips?: string }[];
+  /** Prices that depend on what it targets. */
+  aims?: AimPrice[];
   /** Activations allowed each turn. */
   times?: number;
   /** Can only be activated once as long as this stays on the battlefield. */
@@ -898,6 +1026,8 @@ export interface CardDef {
   /** It can't block creatures matching this. */
   cantBlockQ?: QueryKind;
   toxic?: number;
+  /** Each life paid instead of coloured mana costs it loyalty. */
+  compleated?: boolean;
   /** Mana ability of a land or creature: "{T}: Add ...". */
   mana?: ManaProduction;
   /** Target specs for the spell and/or ETB trigger, in chosen-target order. */
@@ -1062,6 +1192,13 @@ export interface Permanent {
   faceDown?: 'morph' | 'manifest';
   /** Sacrificed at the next cleanup step. */
   brief?: boolean;
+  /** The turn it was last saddled; what crewed or saddled it, and on which turn. */
+  saddled?: number;
+  helpedBy?: { turn: number; ids: string[] };
+  /** The Ring-bearer of this player. */
+  bearer?: PlayerId;
+  /** This emblem is The Ring. */
+  ring?: boolean;
 }
 
 export interface PlayerState {
@@ -1079,8 +1216,13 @@ export interface PlayerState {
   lost?: boolean;
   /** Unspent mana; empties when the step changes. */
   mana?: Color2[];
+  /** Unspent mana with a restriction, a rider or a longer life. */
+  tiedMana?: TiedMana[];
   poison?: number;
   energy?: number;
+  speed?: number;
+  /** How often the Ring has tempted this player. */
+  ring?: number;
   experience?: number;
   prevent?: number;
   /** Exiled cards this player may play. */
@@ -1131,6 +1273,11 @@ export interface StackItem {
   as?: string;
   used?: string[];
   spent?: string;
+  /** Tags of the sources of the mana spent on it, one per mana: snow, Treasure, Cave. */
+  spentKinds?: string[];
+  uncounterable?: boolean;
+  /** What the permanent it becomes gets from the mana spent on it. */
+  entersWith?: NonNullable<ManaRider['enters']>[];
   trueCard?: string;
   /** What it becomes has haste (suspend). */
   haste?: boolean;
@@ -1192,7 +1339,7 @@ export type ChoiceEffect =
   | { kind: 'bolster'; player: PlayerId; count: number; subtype?: string }
   | { kind: 'exploreBin'; player: PlayerId; card: string }
   | { kind: 'connive'; player: PlayerId; count: number; perm: string }
-  | { kind: 'payX'; player: PlayerId; cost: string; effects: Effect[] }
+  | { kind: 'payX'; player: PlayerId; cost: string; effects: Effect[]; energy?: boolean }
   | { kind: 'handPick'; player: PlayerId; victim: PlayerId; exile?: boolean }
   | { kind: 'search'; player: PlayerId; to: 'hand' | 'battlefield' | 'top'; tapped?: boolean }
   | { kind: 'dig'; player: PlayerId; count: number; rest: 'bottom' | 'graveyard' | 'top'; reveal?: boolean }
@@ -1244,6 +1391,8 @@ export interface EffectCtx {
   /** Nothing has been chosen from the pool yet: all of it is remembered. */
   whole?: boolean;
   mem?: string[];
+  /** What chosen permanents are attached to. */
+  host?: string;
   each?: PlayerId;
   wins?: number;
   losses?: number;
@@ -1388,6 +1537,12 @@ export type GameEvent =
   | { type: 'dieRolled'; player: PlayerId; sides: number; result: number }
   | { type: 'voted'; player: PlayerId; option: string }
   | { type: 'explored'; player: PlayerId; permanentId: string }
+  | { type: 'speedChanged'; player: PlayerId; from: number; to: number }
+  | { type: 'ringTempted'; player: PlayerId; bearer?: string }
+  | { type: 'helped'; player: PlayerId; permanentId: string; by: string[]; how: 'crew' | 'saddle' | 'station' }
+  | { type: 'becameReady'; player: PlayerId; permanentId: string; how: 'crew' | 'saddle' }
+  | { type: 'permanentUnattached'; player: PlayerId; permanentId: string; card: string }
+  | { type: 'energyGained'; player: PlayerId; count: number }
   | { type: 'spellCopied'; player: PlayerId; card: string; stackId: string }
   | { type: 'dungeonRoom'; player: PlayerId; dungeon: string; room: string }
   | { type: 'scryed'; player: PlayerId; count: number; surveil?: boolean }
@@ -1396,6 +1551,7 @@ export type GameEvent =
   | { type: 'searched'; player: PlayerId; card: string; to: 'battlefield' | 'hand' }
   | { type: 'landPlayed'; player: PlayerId; card: string; permanentId: string }
   | { type: 'manaPaid'; player: PlayerId; cost: string; sources: string[]; helped?: number }
+  | { type: 'tappedForMana'; player: PlayerId; permanentId: string }
   | { type: 'spellCast'; player: PlayerId; card: string; stackId: string; targets: string[] }
   | { type: 'abilityActivated'; player: PlayerId; permanent: string; card: string; ability: number; name: string; targets: string[]; loyalty?: boolean }
   | { type: 'spellCountered'; player: PlayerId; card: string; by: string }

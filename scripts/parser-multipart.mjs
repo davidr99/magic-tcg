@@ -3,7 +3,7 @@
 // convert completely the whole card is rejected. See `faces` in packages/engine/src/types.ts.
 
 const COLOR_ORDER = ['W', 'U', 'B', 'R', 'G'];
-const COST = /^(?:\{(?:[WUBRGCX]|\d+|[WUBRG]\/[WUBRG])\})+$/;
+import { COST } from './parser-r2-mana.mjs';
 const ROMAN = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9, X: 10 };
 const MULTI_LAYOUTS = new Set(['saga', 'class', 'case', 'leveler', 'prototype', 'adventure', 'split', 'transform', 'modal_dfc', 'flip', 'prepare']);
 

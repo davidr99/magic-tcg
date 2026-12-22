@@ -176,10 +176,10 @@ function wake(s: GameState): GameState {
 
 const isSpell = (def: CardDef): boolean => def.cardTypes.some((t) => t === 'instant' || t === 'sorcery');
 
-function setTurn(s: GameState, def: CardDef, wantsStack: boolean): GameState {
+function setTurn(s: GameState, def: CardDef, wantsStack: boolean, part?: unknown): GameState {
   if (!wantsStack) return s;
   // Give a counterspell something to counter: the opponent casts a matching spell on their own turn.
-  const q = queriesOf(def).find((x) => x.z === 'stack');
+  const q = (part ? queriesOf(part as CardDef).find((x) => x.z === 'stack') : undefined) ?? queriesOf(def).find((x) => x.z === 'stack');
   // (Or we do, when it has to be our own.)
   const caster: PlayerId = q?.ctl === 'you' ? 'p1' : 'p2';
   s.activePlayer = caster;
@@ -325,7 +325,7 @@ export function exercise(def: CardDef): string[] {
       s.combat!.attackers.push(id);
       for (const x of s.players.p2.battlefield) if (s.cardDefs[s.cardOf[x.id]!]!.cardTypes.includes('creature')) s.combat!.blocks[x.id] = id;
     }
-    s = setTurn(s, def, wantsStack(ab.sorcery || ab.cost.loyalty !== undefined ? ab.targets : ab));
+    s = setTurn(s, def, wantsStack(ab.sorcery || ab.cost.loyalty !== undefined ? ab.targets : ab), ab);
     let acts = getLegalActions(s, 'p1').filter((a) => a.type === 'activateAbility' && a.permanent === id && a.ability === idx);
     if (acts.length === 0 && zone) for (const m of moments(def)) {
       const other = put(m, def);
@@ -350,7 +350,7 @@ export function exercise(def: CardDef): string[] {
       const id = board(s, 'p1', def, { plus1Counters: 3 });
       if (def.subtypes.includes('Aura') || def.subtypes.includes('Equipment')) attachTo(s, id);
       refreshDerived(s);
-      s = setTurn(s, def, wantsStack(st.activated));
+      s = setTurn(s, def, wantsStack(st.activated), st.activated);
       const has = s.players.p1.battlefield.filter((x) => s.derived?.[x.id]?.activated?.some((a) => st.activated!.some((b) => b.name === a.name)));
       if (has.length === 0) { if (st.if) return; throw new Error('nothing has it'); }
       const act = getLegalActions(s, 'p1').find((a) => a.type === 'activateAbility' && has.some((x) => x.id === a.permanent) && st.activated!.some((b) => b.name === s.derived![a.permanent]!.activated![a.ability]!.name));
@@ -379,7 +379,7 @@ export function exercise(def: CardDef): string[] {
     }
     if (t.on === 'cast') subject = VANILLA_ID(s);
     const part = t.modes ? { ...t.modes[mode]! } : t;
-    s = setTurn(s, def, wantsStack(part.targets));
+    s = setTurn(s, def, wantsStack(part.targets), part);
     s.triggerQueue = [{ controller: 'p1', source: id, text: 'test', targets: part.targets ?? [], chosen: [], effects: part.effects, subject, subjectPlayer: 'p2', amount: 2, ...(t.upTo ? { upTo: true } : {}) }];
     const events: GameEvent[] = [];
     flushTriggers(s, events);

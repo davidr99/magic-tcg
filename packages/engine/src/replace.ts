@@ -93,6 +93,8 @@ export function lifeGainAmount(state: GameState, player: PlayerId, amount: numbe
   return list.some((a) => a.st.lose) ? -n : n;
 }
 
+export const energyAmount = (state: GameState, player: PlayerId, count: number): number => better(active(state, 'energy').filter((a) => whose(a, player)), count);
+
 export function lifeLossAmount(state: GameState, player: PlayerId, amount: number): number {
   if (hasRule(state, player, 'lifeLocked')) return 0;
   return better(active(state, 'loseLife').filter((a) => whose(a, player)), amount);

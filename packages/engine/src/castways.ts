@@ -14,6 +14,8 @@ import { putCounters } from './amounts.js';
 import { refreshDerived } from './layers.js';
 import { graveyardOf } from './replace.js';
 import { castForbidden, castWithFlash } from './rules.js';
+import { priced, pricedTargets, prices, useNext } from './r2-costs.js';
+import { settlePaid, spellSpending, spendingHow, spendingOn, untilWhen } from './r2-mana.js';
 import { castVariants, inHandOrPlayable, modeSets, playSource, rebaseTargets, spellParts, targetCombos, type CastVariant, type PlaySource } from './legal.js';
 import { shuffle } from './rng.js';
 import { collectTriggers, describeTarget, triggerWard } from './triggers.js';
@@ -352,6 +354,7 @@ function settledCost(state: GameState, player: PlayerId, id: string, def: CardDe
   // Mana of any type may be spent on it; or it is free, though not on top of another way to pay.
   if (source?.anyMana) cost = cost.replace(/\{(?!X|\d)[^}]+\}/g, '{1}');
   if (v.aimed && !way?.faceDown) cost = reduceGeneric(cost, (def.cast?.less ?? []).filter((l) => l.aim).reduce((n, l) => n + l.n, 0));
+  if (v.price !== undefined) cost = priced(cost, v.price);
   return cost;
 }
 
@@ -377,6 +380,12 @@ function usualSource(state: GameState, player: PlayerId, id: string, v: Pick<Cas
 
 /** Every affordable way to cast the card from where it is (targets not considered). */
 export function wayVariants(state: GameState, player: PlayerId, id: string, forced?: Forced): CastVariant[] {
+  return spendingOn(spellSpending(state, player, id), () => wayVariantsNow(state, player, id, forced));
+}
+const howPaid = (def: CardDef, v: Pick<CastVariant, 'way' | 'kicked' | 'flashback' | 'extra'>): Parameters<typeof spendingHow>[0] => ({
+  kicked: (!!v.kicked && !!def.cast?.kicker) || !!v.extra?.some((n) => /kicker/i.test(n)), flashback: !!v.flashback, faceDown: v.way === FACE_DOWN_WAY, ...(v.way ? { way: v.way } : {}),
+});
+function wayVariantsNow(state: GameState, player: PlayerId, id: string, forced?: Forced): CastVariant[] {
   const def = defOf(state, id);
   const ps = state.players[player];
   const c = def.cast ?? {};
@@ -412,14 +421,16 @@ export function wayVariants(state: GameState, player: PlayerId, id: string, forc
       for (const kicked of c.kicker && !way?.faceDown ? [false, true] : [!!base.kicked]) for (const modes of way?.faceDown ? [undefined] : modeSets(def, kicked, extra)) {
         const v: Omit<CastVariant, 'cost'> = { ...base, ...(extra.length ? { extra } : {}), ...(kicked ? { kicked } : {}), ...(modes ? { modes } : {}) };
         const b = bill(def, v, forced);
+        spendingHow(howPaid(def, v));
+        const byTarget = way?.faceDown ? [undefined] : prices(state, player, def, () => { const p = spellParts(def, modes, v); return targetCombos(state, player, p.kinds, undefined, p.optional, def.colors, def); });
         const chooseX = hasX(b.mana) || b.costs.some((k) => k?.lifeX || k?.take?.some((t) => t.x));
         const free = !chooseX && hasX(def.manaCost) && !way?.faceDown;
         const xs: (number | undefined)[] = chooseX ? Array.from({ length: 20 }, (_, i) => i + 1) : [free ? 0 : undefined];
         const aims = !way?.faceDown && c.less?.some((l) => l.aim) ? [false, true] : [false];
         for (const x of xs) {
           let ok = false;
-          for (const aimed of aims) {
-            const w = { ...v, ...(x !== undefined ? { x } : {}), ...(aimed ? { aimed } : {}) };
+          for (const price of byTarget) for (const aimed of aims) {
+            const w = { ...v, ...(x !== undefined ? { x } : {}), ...(aimed ? { aimed } : {}), ...(price !== undefined ? { price } : {}) };
             const cost = settledCost(state, player, id, def, w, b.mana, forced);
             if (!costPayable(state, player, b.costs, x) || !plan(state, player, cost, needsFor(state, player, id, def, b, x), [], helpOf(def, way)).ok) continue;
             ok = true;
@@ -456,7 +467,8 @@ export function wayParts(def: CardDef, v: Pick<CastVariant, 'way' | 'extra' | 'm
 }
 
 /** Of these target choices, the ones that go with the price: a reduction for what it targets applies or not. */
-export function aimedTargets(state: GameState, player: PlayerId, def: CardDef, v: Pick<CastVariant, 'aimed' | 'way'>, combos: string[][]): string[][] {
+export function aimedTargets(state: GameState, player: PlayerId, def: CardDef, v: Pick<CastVariant, 'aimed' | 'way' | 'price'>, combos: string[][]): string[][] {
+  if (v.price !== undefined) combos = pricedTargets(state, player, def, v.price, combos);
   const aims = (def.cast?.less ?? []).filter((l) => l.aim);
   if (!aims.length || wayOf(def, v.way)?.faceDown) return combos;
   const good = new Set(aims.flatMap((l) => targetCandidates(state, player, l.aim!, undefined, def.colors)));
@@ -475,6 +487,9 @@ export function isVariant(v: CastVariant, a: Extract<Action, { type: 'castSpell'
 
 /** Cast a card for a chosen variant with everything settled. */
 function castCard(state: GameState, player: PlayerId, id: string, v: CastVariant, targets: string[], picks: string[][], events: GameEvent[], forced?: Forced, haste?: boolean): StackItem {
+  return spendingOn({ ...spellSpending(state, player, id), ...howPaid(defOf(state, id), v) }, () => castCardNow(state, player, id, v, targets, picks, events, forced, haste));
+}
+function castCardNow(state: GameState, player: PlayerId, id: string, v: CastVariant, targets: string[], picks: string[][], events: GameEvent[], forced?: Forced, haste?: boolean): StackItem {
   const def = defOf(state, id);
   const b = bill(def, v, forced);
   const needs = needsFor(state, player, id, def, b, v.x);
@@ -511,6 +526,8 @@ function castCard(state: GameState, player: PlayerId, id: string, v: CastVariant
     ...(v.kicked || used.some((n) => n.startsWith('Kicker') || n === 'Multikicker') ? { kicked: true } : {}),
     ...(v.flashback || b.way?.exile || source?.exileAfter ? { flashback: true } : {}), ...(used.length ? { used } : {}), ...(picks.flat().length ? { paid: picks.flat() } : {}), ...(trueCard ? { trueCard } : {}), ...(haste ? { haste } : {}),
   };
+  settlePaid(state, item, events);
+  useNext(state, player, card, def);
   state.stack.push(item);
   if (b.way?.timing === 'blocks' && state.combat) state.combat.blocksDeclared = true;
   usePicks(state, player, needs, picks, events);
@@ -529,7 +546,7 @@ export function castByWay(state: GameState, player: PlayerId, action: Extract<Ac
   const variant = same.find((v) => targetsOf(v).some((c) => sameList(c, targets)));
   if (!variant) throw new Error('Invalid or missing targets for this spell');
   const b = bill(def, variant);
-  const pay = nextPayment(state, player, variant.cost, needsFor(state, player, action.card, def, b, variant.x), action.pay, action.split, helpOf(def, b.way));
+  const pay = spendingOn({ ...spellSpending(state, player, action.card), ...howPaid(def, variant) }, () => nextPayment(state, player, variant.cost, needsFor(state, player, action.card, def, b, variant.x), action.pay, action.split, helpOf(def, b.way)));
   if ('error' in pay) throw new Error(pay.error);
   if ('ask' in pay) { askForAction(state, player, pay.ask, action, events); return false; }
   castCard(state, player, action.card, variant, targets, pay.picks, events);
@@ -757,6 +774,7 @@ export function entered(state: GameState, perm: Permanent, item: StackItem): voi
     if (state.cardOf[perm.id]!.startsWith('facedown')) perm.faceDown = 'morph';
   }
   if (item.haste && defOf(state, perm.id).cardTypes.includes('creature')) (perm.modifiers ??= []).push({ power: 0, toughness: 0, keywords: ['haste'], expires: 'permanent' });
+  for (const w of item.entersWith ?? []) if (w.keywords && defOf(state, perm.id).cardTypes.includes('creature')) (perm.modifiers ??= []).push({ power: 0, toughness: 0, keywords: w.keywords, ...untilWhen(perm, w.until) });
   const def = item.trueCard ? state.cardDefs[item.trueCard]! : defOf(state, perm.id);
   const way = item.used?.map((n) => wayOf(def, n)).find(Boolean);
   if (way?.attacking) joinAttack(state, perm);

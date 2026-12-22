@@ -54,6 +54,7 @@ export function noteFacts(state: GameState, events: GameEvent[]): void {
       case 'damageDealt':
         if (e.target === 'p1' || e.target === 'p2') {
           if (!e.poison) bump(state, 'lost', e.target, e.amount);
+          if (e.kind !== 'combat') bump(state, 'noncombat', e.target, e.amount);
         } else if (e.source) {
           const by = (((state.turnFacts ??= {}).hurtBy ??= {})[e.target] ??= []);
           if (!by.includes(e.source)) by.push(e.source);
@@ -62,7 +63,9 @@ export function noteFacts(state: GameState, events: GameEvent[]): void {
       case 'permanentLeft': {
         bump(state, 'left', e.controller);
         const def = state.cardDefs[e.card];
-        if (e.reason === 'sacrifice') bump(state, 'sacrificed', e.controller);
+        if (e.reason === 'sacrifice') { bump(state, 'sacrificed', e.controller); for (const t of new Set([...(def?.cardTypes ?? []), ...(def?.subtypes ?? [])])) bump(state, `sac:${t.toLowerCase()}`, e.controller); }
+        if (state.left?.[e.permanentId]?.creature ?? def?.cardTypes.includes('creature')) bump(state, 'leftCreature', e.controller);
+        if (e.to === 'graveyard' && !e.token && def?.cardTypes.includes('creature')) bump(state, 'gyCreature', e.owner);
         if (!def?.cardTypes.includes('land')) bump(state, 'leftNonland', e.controller);
         if (e.to === 'graveyard') {
           if (state.left?.[e.permanentId]?.creature ?? def?.cardTypes.includes('creature')) bump(state, 'died', e.controller);
@@ -73,9 +76,10 @@ export function noteFacts(state: GameState, events: GameEvent[]): void {
       case 'cardDiscarded':
         bump(state, 'discarded', e.player);
         if (lasting(state.cardDefs[e.card])) bump(state, 'descended', e.player);
+        if (state.cardDefs[e.card]?.cardTypes.includes('creature')) bump(state, 'gyCreature', e.player);
         break;
       case 'cardsMoved':
-        if (e.to === 'graveyard') { const n = e.cards.filter((c) => lasting(state.cardDefs[c])).length; if (n) bump(state, 'descended', e.player, n); }
+        if (e.to === 'graveyard') { const n = e.cards.filter((c) => lasting(state.cardDefs[c])).length; if (n) bump(state, 'descended', e.player, n); const m = e.cards.filter((c) => state.cardDefs[c]?.cardTypes.includes('creature')).length; if (m) bump(state, 'gyCreature', e.player, m); }
         if (e.from === 'graveyard') bump(state, 'gyLeft', e.player, e.count);
         break;
       case 'cardsDrawn': bump(state, 'drawn', e.player, e.count); break;
@@ -98,6 +102,7 @@ export function noteFacts(state: GameState, events: GameEvent[]): void {
         bump(state, 'cast', e.player);
         bump(state, types.includes('creature') ? 'castCreature' : 'castNoncreature', e.player);
         if (types.includes('instant') || types.includes('sorcery')) bump(state, 'castSpell', e.player);
+        if (item?.used?.includes('Warp')) bump(state, 'warped', e.player);
         if (item?.fromHand) bump(state, 'castHand', e.player);
         if (item?.flashback) bump(state, 'gyLeft', e.player);
         if (isCrime(state, e.player, e.targets)) bump(state, 'crime', e.player);

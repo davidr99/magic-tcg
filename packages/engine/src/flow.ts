@@ -1,4 +1,5 @@
 // Turn flow, priority, stack resolution, combat and state-based cleanup.
+import { emptyPools } from './r2-mana.js';
 import { castFacts, splitPaid } from './castways.js';
 import type { GameEvent, GameState, Permanent, PlayerId, StackItem, Step, TargetKind } from './types.js';
 import {
@@ -104,8 +105,7 @@ export function advanceStep(state: GameState, events: GameEvent[]): void {
   const prev = state.step;
   const active = state.activePlayer;
   // Unspent mana empties as each step ends.
-  delete state.players.p1.mana;
-  delete state.players.p2.mana;
+  emptyPools(state);
   switch (prev) {
     case 'upkeep':
       drawAndBeginMain(state, events);
