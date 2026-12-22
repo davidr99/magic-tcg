@@ -38,7 +38,7 @@ interface Occurrence {
   /** What kind of object did the targeting, or which counters were put. */
   what?: string;
   /** How a spell was cast. */
-  how?: { kicked?: boolean; graveyard?: boolean; notHand?: boolean; exile?: boolean; library?: boolean };
+  how?: { kicked?: boolean; graveyard?: boolean; notHand?: boolean; exile?: boolean; library?: boolean; notOwned?: boolean };
   /** Damage: noncombat, and who controls its source. */
   noncombat?: boolean;
   by?: PlayerId;
@@ -165,7 +165,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
     }
     case 'abilityActivated': {
       const a = state.cardDefs[e.card]?.activated?.[e.ability];
-      const cycled: Occurrence[] = a?.zone === 'hand' && a.cost.discardSelf && /cycling$/i.test(a.name ?? '') ? [{ on: 'cycle', subject: e.permanent, player: e.player, card: state.cardDefs[e.card]! }] : [];
+      const cycled: Occurrence[] = a?.zone === 'hand' && a.cost.discardSelf && /cycling$/i.test(a.name ?? '') ? [{ on: 'cycle', nth: countUp(state, `cycle:${e.player}`), subject: e.permanent, player: e.player, card: state.cardDefs[e.card]! }] : [];
       return [...cycled, ...(e.loyalty ? [{ on: 'loyaltyAbility' as const, subject: e.permanent, player: e.player }] : []), { on: 'activates' as const, subject: e.permanent, player: e.player, what: e.name, ...(e.stackId ? { item: e.stackId } : {}) }, ...targeting(state, e.player, e.targets, 'ability')];
     }
     case 'abilityTriggered': return targeting(state, e.player, e.targets, 'ability');
@@ -176,7 +176,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
       state.turnFacts.cast![e.player] = n;
       const card = state.cardDefs[e.card];
       return [
-        { on: 'cast', subject: item?.card, player: e.player, nth: n, ...(card ? { card } : {}), how: { kicked: !!item?.kicked, graveyard: item?.from === 'graveyard', notHand: !item?.fromHand, exile: item?.from === 'exile', library: item?.from === 'library' } }, { on: 'castSelf', subject: item?.card, player: e.player },
+        { on: 'cast', subject: item?.card, player: e.player, nth: n, ...(card ? { card } : {}), how: { kicked: !!item?.kicked, graveyard: item?.from === 'graveyard', notHand: !item?.fromHand, exile: item?.from === 'exile', library: item?.from === 'library', notOwned: !!item?.owner && item.owner !== e.player } }, { on: 'castSelf', subject: item?.card, player: e.player },
         ...(item?.from === 'graveyard' && card ? [{ on: 'gyLeave' as const, player: e.player, card }] : []), ...targeting(state, e.player, e.targets, 'spell', card),
       ];
     }
@@ -347,7 +347,7 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
             if (uses[`t${first}`]) continue;
             uses[`t${first}`] = 1;
           }
-          queue(state, {
+          for (let n = t.eachCounter ? Math.max(1, o.amount ?? 1) : 1; n > 0; n--) queue(state, {
             controller: src.controller, source: src.id, text: t.text ?? `${def.name} trigger`, targets: t.targets ?? [], chosen: [], effects: t.effects,
             ...(t.if ? { if: t.if } : {}), ...(t.upTo ? { upTo: true } : {}), ...(t.modes ? { modes: t.modes } : {}), ...(t.choose ? { choose: t.choose } : {}),
             ...(t.exert ? { exert: true, modes: [{ text: `Exert ${def.name}: ${t.text ?? ''}`, ...(t.targets ? { targets: t.targets } : {}), effects: t.effects }, { text: 'Do not exert it', effects: [] }] } : {}),

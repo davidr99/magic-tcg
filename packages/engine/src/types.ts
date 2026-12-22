@@ -104,8 +104,11 @@ export interface Query {
   pl?: 'any' | 'opp';
   /** Enchanted / equipped / has any counter / modified (counter, Equipment, or its controller's Aura) / monocoloured. */
   ench?: boolean; eqp?: boolean; anyctr?: boolean; mod?: boolean; mono?: boolean;
-  /** Any of these card names. */
+  /** Any of these card names; not this name. */
   name?: string[];
+  notName?: string;
+  /** Has the same name as the source. */
+  sameName?: boolean;
   /** Power greater ('gt') or less ('lt') than the source's. */
   pcmp?: 'gt' | 'lt';
   /** Target slots only: from the same graveyard as the first target. */
@@ -217,6 +220,8 @@ export type Cond =
   | { k: 'here' }
   /** A number read from the game, compared with fixed numbers or (with `cmp`) relative to another one. */
   | { k: 'amt'; a: Amt; min?: number; max?: number; cmp?: Amt }
+  /** You control at least `n` matching permanents with the same name as one another. */
+  | { k: 'alike'; q: QueryKind; n: number }
   /** At least one (or between `min` and `max`) of these objects match. */
   | { k: 'objs'; of: ObjectsOf; q?: QueryKind; min?: number; max?: number }
   /** You, an opponent, or the player the event is about: has the initiative, is the monarch, has completed a dungeon, or it is their turn. */
@@ -384,7 +389,7 @@ export type Effect =
   | { kind: 'moveCounters'; from: PermanentEffectTarget; to: PermanentEffectTarget; name?: string; count?: number }
   | { kind: 'removeCounters'; target: PermanentEffectTarget; name: string }
   | { kind: 'playerCounters'; player: EffectTarget; name: 'poison' | 'experience'; count: number; per?: Amt }
-  | { kind: 'proliferate' } | { kind: 'populate' }
+  | { kind: 'proliferate' } | { kind: 'populate'; how?: { tapped?: boolean; attacking?: boolean; haste?: boolean } }
   | { kind: 'amass'; subtype: string; count: number; per?: Amt }
   | { kind: 'bolster'; count: number; per?: Amt }
   | { kind: 'explore'; target: PermanentEffectTarget }
@@ -637,7 +642,7 @@ export interface TriggerDef {
   by?: 'spell';
   spell?: QueryKind;
   /** For `cast`: only spells cast this way. */
-  how?: 'kicked' | 'graveyard' | 'notHand' | 'exile' | 'library';
+  how?: 'kicked' | 'graveyard' | 'notHand' | 'exile' | 'library' | 'notOwned';
   /** For `playerDamaged`: only damage other than combat damage; only from sources you (don't) control. */
   noncombat?: boolean;
   /** The text also says "or copy": copies of spells count as well. */
@@ -650,6 +655,8 @@ export interface TriggerDef {
   /** For `countersPut`: which counters (default '+1'), and who put them there. */
   counter?: string;
   putBy?: 'you';
+  /** "Whenever a counter is put": once for each of the counters. */
+  eachCounter?: boolean;
   /** Works while the card is in this zone instead of on the battlefield. */
   zone?: 'graveyard';
   /** "You may exert this as it attacks. When you do, ...": decided as attackers are declared. */
@@ -961,6 +968,8 @@ export interface SpellCastTrigger {
 }
 
 export interface CardDef {
+  /** "A deck can have any number of cards named ~." */
+  anyNumber?: boolean;
   id: string;
   name: string;
   manaCost: string | null;
@@ -1281,7 +1290,7 @@ export type ChoiceEffect =
   | { kind: 'unless'; player: PlayerId; pay: Payment; effects: Effect[]; then: Effect[] }
   | { kind: 'choose'; player: PlayerId; options: Effect[][] }
   | { kind: 'proliferate'; player: PlayerId }
-  | { kind: 'populate'; player: PlayerId }
+  | { kind: 'populate'; player: PlayerId; how?: { tapped?: boolean; attacking?: boolean; haste?: boolean } }
   | { kind: 'bolster'; player: PlayerId; count: number; subtype?: string }
   | { kind: 'exploreBin'; player: PlayerId; card: string }
   | { kind: 'connive'; player: PlayerId; count: number; perm: string }

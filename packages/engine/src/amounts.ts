@@ -185,7 +185,12 @@ export function checkMore(state: GameState, c: Cond, ctx: Ctx, printed: boolean)
     case 'objs': { const n = objectAmount(state, { n: 'objs', of: c.of, ...(c.q ? { q: c.q } : {}) }, ctx); return n >= (c.min ?? (c.max === undefined ? 1 : 0)) && n <= (c.max ?? Infinity); }
     case 'aims': return aimsAt(state, c, ctx);
     case 'status': return hasStatus(state, c, ctx);
+    case 'alike': {
+      const names = permsMatching(state, c.q, ctx.controller, ctx.sourceId).filter((x) => x.controller === ctx.controller).map((x) => defOf(state, x.id).name);
+      return names.some((n) => names.filter((x) => x === n).length >= c.n);
+    }
     case 'onceDone': {
+      // How often the ability did it this turn.
       const done = (findPermanent(state, ctx.sourceId ?? '')?.perm ?? state.left?.[ctx.sourceId ?? '']?.perm)?.abilityUses?.[c.key] ?? 0;
       return c.n === undefined ? done > 0 : done === c.n;
     }

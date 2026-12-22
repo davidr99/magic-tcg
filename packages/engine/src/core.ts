@@ -190,6 +190,7 @@ export function cardMatches(def: CardDef, q: Query): boolean {
   if (q.mc && def.colors.length < 2) return false;
   if (q.mono && def.colors.length !== 1) return false;
   if (q.hist && !(types.includes('artifact') || def.supertypes.includes('legendary') || hasSubtype(def, 'Saga'))) return false;
+  if (q.notName && q.notName.toLowerCase() === def.name.replace(/ Token$/, '').toLowerCase()) return false;
   if (q.name && !q.name.some((n) => n.toLowerCase() === def.name.replace(/ Token$/, '').toLowerCase())) return false;
   if (q.mvmin !== undefined && def.manaValue < q.mvmin) return false;
   if (q.mvmax !== undefined && def.manaValue > q.mvmax) return false;
@@ -222,6 +223,7 @@ export function permMatches(state: GameState, perm: Permanent, q: Query, player:
   const def = lastDef(state, perm.id);
   // "Other" on an Aura or Equipment means other than the creature it is on.
   if (q.oth && (perm.id === sourceId || (perm.attachments.length > 0 && perm.attachments.includes(sourceId ?? '')))) return false;
+  if (q.sameName && (!sourceId || def.name !== lastDef(state, sourceId).name)) return false;
   if (q.ctl === 'you' && perm.controller !== player) return false;
   if (q.ctl === 'opp' && perm.controller === player) return false;
   if (q.def && (!state.combat || perm.controller === state.activePlayer)) return false;

@@ -24,6 +24,9 @@ export function makeR2Words(h, lib) {
     let m;
     const q = {};
     const card = zone ? ' (?:cards?|spells?)' : '';
+    if (!zone && (m = s.match(/^(.+?) (not )?named ~$/))) { const r = h.noun(m[1]), n = h.selfName?.(); return r && n ? { ...r, ...(m[2] ? { notName: n } : { name: [n] }) } : null; }
+    if (!zone && (m = s.match(/^(.+?) that(?:'s| is|'re| are) (?:an? )?tokens? or (?:an? )?([a-z]+)$/)) && singular.has(m[2])) { const r = h.noun(m[1]); return r && !r.any ? { ...r, any: [{ tok: true }, { st: [singular.get(m[2])] }] } : null; }
+    if ((m = s.match(/^(legendary) or ([a-z]+) (cards?|creatures?|permanents?)$/)) && singular.has(m[2])) { const r = /^card/.test(m[3]) ? (zone ? {} : null) : h.noun(m[3], { zone }); return r && { ...r, ...(zone ? h.noun('card', { zone }) ?? {} : {}), any: [{ sup: ['legendary'] }, { st: [singular.get(m[2])] }] }; }
     if (zone && (m = s.match(/^(.*?spells?) with \{x\} in (?:its|their) mana costs?$/))) { const r = /^spells?$/.test(m[1]) ? { z: 'stack' } : h.noun(m[1], { zone }); return r && { ...r, xcost: true }; }
     if (!zone && (m = s.match(/^(.+?) that(?:'s| is|'re| are) (?:an? )?([a-z]+)(?:,? (?:or|and\/or) (?:an? )?([a-z]+))?$/)) && singular.has(m[2]) && (!m[3] || singular.has(m[3]))) {
       const r = h.noun(m[1]);
@@ -45,6 +48,13 @@ export function makeR2Words(h, lib) {
     if (!zone && Object.keys(q).length) { const r = h.noun(s); if (r && !r.ctl && !r.oth) return { ...r, ...q }; }
     // Lists of unlike things: "artifact or Vampire", "Cleric, Druid, or planeswalker".
     if (zone && /and\/or|cards? (?:and|or) an? /.test(s)) return null;
+    if (zone && (m = s.match(/^(.*?)permanent (spells?|cards?)$/))) {
+      const kind = m[1] ? h.noun(`${m[1]}${/^card/.test(m[2]) ? 'card' : 'spell'}`, { zone }) : h.noun(/^card/.test(m[2]) ? 'card' : 'spell', { zone });
+      return kind && !kind.nt && !kind.t ? { ...kind, nt: ['instant', 'sorcery'] } : null;
+    }
+    if (!zone && (m = s.match(/^(.+?) that are ([a-z]+)s and\/or tokens$/)) && singular.has(m[2])) { const r = h.noun(m[1]); return r && !r.any ? { ...r, ...q, any: [{ st: [singular.get(m[2])] }, { tok: true }] } : null; }
+    if (!zone && (m = s.match(/^(.+?) with the same name as ~$/))) { const r = h.noun(m[1]); return r && { ...r, ...q, sameName: true }; }
+    if (zone === 'stack' && (m = s.match(/^(.*?spells?) with mana value (\d+) or (less|greater)$/))) { const r = h.noun(m[1], { zone }); return r && { ...r, [m[3] === 'less' ? 'mvmax' : 'mvmin']: Number(m[2]) }; }
     const parts = s.split(/,? (?:and\/or|or) |, /).map((x) => x.trim().replace(/^an? /, '')).filter(Boolean);
     if (parts.length < 2 || parts.length > 8) return null;
     const tail = zone ? s.match(new RegExp(`${card}$`))?.[0] : '';
@@ -76,6 +86,11 @@ export function makeR2Words(h, lib) {
     const [, what, c1, c2, verb] = m;
     const prior = priorKinds(env);
     const has = (f) => prior.some(f);
+    if (/^sacrificed/.test(verb) && env.paidOne === 'sac') { const q = h.noun(what); return plain(q) ? { of: 'paid', q } : null; }
+    if (/^exiled/.test(verb) && /\bcards?$/.test(what) && prior.some((e) => e.kind === 'place' && e.what === 'chosen0' && e.to === 'exile') && env.targets.length === 1) {
+      const q = /^(?:nontoken )?cards?$/.test(what) ? {} : h.noun(what, { zone: 'card' });
+      return q && !q.ctl && !q.oth ? { of: 'chosen0', q } : null;
+    }
     if (/\bcards?$/.test(what)) {
       const q = /^(?:nontoken )?cards?$/.test(what) ? {} : h.noun(what, { zone: 'card' });
       if (!q || q.ctl || q.oth) return null;
@@ -128,6 +143,7 @@ export function makeR2Words(h, lib) {
       const p = plain(q) && (m[2] === 'they' ? (env.who && !/^each/.test(env.who) ? env.who : env.trigger ? env.eventPlayer : null) : h.player(m[2], env));
       return p ? { n: 'controls', of: p, q: query(q) } : null;
     }
+    if (/^players? who lost life this turn$/.test(s)) return { n: 'sum', all: [{ n: 'truth', if: amt({ n: 'turn', f: 'lost', who: 'you' }, 1) }, { n: 'truth', if: amt({ n: 'turn', f: 'lost', who: 'opp' }, 1) }] };
     if ((m = s.match(/^experience counters? you have$/))) return { n: 'experience', who: 'you' };
     return null;
   }
@@ -299,7 +315,8 @@ export function makeR2Words(h, lib) {
       if (!base || m[1] === 'a player' || base.def || !base.who) return null;
       return [{ ...base, def: { when: amt({ n: 'spells', q: base.who, who: WHO[m[1]] }, n, n) } }];
     }
-    if ((m = s.match(/^(you|an opponent|a player) casts? an? (.+)$/))) { const e = eventCast(m[1], m[2]); return e && [e]; }
+    if ((m = s.match(/^(you|an opponent|a player) (?:casts? or cop(?:y|ies)) an? (.+)$/))) { const e = eventCast(m[1], m[2]); return e && [{ ...e, def: { ...e.def, copies: true } }]; }
+    if ((m = s.match(/^(you|an opponent|a player) casts? an(?:other)? (.+)$/) ?? s.match(/^(you|an opponent|a player) casts? a (.+)$/))) { const e = eventCast(m[1], m[2]); return e && [e]; }
     if (/^a player kicks a spell$/.test(s)) return [{ on: 'cast', player: 'any', spell: true, ...that, def: { how: 'kicked' } }];
     if ((m = s.match(/^~ enters (un)?tapped$/))) return [{ on: 'enters', who: 'self', it: 'self', def: { when: { k: 'self', q: query({ tap: !m[1] }) } } }];
     if (/^you sacrifice (?:it|~)$/.test(s)) return [{ on: 'sacrificed', who: 'self', selfGone: true }];
@@ -324,10 +341,12 @@ export function makeR2Words(h, lib) {
     return q ? { k: 'aims', q: query(q), ...o } : null;
   }
   function eventCast(p, text) {
-    let s = text, m, how, aim;
+    let s = text.replace(/^another /, ''), m, how, aim, same;
+    if ((m = s.match(/^(.+?) (?:you|they) don't own$/))) { how = 'notOwned'; s = m[1]; }
+    if ((m = s.match(/^(.+?) with mana value equal to ~'s power$/))) { const a = { n: 'mv', of: 'subject' }, b = { n: 'power', of: 'self' }; same = { k: 'and', all: [{ k: 'more', a, b, eq: true }, { k: 'more', a: b, b: a, eq: true }] }; s = m[1]; }
     if ((m = s.match(/^(.+?) that targets (only )?(.+)$/))) { if (!m[2]) return null; aim = aims(m[3], true); if (!aim) return null; s = m[1]; }
     if ((m = s.match(/^(.+?) from (exile|your library|the top of your library|your graveyard|their graveyard|anywhere other than (?:your|their) hand)$/))) { how = /exile/.test(m[2]) ? 'exile' : /library/.test(m[2]) ? 'library' : /graveyard/.test(m[2]) ? 'graveyard' : 'notHand'; s = m[1]; }
-    let when = aim;
+    let when = aim ?? same;
     if ((m = s.match(/^(.+?) while (.+)$/))) { const c = h.condition(m[2], {}); if (!c || when) return null; when = c; s = m[1]; }
     if (!how && !when && !/ (?:with \{x\} in its mana cost)$| or |^\w+ or /.test(s)) { const q = quick(s); if (!q) return null; return { on: 'cast', player: WHO[p], spell: true, who: query(q), ...that }; }
     const q = s === 'spell' ? {} : quick(s);

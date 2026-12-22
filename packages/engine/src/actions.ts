@@ -309,7 +309,7 @@ export function validateDeck(cardIds: string[], defs: Record<string, CardDef> | 
       continue;
     }
     if (def.cardTypes.includes('land')) lands++;
-    if (!isBasicLand(def)) byName.set(def.name, (byName.get(def.name) ?? 0) + 1);
+    if (!isBasicLand(def) && !def.anyNumber) byName.set(def.name, (byName.get(def.name) ?? 0) + 1);
   }
   for (const [name, n] of byName) {
     if (n > MAX_COPIES) errors.push(`Too many copies of "${name}" (${n} > ${MAX_COPIES})`);

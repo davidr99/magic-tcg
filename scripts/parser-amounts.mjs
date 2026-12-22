@@ -39,6 +39,8 @@ export function amountsParser(h) {
   /** Engine data for abilities written on a token. */
   function tokenAbilities(ids, subtypes, as = {}) {
     let text = as.words ? ids.join('\n') : ids.map((i) => quotes[i]).join('\n');
+    // A token whose own ability makes a token with an ability: "... with '{r}: this token gets +1/+0 until end of turn.'"
+    text = text.replace(/ with '((?:when|whenever|\{).+?\.?)'(?=\.?$)/s, (_x, q) => ` with "${q.replaceAll('this token', '~')}"`);
     // A named token speaks of itself by its name.
     if (as.name) text = text.replaceAll(as.name.toLowerCase(), '~');
     const creature = !as.types || as.types.includes('creature');

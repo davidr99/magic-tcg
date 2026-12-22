@@ -23,6 +23,9 @@ export function makeR2Copies(h, lib) {
     const parts = s.split(/(?:, and |,? and |, )(?=(?:it (?:is|has|enters|loses)|its (?:name|power|toughness)|is (?:not |an? |\d)|has |enters |loses |gains )\b)/);
     let types;
     let extra = false;
+    if (/^it has (?:~'s|its) other abilities$/.test(s)) return { abilities: 'OTHERS' };
+    const others = s.match(/^(.+) and it has its other abilities$/);
+    if (others) { const e = exceptOf(others[1], env); return e && !e.abilities ? { ...e, abilities: 'OTHERS' } : null; }
     for (const p0 of parts) {
       const p = p0.trim().replace(/^it /, '').replace(/^gains /, 'has ');
       let m;
@@ -148,10 +151,15 @@ export function makeR2Copies(h, lib) {
     const of = sourceOf(s2, env);
     if (!of) return null;
     const src = { it: env.it, itKind: env.itKind };
-    const who = creators(w, env);
+    const besides = w === 'each player other than its controller' && /^(?:chosen0|subject)$/.test(of);
+    const who = besides ? ['you'] : creators(w, env);
     if (!who || (attacking && w && w !== 'you')) return null;
     const count = num(n) ?? 1;
     const out = who.map((p, i) => ({ kind: 'copyToken', of, count, ...(tapped ? { tapped: true } : {}), ...(attacking ? { attacking: true } : {}), ...(ex ? { except: ex } : {}), ...(per ? { per } : {}), ...(p === 'you' ? {} : { forPlayer: p }), ...(i ? { noteMore: true } : {}) }));
+    if (besides) {
+      const [e] = out;
+      return [{ kind: 'cond', if: { k: 'objs', of, q: query({ ctl: 'you' }) }, effects: [{ ...e, forPlayer: 'opponent' }], otherwise: [e] }];
+    }
     if (!w || w === 'you') { env.made = { ...(src.it ? src : was), many: count > 1 || !!per }; env.it = 'mem'; env.itKind = 'perm'; }
     return out;
   }
@@ -401,6 +409,13 @@ export function makeR2Copies(h, lib) {
 
   /** Mark the abilities a copy keeps ("except it has this ability"). */
   function finish(def) {
+    if (def.cloneOf?.except?.abilities === 'OTHERS') {
+      if (def.blockLimit || def.cast || def.entersCounters || def.replace) return false;
+      const own = {};
+      for (const k of ['triggers', 'activated', 'static', 'mana', 'ward', 'toxic']) if (def[k]) own[k] = JSON.parse(JSON.stringify(def[k]));
+      def.cloneOf.except.abilities = { text: 'Its other abilities.', ...own };
+      if (def.keywords.length) def.cloneOf.except.keywords = [...def.keywords];
+    }
     let n = 0;
     const mark = (x) => {
       if (!x || typeof x !== 'object') return;

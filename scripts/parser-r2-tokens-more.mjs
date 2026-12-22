@@ -466,7 +466,7 @@ export function makeR2More(h, lib) {
   const LABELS = /^(?:boast|forecast|exhaust|max speed|solved|to solve|visit|prize|renew|cohort|grandeur|casualty|encore|threshold|corrupted|hellbent|kicker|ward|choose .*|.*choose one|companion|escape|flashback|cycling|parley|join forces|will of the council|council's dilemma|tempting offer|.*\{.*|.*:.*|.*\d.*|level.*|station.*|i+|iv|v)$/;
   const unlabel = (l) => rest.reword(plain(l));
   function plain(l) {
-    const m = l.match(/^([^—.•:«"]{3,45}) — ((?:when|whenever|at the|\{|parley — |each player reveals|tempting offer — |exile target|[+-]?\d).+)$/s);
+    const m = l.match(/^([^—.•:«"]{3,45}) — ((?:when|whenever|at the|\{|parley — |each player reveals|tempting offer — |exile target|[+-]?\d|you may have ~ enter|(?:sacrifice|discard|pay|remove|exile|tap) [^.]*: ).+)$/s);
     return m && !LABELS.test(m[1]) ? m[2] : l.replace(/^(?:parley|join forces|tempting offer|vivid|chroma|visit|imprint|will of the council|kinship|addendum|strive|inspired|bloodrush|sweep|radiance|domain|infusion|hero's reward) — /, (x) => (/^visit/.test(x) ? x : ''));
   }
   /** Short names a card calls itself by: "When Elanor enters" on Elanor Gardner. */

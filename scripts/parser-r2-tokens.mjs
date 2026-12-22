@@ -82,7 +82,7 @@ export function makeR2Tokens(h) {
     }
     if (late) { const k = words2keywords(late, out); if (!k) return null; keywords = k; }
     if (ids.length) {
-      const abilities = A.tokenAbilities(ids, subtypes, { types, name: out.name });
+      const abilities = A.tokenAbilities(ids, subtypes, { types, name: out.name ?? env.tokenName });
       if (!abilities) return null;
       out.abilities = out.abilities ? join(out.abilities, abilities) : abilities;
     }
@@ -217,7 +217,7 @@ export function makeR2Tokens(h) {
     let voja;
     if (!toks && (voja = what.match(/^([a-zà-ü',. -]+?), (an? .+)$/))) {
       // "create Voja, a legendary 4/2 ... token"
-      toks = counted(voja[2].replace(/\b(legendary )/, '$1'), env);
+      toks = counted(voja[2].replace(/\b(legendary )/, '$1'), wideNow() ? { ...env, tokenName: voja[1] } : env);
       toks = toks && toks.kind === 'createTokens' && !toks.name ? [{ ...toks, name: title(voja[1].replaceAll('~', env.cardName ?? '')) }] : null;
     }
     if (!toks) {

@@ -1101,7 +1101,7 @@ export function makeParser(subtypes) {
       return null;
     }
     if (c.cost.tap && c.zone) return null;
-    const env = { targets: [], permanent: !c.zone, cardName: base.cardName, equipment: base.equipment, vehicle: base.vehicle, hasX: /X/.test(c.cost.mana ?? '') || !!c.cost.counterX, paidOne: c.cost.sac?.count === 1 ? 'sac' : c.cost.tapOther?.count === 1 ? 'tap' : undefined, ...(c.cost.exileGy?.count === 1 ? { paidCard: true } : {}), it: c.zone ? undefined : 'self', itKind: c.zone ? undefined : 'perm', selfGone: !!(c.cost.sacrifice || c.cost.exileHere || c.cost.bounceSelf), fromGraveyard: c.zone === 'graveyard' };
+    const env = { targets: [], permanent: !c.zone, cardName: base.cardName, equipment: base.equipment, vehicle: base.vehicle, hasX: /X/.test(c.cost.mana ?? '') || !!c.cost.counterX, paidOne: c.cost.sac?.count === 1 ? 'sac' : c.cost.tapOther?.count === 1 ? 'tap' : undefined, ...(c.cost.exileGy?.count === 1 ? { paidCard: true } : {}), ...(c.cost.discard === 1 ? { paidDiscard: true } : {}), it: c.zone ? undefined : 'self', itKind: c.zone ? undefined : 'perm', selfGone: !!(c.cost.sacrifice || c.cost.exileHere || c.cost.bounceSelf), fromGraveyard: c.zone === 'graveyard' };
     const effs = effects(body, env);
     if (!effs || env.upTo) return null;
     if (env.hasX && !flags.xIs && !JSON.stringify(effs).includes('{"n":"x"}')) return null;
@@ -1458,11 +1458,11 @@ export function makeParser(subtypes) {
       if (env.targets.length) def.targets = env.targets.map((kind) => ({ for: 'spell', kind }));
       if (!spellEffects.length && !def.cast?.modes) return null;
     } else if (subs.includes('Aura') && !def.targets) return null;
-    if (types.includes('land') && !def.mana && !def.activated && !def.triggers) return null;
+    if (types.includes('land') && !def.mana && !def.activated && !def.triggers && !def.cloneOf) return null;
     if (!ways.finish(def, base, spellLines)) { parser.rejected = `(${lines.at(-1)})`; return null; }
     // An X or kicker that nothing reads means the text was misunderstood.
     const all = JSON.stringify(def);
-    if (base.hasX && !all.includes('{"n":"x"}')) return null;
+    if (base.hasX && !all.includes('{"n":"x"}') && !(r2t.isWide() && all.includes('{"n":"spent"}'))) return null;
     if (def.cast?.kicker && !def.cast.buyback && !def.cast.modes?.kickedMax && !all.includes('{"k":"kicked"}')) return null;
     // A "*" size must be defined by the card's own text.
     if (creature && (meta.power === undefined || meta.toughness === undefined)) {
@@ -1576,7 +1576,7 @@ export function makeParser(subtypes) {
     return e?.length === 1 && !e[0].per && ['damage', 'pump', 'addCounters', 'draw', 'gainLife', 'loseLife', 'mill', 'createTokens', 'namedToken', 'copyToken'].includes(e[0].kind) && !(e[0].kind === 'pump' && e[0].keywords) ? [{ ...e[0], per }] : null;
   };
   const zones = makeZones({ num, query, N, COUNTERS, COLORS, singular, noun, obj, player, addTarget, amount, each, clause, parseSentence, effects, condition, sentence, keywordList, scaled, selfName: () => parser.cardName });
-  const r2t = makeR2Tokens({ payment: tx.payment, N, num, query, COLORS, COUNTERS, KEYWORDS, singular, A, noun, amount, each, obj, player, clause, parseSentence, effects, condition, sentence, pretty, keywordList, snapshot, restore, addTarget, trigger, activated, statics, eventOf, costOf, keyword: keywordAbility });
+  const r2t = makeR2Tokens({ selfName: () => parser.cardName, payment: tx.payment, N, num, query, COLORS, COUNTERS, KEYWORDS, singular, A, noun, amount, each, obj, player, clause, parseSentence, effects, condition, sentence, pretty, keywordList, snapshot, restore, addTarget, trigger, activated, statics, eventOf, costOf, keyword: keywordAbility });
   /** A second try with the wider descriptions of parser-r2-tokens-words.mjs, only for what is not understood without them. */
   const twice = (read) => {
     const def = read();
