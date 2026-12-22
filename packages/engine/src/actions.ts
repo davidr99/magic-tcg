@@ -24,6 +24,7 @@ import {
   playLandBlockReason, playSource, playableElsewhere, requiredAttackers, targetCombos, variantTargets,
   validateDeclareAttackers, validateDeclareBlockers,
 } from './legal.js';
+import { someHaveToAttack } from './r2-rules.js';
 import { baseDefOf, faceDef, isSpecialAction, landFaces, makePreparedCopy, setFace } from './multipart.js';
 import { nextRandom, seedToRng, shuffle } from './rng.js';
 import { payLoyalty } from './walkers.js';
@@ -48,6 +49,7 @@ const VALID_KEYWORDS = new Set([
   'noCombatDamage', 'mustBlock', 'mustBeBlocked', 'lure', 'cantAttackAlone', 'cantBlockAlone', 'flanking',
   'ignoresDefender', 'untapsEachTurn', 'noActivate', 'noActivateNonMana',
   'assignsToughness', 'umbraArmor', 'exileIfDies', 'pro$color',
+  'mayStayTapped', 'phasing', 'banding', 'attacksAlone', 'cantRegen', 'attacksPlayer', 'cantSacrifice',
 ]);
 const VALID_STATICS = new Set([
   'anthem', 'attachedPump', 'attachedCantAttackOrBlock', 'bonus', 'costLess', 'extraLand', 'noMaxHand', 'control', 'change', 'rule', 'replace', 'abilityLess', 'playFrom', 'topCard', 'castSelf', 'openHand',
@@ -55,10 +57,11 @@ const VALID_STATICS = new Set([
 
 function validKeyword(k: string): boolean {
   if (VALID_KEYWORDS.has(k)) return true;
-  const m = /^(pro|hexfrom|shroudfrom|cantBlock|notBy|onlyBy|minBlockers|maxBlockers|ward):(.+)$/.exec(k);
+  const m = /^(pro|hexfrom|shroudfrom|cantBlock|notBy|onlyBy|minBlockers|maxBlockers|ward|walk|moreBlocks|goaded|attackWith|blockWith|lureBy):(.+)$/.exec(k);
   if (!m) return false;
+  if (m[1] === 'goaded') return true;
   if (m[1] === 'ward') return parseManaCost(m[2]!).valid;
-  try { return typeof paramQuery(m[2]!) === (m[1]!.endsWith('Blockers') ? 'number' : 'object'); } catch { return false; }
+  try { return typeof paramQuery(m[2]!) === (m[1]!.endsWith('Blockers') || m[1] === 'moreBlocks' ? 'number' : 'object'); } catch { return false; }
 }
 
 /** Checks a list of static abilities, including the abilities they grant. */
@@ -92,7 +95,7 @@ const VALID_EFFECTS = new Set([
   'unless', 'forPlayers', 'choose', 'reflex', 'removeFromCombat', 'skipUntap', 'provoke', 'cantBlockMe',
   'doubleCounters', 'moveCounters', 'removeCounters', 'playerCounters', 'proliferate', 'populate', 'amass', 'bolster', 'explore', 'connive', 'incubate', 'divide',
   'takeControl', 'ownersControl', 'exchangeControl', 'whileHeld', 'goad', 'phaseOut', 'phaseSwap', 'extraPhases', 'skipNext', 'winGame', 'lifeSwap', 'becomeBlocked',
-  'moveAttachment', 'mustBlockIt', 'tapAnyNumber', 'doubleSize', 'changeWhile', 'swapSizes',
+  'moveAttachment', 'mustBlockIt', 'tapAnyNumber', 'doubleSize', 'changeWhile', 'swapSizes', 'tapSwap', 'suspectIt',
   'cumulative', 'become', 'switchPT', 'basePT', 'roleToken', 'payX', 'nameChoice',
   'gather', 'gatherUntil', 'take', 'place', 'moveAll', 'eachDoes', 'playerMay', 'flip', 'roll', 'vote', 'clash', 'copySpell', 'returnSpell',
   'castFree', 'mayPlay', 'becomeCopy', 'exileIfDies', 'haste', 'untilNextTurn', 'drawReveal', 'link', 'recall', 'showMem', 'venture', 'initiative',
@@ -105,7 +108,7 @@ const VALID_TRIGGERS = new Set([
   'main1', 'transforms', 'dayChanges', 'chapter', 'levels', 'unlocked',
   'castSelf', 'cycle', 'taps', 'untaps', 'targeted', 'countersPut', 'blocksCreature', 'blockedBy', 'damageCreature', 'combatDamageCreature',
   'dealsDamage', 'dealsCombatDamage', 'dealtCombatDamage', 'playerDamaged', 'loseLife', 'scry', 'surveil', 'gyLeave', 'crime', 'expend',
-  'unblocked', 'youBlocked', 'drawStep', 'main2', 'endCombat', 'state',
+  'unblocked', 'youBlocked', 'drawStep', 'main2', 'endCombat', 'state', 'exerts',
   'explored', 'coinWon',
   'turnedUp',
 ]);
@@ -588,6 +591,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       if (state.activePlayer === player && state.step === 'declareAttackers' && !state.combat && requiredAttackers(state, player).length > 0) {
         throw new ActionError('A creature that attacks each combat if able must attack');
       }
+      if (state.activePlayer === player && state.step === 'declareAttackers' && !state.combat && someHaveToAttack(state, player).length > 0) throw new ActionError('At least one creature has to attack');
       if (mustDeclareBlocks(state, player)) throw new ActionError('A creature that must block, or be blocked, has to be');
       doPass(state, player, events);
       settle(state, events);
@@ -639,7 +643,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       }
       const variant = castVariants(state, player, action.card).find((v) => (v.face ?? 0) === (action.face ?? 0) && v.x === action.x && !!v.kicked === !!action.kicked && !!v.flashback === !!action.flashback && sameModes(v.modes, action.modes));
       if (!variant) throw new ActionError('This spell cannot be cast that way');
-      const combos = variantTargets(state, player, def, { modes: variant.modes });
+      const combos = variantTargets(state, player, def, { modes: variant.modes, x: variant.x });
       const targets = action.targets ?? [];
       if (!combos.some((c) => sameTargets(c, targets))) {
         throw new ActionError(combos.length === 1 && combos[0]!.length === 0 ? 'This spell takes no targets' : 'Invalid or missing targets for this spell');
@@ -690,7 +694,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       const ability = def.activated![action.ability]!;
       const perm = ability.zone ? undefined : findPermanent(state, action.permanent)?.perm;
       const kinds = abilityTargetKinds(ability);
-      const combos = targetCombos(state, player, kinds, action.permanent, undefined, def.colors);
+      const combos = targetCombos(state, player, kinds, action.permanent, undefined, def.colors, undefined, action.x);
       const targets = action.targets ?? [];
       if (kinds.length === 0) {
         if (targets.length !== 0) throw new ActionError('This ability takes no targets');
@@ -903,7 +907,8 @@ function getLegalActionsNow(state: GameState, player: PlayerId): Action[] {
       if (activationBlockReason(state, player, id, i, true) !== null) continue;
       const ability = def.activated[i]!;
       const combos = targetCombos(state, player, abilityTargetKinds(ability), id, undefined, def.colors);
-      for (const { x } of abilityCosts(state, player, id, ability)) for (const targets of combos) {
+      const byX = abilityTargetKinds(ability).some((k) => k.includes('"xv"'));
+      for (const { x } of abilityCosts(state, player, id, ability)) for (const targets of byX ? targetCombos(state, player, abilityTargetKinds(ability), id, undefined, def.colors, undefined, x) : combos) {
         out.push({ type: 'activateAbility', permanent: id, ability: i, ...(x !== undefined ? { x } : {}), ...(targets.length ? { targets } : {}) });
       }
     }

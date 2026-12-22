@@ -38,13 +38,30 @@ export function makeRules(h) {
     [/ (?:that's |that are |that is )?blocked by (.+)$/, (m) => rel('blockedBy', m[1])],
     [/ (target (?:player|opponent)) controls$/, (m) => { const env = cur; if (!env?.targets || env.upTo) return null; const kept = [env.it, env.itKind]; const p = h.player(m[1], env); if (!p) return null; [env.it, env.itKind] = kept; env.who = p; return { rel: [{ is: 'controlledBy', to: `@${p}` }] }; }],
     [/ (?:that player|they|defending player|the attacking player|its controller) controls?$/, (m) => mine(m[0].trim())],
-    [/ (?:that's |that are )?attacking you$/, () => ({ atk: true, ctl: 'opp' })],
+    [/ (?:that's |that are )?attacking you$/, () => ({ atk: true, ctl: 'opp', atPl: true })],
+    [/ (?:that's |that are )?attacking (?:them|that player|a player)$/, () => (cur?.trigger || !cur ? { atk: true, ctl: 'you', atPl: true } : null)],
+    [/ that (?:is|are|'s) enchanted by (?:an aura|auras) you control$/, () => ({ auraBy: true })],
+    [/ that attacked during (?:its|their) controller's last turn$/, () => ({ lastAtk: true })],
+    [/ that (?:blocked or was|blocked or were|were) blocked this turn$/, (m) => ({ foughtNow: / or /.test(m[0]) ? 'duel' : 'blocked' })],
+    [/ that (?:blocked or were|blocked or was) blocked by (.+?) this turn$/, (m) => { const a = rel('blockedNow', m[1]), b = rel('blockedByNow', m[1]); return a && { or: [a, b] }; }],
+    [/ with power equal to its toughness$/, () => ({ ptEq: true })],
+    [/ with (?:toughness greater than its power|power less than its toughness)$/, () => ({ not: { or: [{ ptEq: true }, { ptLess: true }] } })],
+    [/ with the (least|greatest) (power|mana value) among creatures they control$/, (m) => ({ extreme: `${m[1] === 'least' ? 'least' : 'most'}${m[2] === 'power' ? 'Power' : 'Mv'}`, extremeOwn: true })],
+    [/ with the (least|greatest) (power|mana value)(?: among (?:them|creatures|creatures on the battlefield))?$/, (m) => ({ extreme: `${m[1] === 'least' ? 'least' : 'most'}${m[2] === 'power' ? 'Power' : 'Mv'}` })],
+    [/ with (power|toughness|mana value|converted mana cost) (less than or equal to|less than|equal to) (the number of .+)$/, (m) => { const a = h.amount(m[3], { static: true, permanent: true, targets: [] }); return a && !/"x"|chosen/.test(JSON.stringify(a)) ? { cmpA: { of: { power: 'power', toughness: 'toughness' }[m[1]] ?? 'mv', is: { 'less than': '<', 'equal to': '=' }[m[2]] ?? '<=', a } } : null; }],
+    [/ with less than or equal to$/, () => null],
+    [/ (?:that )?you (own but don't control|neither own nor control|own)$/, (m) => ({ 'own but don\'t control': { own: 'you', ctl: 'opp' }, 'neither own nor control': { own: 'opp', ctl: 'opp' }, own: { own: 'you' } })[m[1]]],
+    [/ that's an? (artifact|creature|enchantment), (artifact|creature|enchantment), or (artifact|creature|enchantment)$/, (m) => ({ t: [m[1], m[2], m[3]] })],
+    [/ that (?:shares?|share) (?:a|one of those) (?:card |permanent )?types? with (?:it|that creature|that permanent)$/, () => rel('shareCardType', 'it')],
+    [/ with (?:power|toughness) less than or equal to (?:that creature|its)'s? power$/, () => rel('powerUpTo', 'that creature')],
+    [/ (?:that )?(?:~ is|it's) blocking$/, () => ({ rel: [{ is: 'blockedBy', to: '@self' }] })],
+    [/ that's attacking or blocking$/, () => ({ or: [{ atk: true }, { blk: true }] })],
+    [/ with flanking$/, () => ({ k: 'flanking' })], [/ with banding$/, () => ({ k: 'banding' })], [/ with phasing$/, () => ({ k: 'phasing' })],
+    [/ with equal or lesser mana value$/, () => (cur?.targets?.length === 1 ? { rel: [{ is: 'mvUpTo', to: '@chosen0' }] } : null)],
     [/ (?:that's |that are )?attacking (?:one of )?your opponents?$/, () => ({ atk: true, ctl: 'you' })],
     [/ (?:that's |that are )?attacking alone$/, () => ({ solo: true })],
-    [/ that (?:is|are|'s) enchanted by (?:an aura|auras) you control$/, () => null],
     [/ that (?:isn't|aren't) enchanted$/, () => ({ ench: false })],
     [/ blocking (?:or blocked by )?(~|it|that creature) this turn$/, () => null],
-    [/ with power equal to its toughness$/, () => null],
     [/ that (?:has|have) been dealt damage this turn$/, () => ({ hurt: true })],
     [/ named ([a-z' ,-]+)$/, () => null],
     [/ that blocked (.+?) this turn$/, (m) => rel('blockedNow', m[1])],
@@ -94,6 +111,10 @@ export function makeRules(h) {
   const PRE = [
     [/^((?:other |another )?)unblocked attacking /, { atk: true, blkd: false }], [/^((?:other |another )?)unblocked /, { blkd: false }], [/^((?:other |another )?)blocked attacking /, { atk: true, blkd: true }],
     [/^((?:other |another )?)blocked /, { blkd: true }], [/^((?:other |another )?)goaded /, { goad: true }],
+    [/^((?:other |another )?)attacking modified /, { atk: true, mod: true }], [/^((?:other |another )?)attacking historic /, { atk: true, hist: true }], [/^((?:other |another )?)nonattacking, nonblocking /, { atk: false, blk: false }], [/^((?:other |another )?)nonattacking /, { atk: false }], [/^((?:other |another )?)nonblocking /, { blk: false }],
+    [/^((?:other |another )?)suspected /, { susp: true }],
+    ...['green and\\/or blue', 'white and\\/or blue', 'black and\\/or red', 'red and\\/or white', 'green and\\/or white', 'blue and\\/or black', 'black and\\/or green', 'red and\\/or green'].map((x) => [new RegExp(`^((?:other |another )?)${x} `), { c: x.split('and\\/or').map((y) => COLORS[y.trim()]) }]),
+    [/^((?:other |another )?)blocking or blocked /, { or: [{ blk: true }, { blkd: true }] }], [/^((?:other |another )?)1\/1 /, { pmin: 1, pmax: 1, tmin: 1, tmax: 1 }],
   ];
   function noun(text, opts = {}) {
     const s = text.trim();
@@ -175,6 +196,27 @@ export function makeRules(h) {
     const me = (q) => ({ k: 'self', q: query(q) });
     if (/^it's the first combat phase of (?:the|your) turn$/.test(s)) return { k: 'firstCombat' };
     if (/^you've completed a dungeon$/.test(s)) return { k: 'dungeonDone' };
+    if (/^it isn't a combat phase$/.test(s)) return not({ k: 'inCombat' });
+    if (/^blockers have been declared$/.test(s)) return { k: 'afterBlocks' };
+    if (/^it's nighttime$/.test(s)) return h.condition("it's night", env);
+    if (/^~ is a creature$/.test(s)) return me(C);
+    if ((m = s.match(/^a player (has more life|controls more (.+?)) than each other player$/))) {
+      const q = m[2] ? h.noun(m[2]) : null;
+      if (m[2] && !q) return null;
+      const amt = (w) => (q ? { n: 'count', q: query({ ...q, ctl: w }) } : { n: 'life', who: w === 'you' ? 'you' : 'opponent' });
+      const ahead = (a, b) => ({ k: 'more', a: amt(a), b: amt(b) });
+      return not({ k: 'and', all: [not(ahead('you', 'opp')), not(ahead('opp', 'you'))] });
+    }
+    if ((m = s.match(/^(?:it|enchanted creature)(?:'s| is) suspected$/)) && !free) return { k: 'host', q: query({ susp: true }) };
+    if (/^you control a land of each basic land type and a creature of each color$/.test(s)) return { k: 'and', all: [...['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'].map((x) => cnt({ t: ['land'], st: [x], ctl: 'you' }, 1)), ...['W', 'U', 'B', 'R', 'G'].map((x) => cnt({ ...C, c: [x], ctl: 'you' }, 1))] };
+    if (/^you control each creature on the battlefield with the greatest power$/.test(s)) return { k: 'and', all: [cnt({ ...C }, 1), cnt({ ...C, extreme: 'mostPower', own2: undefined, not: { ctl: 'you' } }, undefined, 0)] };
+    if (/^(?:that player|enchanted player) is the monarch$/.test(s) && free) return { k: 'isMonarch', who: 'host' };
+    if ((m = s.match(/^(?:it|~) attacked during (?:its controller's|your) last turn$/)) && free) return { k: 'attackedLast', who: s.startsWith('~') ? 'self' : 'host' };
+    if ((m = s.match(/^enchanted (creature|permanent|land|artifact)(?:'s| is|('s not| is not| isn't)) (?:an? )?(.+)$/))) {
+      const q = m[3] === 'face down' ? { fd: true } : COLORS[m[3]] ? { c: [COLORS[m[3]]] } : ['attacking', 'blocking', 'tapped', 'untapped', 'legendary'].includes(m[3]) ? h.noun(`${m[3]} permanent`) : h.noun(m[3]);
+      if (q) { const c = { k: 'host', q: query(q) }; return m[2] ? not(c) : c; }
+    }
+    if ((m = s.match(/^it(?:'s| is) (white|blue|black|red|green|a creature|an artifact|an enchantment|legendary)$/)) && free) return { k: 'hostOrSelf', q: query(COLORS[m[1]] ? { c: [COLORS[m[1]]] } : m[1] === 'legendary' ? { sup: ['legendary'] } : { t: [m[1].split(' ')[1]] }) };
     if ((m = s.match(/^(?:~|it)(?:'s| is) (monstrous|renowned|suspected)$/)) && selfIs) return { k: 'counters', name: m[1], min: 1 };
     if ((m = s.match(/^(?:~|it) has (defender|flying|haste|trample|first strike|menace|vigilance|reach|lifelink|deathtouch|indestructible|hexproof)$/)) && selfIs) return me({ k: h.KEYWORDS[m[1]] });
     if (/^you have exactly (\d+) life$/.test(s)) { const n = Number(s.match(/\d+/)[0]); return { k: 'life', min: n, max: n }; }
@@ -261,6 +303,8 @@ export function makeRules(h) {
     if (F[s]) return F[s]();
     if ((m = s.match(/^can't (attack|block) unless an? (.+?) also (?:attacks|blocks)$/))) { const q = h.noun(m[2].replace(/ creature$/, '') + ' creature'); return q ? [param(`${m[1]}With`, { q, n: 1 })] : null; }
     if (/^can block an additional ninety-nine creatures each combat$/.test(s)) return ['moreBlocks:99'];
+    if ((m = s.match(/^can't be blocked by (white|blue|black|red|green) and\/or (white|blue|black|red|green) creatures$/))) return [param('notBy', { c: [COLORS[m[1]], COLORS[m[2]]], ...C })];
+    if (/^attacks? (?:the opponent|target opponent) (?:this|each) (?:combat|turn) if able$/.test(s)) return ['mustAttack', 'attacksPlayer'];
     if ((m = s.match(new RegExp(`^can block (?:up to )?(?:an additional ${N}|${N} additional) creatures(?: each combat)?$`)))) return [param('moreBlocks', num(m[1] ?? m[2]))];
     if ((m = s.match(new RegExp(`^can block an additional ${N} creatures each combat$`)))) return [param('moreBlocks', num(m[1]))];
     if ((m = s.match(new RegExp(`^can't be blocked except by ${N} or more creatures$`)))) return [`minBlockers:${num(m[1])}`];
@@ -309,7 +353,19 @@ export function makeRules(h) {
     }[s];
     if (plain) return kw(plain);
     if (/^phases? out$/.test(s)) return null;
-    void base; void m;
+    if (/^(?:has|have) lure$/.test(s)) return kw(['lure']);
+    if ((m = s.match(/^(?:has|have) (.+?),? and ([a-z]+ \d+|renown \d+|melee|training|mentor)$/)) && !/"|\d/.test(m[1])) { const a = h.keywordList(m[1]); const b = a && verbs(`has ${m[2]}`, base); return b ? [...kw(a), ...b] : null; }
+    if ((m = s.match(/^(?:has|have) poisonous (\d+)$/))) return [{ kind: 'change', text: `poisonous ${m[1]}`, triggers: [{ on: 'combatDamagePlayer', who: 'self', text: `That player gets ${m[1]} poison counters`, effects: [{ kind: 'playerCounters', player: 'triggerPlayer', name: 'poison', count: Number(m[1]) }] }] }];
+    // Keyword abilities that stand for a whole ability are granted as that ability.
+    if ((m = s.match(/^(?:has|have) ([a-z]+(?: (?:\d+|\{.+\}))?)$/)) && !h.keywordList(m[1])) {
+      const tmp = { keywords: [], power: 0, toughness: 0 };
+      if (!h.keywordAbility(m[1], tmp, { creature: true, cardName: 'It', colors: [], subtypes: [] })) return null;
+      const { keywords, power, toughness, triggers, activated, static: statics, ...more } = tmp;
+      void power; void toughness;
+      if (/^(?:toxic|unleash|riot|bloodthirst|devour|modular|graft|fading|vanishing|sunburst|persist|undying) /.test(m[1]) || Object.keys(more).length || !(triggers || activated || statics) || /"self"/.test(JSON.stringify(activated ?? []) ) && false) return null;
+      return [{ kind: 'change', text: m[1], ...(triggers ? { triggers } : {}), ...(activated ? { activated } : {}), ...(statics ? { statics } : {}) }, ...(keywords.length ? kw(keywords) : [])];
+    }
+    void base;
     return null;
   }
 
@@ -331,6 +387,23 @@ export function makeRules(h) {
     if ((m = s.match(/^creatures can't attack you or planeswalkers you control unless their controller pays \{x\} for each of those creatures, where x is (.+)$/))) { const per = h.amount(m[1], { static: true }); return per && per.n !== 'x' ? r('attackTax', 'opp', { n: 1, per }) : null; }
     if ((m = s.match(/^creatures can't attack you or planeswalkers you control unless their controller pays (\d+) life for each of those creatures$/))) return r('attackTax', 'opp', { n: Number(m[1]), life: true });
     if ((m = s.match(/^enchanted player can't (gain life|cast more than one spell each turn|play lands)$/)) && base?.onPlayer !== undefined) return r({ g: 'cantGain', c: 'maxSpells', p: 'cantPlayLand' }[m[1][0]], 'any', { ...(m[1][0] === 'c' ? { n: 1 } : {}), host: true });
+    if ((m = s.match(/^all (.+?) able to block (~|enchanted creature|~ or enchanted creature) do so$/))) {
+      const q = h.noun(m[1]);
+      const kws = q && (m[1] === 'creatures' ? ['lure'] : [param('lureBy', q)]);
+      return kws ? (m[2] === '~' ? ['self'] : m[2] === 'enchanted creature' ? ['attached'] : ['self', 'attached']).map((to) => bonus(to, kws)) : null;
+    }
+    if ((m = s.match(/^(.+?) can't (attack or block|block) creatures you control$/))) {
+      const q = m[1] === 'enchanted creature' ? null : h.noun(m[1]);
+      if (m[1] !== 'enchanted creature' && !q) return null;
+      // Only the other player's creatures ever have a creature of yours to block.
+      return [q ? bonus(query({ ...q, ctl: 'opp' }), ['cantBlock']) : bonus('attached', ['cantBlock'], { if: { k: 'hostIs', who: 'opp' } }), ...(/attack/.test(m[2]) ? [null] : [])].filter(Boolean).length === (/attack/.test(m[2]) ? 0 : 1) ? [q ? bonus(query({ ...q, ctl: 'opp' }), ['cantBlock']) : bonus('attached', ['cantBlock'], { if: { k: 'hostIs', who: 'opp' } })] : null;
+    }
+    if ((m = s.match(/^(creatures(?: .+)?) can't attack you or block creatures you control$/))) { const q = h.noun(m[1]); return q && !q.ctl ? [{ kind: 'rule', rule: 'noAttackYou', who: 'opp', q: query(q) }, bonus(query({ ...q, ctl: 'opp' }), ['cantBlock'])] : null; }
+    if ((m = s.match(/^(.+?) your opponents control can't block, and they can't attack you( or planeswalkers you control)?$/))) { const q = h.noun(m[1]); return q && !q.ctl ? [bonus(query({ ...q, ctl: 'opp' }), ['cantBlock']), { kind: 'rule', rule: 'noAttackYou', who: 'opp', q: query(q), ...(m[2] ? { walkers: true } : {}) }] : null; }
+    if ((m = s.match(/^each creature that's (.+?) can't attack you( or planeswalkers you control)?$/))) { const q = h.noun(`creatures that are ${m[1]}`); return q ? [{ kind: 'rule', rule: 'noAttackYou', who: 'opp', q: query(q), ...(m[2] ? { walkers: true } : {}) }] : null; }
+    if ((m = s.match(/^enchanted creature can't be blocked unless defending player pays \{(\d+)\} for each creature they control that's blocking it$/))) return r('blockTax', 'any', { n: Number(m[1]), vs: query({ rel: [{ is: 'is', to: '@host' }] }) });
+    if (/^each opponent must attack with at least one creature each combat if able$/.test(s)) return r('someAttack', 'opp');
+    if (/^each opponent must attack you or a planeswalker you control with at least one creature each combat if able$/.test(s)) return r('someAttack', 'opp');
     if (/^players can't lose the game or win the game$/.test(s)) return [...r('cantLose', 'any'), ...r('cantWin', 'any')];
     if (/^you can't win the game and your opponents can't lose the game$/.test(s)) return [...r('cantWin', 'you'), ...r('cantLose', 'opp')];
     if ((m = s.match(/^you(?:,|( and)) (.+?) have (hexproof|shroud)$/))) { const t = m[2].replace(/^planeswalkers you control, and /, 'planeswalkers you control and ').split(/ and /); const l = t.map((x) => (x === '~' ? 'self' : h.noun(x))); return l.every(Boolean) ? [...r(m[3], 'you'), ...l.map((q) => bonus(q === 'self' ? 'self' : query(q), [m[3]]))] : null; }
@@ -382,6 +455,30 @@ export function makeRules(h) {
       return st ? add([...st.statics, { kind: 'rule', rule: 'noAttackYou', who: 'any', q: query({ rel: [{ is: 'is', to: '@host' }] }), ...(m[2] ? { walkers: true } : {}) }]) : false;
     }
     if (/^~ enters tapped and doesn't untap during your untap step$/.test(bare)) { def.entersTapped = true; def.keywords.push('doesntUntap'); return true; }
+    if (/^~ enters under the control of an opponent of your choice$/.test(bare)) { def.entersOpp = true; return true; }
+    if (/^you may exert ~ as it attacks$/.test(bare)) { (def.triggers ??= []).push({ on: 'attacks', who: 'self', exert: true, text: "it won't untap during your next untap step", effects: [] }); return true; }
+    if (/^this effect doesn't remove (?:auras|~)(?: already attached to (?:that creature|it))?$/.test(bare)) return false;
+    // "As long as A, X. Otherwise, Y."
+    if ((m = bare.match(/^as long as (.+?), (.+)\. otherwise, (.+)$/))) {
+      const c = h.condition(m[1], {});
+      const host = /^(?:it|that creature) /;
+      const [a, b] = [m[2], m[3]].map((x) => c && h.fixed().sentences(x.replace(host, /enchanted/.test(m[1]) ? 'enchanted creature ' : '~ '), { ...base }));
+      if (!a || !b || [...a.statics, ...b.statics].some((x) => x.if || !['bonus', 'change', 'rule'].includes(x.kind))) return false;
+      return add([...a.statics.map((x) => ({ ...x, if: c })), ...b.statics.map((x) => ({ ...x, if: not(c) }))]);
+    }
+    // "Each creature you control has vigilance if it's white, hexproof if it's blue, and trample if it's green."
+    if ((m = bare.match(/^each (.+?) has (\w[\w ]* if it's \w+(?:, (?:and )?\w[\w ]* if it's \w+)+)$/))) {
+      const q = h.noun(m[1]);
+      const list = q && !q.c && m[2].split(/, (?:and )?/).map((x) => { const y = x.match(/^(.+?) if it's (\w+)$/); const k = y && h.keywordList(y[1]); return k && COLORS[y[2]] ? bonus(query({ ...q, c: [COLORS[y[2]]] }), k) : null; });
+      return list && list.every(Boolean) ? add(list) : false;
+    }
+    if ((m = bare.match(/^(.+?) (can't attack(?: or block)?|can't block|can't be blocked|doesn't untap during its controller's untap step) (if|unless) ((?:it|that player|enchanted|its|~|her|his)\b.+)$/)) && !/ pays | blocked by/.test(bare)) {
+      const host = /^enchanted /.test(m[1]);
+      let c = h.condition(m[4].replace(/^(?:her|his) /, "~'s "), {});
+      if (c?.k === 'hostOrSelf') c = { k: host ? 'host' : 'self', q: c.q };
+      const to = c && h.fixed().subject(m[1], { ...base });
+      if (c && (to === 'self' || to === 'attached') && !(host && /"self"/.test(JSON.stringify(c)))) return add([bonus(to, h.fixed().verbs(m[2], [], base)[0].keywords, { if: m[3] === 'if' ? c : not(c) })]);
+    }
     if ((m = bare.match(/^~ (doesn't untap during your untap step|can't attack) if (.+)$/))) { const c = h.condition(m[2], {}); return c ? add([bonus('self', m[1].startsWith('d') ? ['doesntUntap'] : ['cantAttack'], { if: c })]) : false; }
     // "~ gets +1/+1 as long as A, has flying as long as B, and has trample as long as C".
     if (/ as long as .+, .+ as long as /.test(bare) && !/"/.test(bare)) {
@@ -415,6 +512,15 @@ export function makeRules(h) {
     return null;
   }
 
+  /** "Tap enchanted creature": only ever printed where it is yours. */
+  function cost(p, c) {
+    const busy = c.sac || c.discard || c.tapOther || c.bounce || c.exileGy || c.counterFrom || c.crew;
+    let m;
+    if (busy || !(m = p.match(/^(tap|sacrifice) enchanted (?:creature|land|permanent)$/))) return false;
+    c[m[1] === 'tap' ? 'tapOther' : 'sac'] = { q: query({ ctl: 'you', rel: [{ is: 'is', to: '@host' }] }), count: 1 };
+    return true;
+  }
+
   // --- triggers ----------------------------------------------------------------------------
   function event(text, base) {
     const s = text.trim();
@@ -422,6 +528,16 @@ export function makeRules(h) {
     const HOST = '(?:enchanted player|enchanted opponent)';
     if ((m = s.match(new RegExp(`^the beginning of ${HOST}'s (upkeep|draw step|end step|first main phase|precombat main phase)$`)))) return [{ on: { upkeep: 'upkeep', 'draw step': 'drawStep', 'end step': 'endStep' }[m[1]] ?? 'main1', player: 'host', eventPlayer: 'hostPlayer', it: 'self' }];
     if ((m = s.match(/^the beginning of the upkeep of enchanted (?:creature|permanent|land|artifact|enchantment)'s controller$/)) || (m = s.match(/^the beginning of enchanted (?:creature|permanent|land|artifact|enchantment)'s controller's (upkeep|draw step|end step)$/))) return [{ on: { 'draw step': 'drawStep', 'end step': 'endStep' }[m[1]] ?? 'upkeep', player: 'host', eventPlayer: 'triggerPlayer', it: 'self' }];
+    if ((m = s.match(/^the beginning of the (end step|draw step|upkeep) of enchanted (?:creature|permanent|land|artifact|enchantment)'s controller$/))) return [{ on: { 'draw step': 'drawStep', 'end step': 'endStep', upkeep: 'upkeep' }[m[1]], player: 'host', eventPlayer: 'triggerPlayer', it: 'attachedTo' }];
+    if ((m = s.match(/^~ enters (untapped|tapped)$/))) return [{ on: 'enters', who: 'self', it: 'self', selfToo: true, def: { when: { k: 'self', q: query({ tap: m[1] === 'tapped' }) } } }];
+    // Several creatures attack a player, not a planeswalker.
+    if ((m = s.match(/^(one|two|three|four) or more (.+?) attack (a player|an opponent|one of your opponents)( or a planeswalker they control)?$/))) {
+      const q = h.noun(m[2]);
+      if (!q || (q.ctl !== 'you' && m[3] !== 'one of your opponents')) return null;
+      return [{ on: 'youAttack', player: 'you', eventPlayer: 'opponent', def: { when: cnt({ ...q, ctl: 'you', atk: true, ...(m[4] ? {} : { atPl: true }) }, num(m[1])) } }];
+    }
+    if ((m = s.match(/^~ attacks or blocks while (.+)$/))) { const c = h.condition(m[1], {}); return c ? ['attacks', 'blocks'].map((on) => ({ on, who: 'self', it: 'self', def: { when: c } })) : null; }
+    if (/^you exert an? creature$/.test(s)) return [{ on: 'exerts', player: 'you', who: query(C), it: 'subject' }];
     if (new RegExp(`^${HOST} is attacked$`).test(s)) return [{ on: 'youAttack', player: 'rival', atPlayer: true, env: { attacked: true } }];
     if ((m = s.match(new RegExp(`^${HOST} (casts a spell|draws a card|loses life|gains life|discards a card)$`)))) return [{ on: { 'casts a spell': 'cast', 'draws a card': 'draw', 'loses life': 'loseLife', 'gains life': 'gainLife', 'discards a card': 'discard' }[m[1]], player: 'host', eventPlayer: 'hostPlayer', ...(/life/.test(m[1]) ? { eventAmount: true } : {}), ...(m[1] === 'casts a spell' ? { spell: true } : {}) }];
     // "One of your opponents" is attacked only by your own creatures.
@@ -476,6 +592,88 @@ export function makeRules(h) {
     const before = h.snapshot(env);
     const back = () => { h.restore(env, before); at(env); return null; };
     const who = (t) => h.player(t, env);
+    { const front = s.match(/^for as long as (.+?), (.+)$/); if (front && !/ for as long as /.test(front[2])) return clause(`${front[2]} for as long as ${front[1]}`, env); }
+    if ((m = s.match(/^each player gains control of all (?:(permanents)|(.+?)) they own$/))) { const q = m[1] ? {} : h.noun(m[2]); return q ? [{ kind: 'ownersControl', q: query(q) }] : back(); }
+    { const e = more(s, env); if (e) return e; back(); }
+    // "Destroy that creature and ~", "untap up to one target creature and up to one target land".
+    if ((m = s.match(/^(destroy|tap|untap|exile|goad|regenerate) (.+)$/)) && / and |, /.test(m[2]) && !/^any number|\bboth\b/.test(m[2])) {
+      const parts = m[2].split(/, and |, | and (?!\/)/);
+      const out = [];
+      if (parts.length < 6 && parts.every((x) => /^(?:~$|it$|that |enchanted |equipped |another target |up to one (?:other )?target |target |all |each (?!other))/.test(x))) for (const x of parts) {
+        const kept = [env.it, env.itKind];
+        const e = h.clause(`${m[1]} ${x}`, env);
+        if (!e) { out.length = 0; break; }
+        if (x === '~') [env.it, env.itKind] = kept;
+        out.push(...e);
+      }
+      if (out.length) { if (parts.length > 1) env.it = undefined; return out; }
+      back();
+    }
+    if ((m = s.match(/^(untap|tap) and (goad) (.+)$/)) || (m = s.match(/^(tap) (.+) and (goad) it$/))) { const [a, b, x] = m[2] === 'goad' ? [m[1], m[2], m[3]] : [m[1], m[3], m[2]]; const o = perms(x, env); return o ? [{ kind: a, target: o }, { kind: b, target: o }] : back(); }
+    if ((m = s.match(/^(~|that creature|it) and (that creature|~|up to one other target creature.*?|target .+?) (phase out|gain .+|can't .+|get .+)$/))) {
+      const v = m[3].replace(/^phase /, 'phases ').replace(/^gain /, 'gains ').replace(/^get /, 'gets ');
+      const kept = [env.it, env.itKind];
+      const a = h.clause(`${m[1]} ${v}`, env);
+      if (a && m[1] === '~') [env.it, env.itKind] = kept;
+      const b = a && h.clause(`${m[2]} ${v}`, env);
+      if (b) env.it = undefined;
+      return b ? [...a, ...b] : back();
+    }
+    if ((m = s.match(/^have (.+?) (block|fight|exchange|gain|get|phase|attack|become)\b(.*)$/))) return clause(`${m[1]} ${m[2]}${/s$/.test(m[1]) ? '' : 's'}${m[3]}`, env) ?? h.clause(`${m[1]} ${m[2]}${/s$/.test(m[1]) ? '' : 's'}${m[3]}`, env);
+    if ((m = s.match(/^choose ((?:another |up to one (?:other )?)?target .+)$/)) && !/ and |opponent|player/.test(m[1])) { const o = perms(m[1], env); return o ? [{ kind: 'noop' }] : back(); }
+    if ((m = s.match(/^(?:enchanted|equipped) creature fights (.+)$/)) && env.permanent) { const o = perms(m[1], env); return /^chosen[01]$/.test(o ?? '') ? [{ kind: 'fight', a: 'attachedTo', b: o }] : back(); }
+    // Only what you control can be sacrificed by you.
+    if ((m = s.match(/^sacrifice (it|that (?:creature|artifact|permanent|land))$/)) && /^chosen\d$|^subject$/.test(env.it ?? '') && env.itKind === 'perm') return [{ kind: 'edict', player: 'you', q: query({ rel: [{ is: 'is', to: `@${env.it}` }] }), count: 1 }];
+    if ((m = s.match(/^that player sacrifices that creature$/)) && env.it === 'attachedTo') return [{ kind: 'sacrifice', target: 'attachedTo' }];
+    // Sizes and abilities in either order.
+    if ((m = s.replace(/^until end of turn, (.+)$/, '$1 until end of turn').match(/^(.+?) until end of turn(.*)$/))) {
+      const t = m[1] + m[2];
+      let g;
+      if ((g = t.match(/^(.+?) gains? (.+?) and gets? ([+-])x\/([+-])(x|0), where x is (.+)$/)) || (g = t.match(/^(.+?) gains? (.+?) and gets? ([+-])x\/([+-])(x|0)()$/))) {
+        const o = perms(g[1], env);
+        const kws = o && h.keywordList(g[2]);
+        const inner = { ...env, it: o, itKind: 'perm' };
+        const per = kws && (g[6] ? (/^its (?:power|toughness)$/.test(g[6]) && /^chosen\d|^self|^subject/.test(o) ? { n: g[6].slice(4), of: o } : h.amount(g[6], inner)) : env.hasX ? { n: 'x' } : null);
+        const w = (x) => (x === '-' ? -1 : 1);
+        return per ? [{ kind: 'pump', target: o, power: w(g[3]), toughness: g[5] === 'x' ? w(g[4]) : 0, per }, ...pump(o, kws)] : back();
+      }
+      if ((g = t.match(/^(.+?) gets? ([+-]\d+)\/([+-]\d+) for each (.+?) and gains? (.+)$/))) {
+        const o = perms(g[1], env);
+        const kws = o && h.keywordList(g[5]);
+        const per = kws && h.each(g[4], env);
+        return per ? [{ kind: 'pump', target: o, power: Number(g[2]), toughness: Number(g[3]), per }, ...pump(o, kws)] : back();
+      }
+      if ((g = t.match(/^(.+?) gains? protection from (artifacts|colorless) or from the color of your choice$/))) {
+        const o = perms(g[1], env);
+        const other = param('pro', g[2] === 'artifacts' ? { t: ['artifact'] } : { cl: true });
+        return o ? [{ kind: 'choose', prompt: 'Choose what it gains protection from', options: [{ text: g[2], effects: pump(o, [other]) }, ...Object.entries(COLORS).map(([w, c]) => ({ text: w, effects: pump(o, [`pro${c}`]) }))] }] : back();
+      }
+      if ((g = t.match(/^(.+?) gains? protection from the card type of your choice$/))) {
+        const o = perms(g[1], env);
+        return o ? [{ kind: 'choose', prompt: 'Choose a card type', options: ['artifact', 'creature', 'enchantment', 'instant', 'land', 'planeswalker', 'sorcery'].map((x) => ({ text: x, effects: pump(o, [param('pro', { t: [x] })]) })) }] : back();
+      }
+      if ((g = t.match(/^(.+?) gets? ([+-]\d+)\/([+-]\d+) or ([+-]\d+)\/([+-]\d+)$/))) { const o = perms(g[1], env); const p = (a, b) => ({ text: `${a}/${b}`, effects: [{ kind: 'pump', target: o, power: Number(a), toughness: Number(b) }] }); return o ? [{ kind: 'choose', prompt: 'Choose one', options: [p(g[2], g[3]), p(g[4], g[5])] }] : back(); }
+      if ((g = t.match(/^(.+?) loses? (.+?) or (.+)$/)) && !/ and |abilities/.test(t)) { const o = perms(g[1], env); const [a, b] = o ? [h.keywordList(g[2]), h.keywordList(g[3])] : []; const l = (k) => [{ kind: 'change', target: o, change: { lose: k } }]; return a && b ? [{ kind: 'choose', prompt: 'Choose what it loses', options: [{ text: g[2], effects: l(a) }, { text: g[3], effects: l(b) }] }] : back(); }
+      if ((g = t.match(/^(.+?) loses? (.+?) and gains? (.+)$/)) && !/abilities/.test(g[2])) { const o = perms(g[1], env); const [a, b] = o ? [h.keywordList(g[2]), h.keywordList(g[3])] : []; return a && b ? [{ kind: 'change', target: o, change: { lose: a } }, ...pump(o, b)] : back(); }
+      if ((g = t.match(/^(.+?) gets? ([+-]\d+)\/([+-]\d+) and loses? (.+)$/)) && !/abilities/.test(g[4])) { const o = perms(g[1], env); const a = o && h.keywordList(g[4]); return a ? [{ kind: 'pump', target: o, power: Number(g[2]), toughness: Number(g[3]) }, { kind: 'change', target: o, change: { lose: a } }] : back(); }
+    }
+    // For good: "it loses defender and gains trample", "that creature becomes green".
+    if (!/until|this turn|for as long/.test(s)) {
+      if ((m = s.match(/^(~|it|that creature) loses (.+?)(?: and gains (.+))?$/)) && !/abilities|life|\bcounters?\b/.test(m[2])) { const o = perms(m[1], env); const a = o && h.keywordList(m[2]), b = m[3] ? h.keywordList(m[3]) : []; return a && b ? [{ kind: 'changeWhile', target: o, change: { lose: a }, ...(b.length ? { keywords: b } : {}) }] : back(); }
+      if (/^(?:it|that creature|~|target .+?) (?:becomes|is|gains) /.test(s) && !/ becomes (?:the target|blocked|tapped|untapped|a copy|monstrous|renowned|prepared|unprepared|suspected)/.test(s) && !/ gains (?!haste$)/.test(s)) {
+        if ((m = s.match(/^(it|that creature|~) gains haste$/))) { const o = perms(m[1], env); return o ? [{ kind: 'haste', target: o }] : back(); }
+        const c = changing(s, env);
+        if (c) return [{ kind: 'changeWhile', ...c }];
+        back();
+      }
+    }
+    if (/^(?:simultaneously )?untap all tapped creatures and tap all untapped creatures$/.test(s)) return [{ kind: 'tapSwap', q: query(C) }];
+    if (/^that player simultaneously untaps each tapped artifact, creature, and land they control and taps each untapped artifact, creature, and land they control$/.test(s) && env.eventPlayer) return [{ kind: 'tapSwap', q: query({ t: ['artifact', 'creature', 'land'], rel: [{ is: 'controlledBy', to: '@who' }] }) }];
+    if ((m = s.match(/^you win the game if (.+)$/))) { const c = h.condition(m[1], env); return c ? [{ kind: 'cond', if: c, effects: [{ kind: 'winGame', player: 'you' }] }] : back(); }
+    if (/^skip the untap step of that turn$/.test(s)) return [{ kind: 'skipNext', player: 'you', what: 'untap' }];
+    if (/^target player takes two extra turns after this one$/.test(s)) { const p = who('target player'); return p ? [{ kind: 'extraTurn', player: p }, { kind: 'extraTurn', player: p }] : back(); }
+    if ((m = s.match(/^at the beginning of that turn's end step, (.+)$/)) && env.prior?.some((x) => x.kind === 'extraTurn')) { const e = h.clause(m[1], env); return e ? [{ kind: 'delay', at: 'nextTurnEnd', effects: e }] : back(); }
+    if ((m = s.match(/^at the beginning of (?:combat this turn|that combat), (.+)$/)) && !/until|if able/.test(m[1])) { const e = h.clause(m[1], env); return e ? [{ kind: 'delay', at: 'combat', effects: e }] : back(); }
     // --- control ---------------------------------------------------------------
     const held = env.permanent ? holding(s) : null;
     if (held) {
@@ -511,7 +709,15 @@ export function makeRules(h) {
       }
       if ((two = m[1].match(/^two target (.+?)(?: controlled by different players)?$/)) && !env.targets.length) {
         const q = h.noun(two[1]);
-        if (q && !q.ctl) { addTarget(env, query({ ...q, ctl: 'you' })); addTarget(env, query({ ...q, ctl: 'opp' })); return / controlled by different players$/.test(m[1]) ? [{ kind: 'exchangeControl', a: 'chosen0', b: 'chosen1' }] : back(); }
+        if (q && !q.ctl) { addTarget(env, query({ ...q, ctl: 'you' })); addTarget(env, query({ ...q, ctl: 'opp' })); if (/ controlled by different players$/.test(m[1])) return [{ kind: 'exchangeControl', a: 'chosen0', b: 'chosen1' }]; back(); at(env); }
+        const kind = two[1].match(/^(.+?)( you don't control)?( that share a (?:card|permanent) type)?$/);
+        const q1 = h.noun(kind[1]);
+        if (q1 && !q1.ctl) {
+          const q2 = { ...q1, ...(kind[2] ? { ctl: 'opp' } : {}) };
+          addTarget(env, query(q2));
+          addTarget(env, query({ ...q2, diff: true, ...(kind[3] ? { rel: [{ is: 'shareCardType', to: '@chosen0' }] } : {}) }));
+          return [{ kind: 'exchangeControl', a: 'chosen0', b: 'chosen1' }];
+        }
       }
       return back();
     }
@@ -600,6 +806,63 @@ export function makeRules(h) {
     }
     return back();
   }
+  /** Conditions about what the ability is about, printed at the end. */
+  function about(t, env) {
+    let m;
+    const is = (q) => (env.it === 'attachedTo' ? { k: 'host', q: query(q) } : /^(?:chosen\d|subject|self)$/.test(env.it ?? '') && env.itKind === 'perm' ? { k: 'is', of: env.it, q: query(q) } : null);
+    if ((m = t.match(/^(?:it|that creature|that permanent) (attacked|didn't attack|blocked) this turn$/))) { const c = is({ foughtNow: m[1] === 'blocked' ? 'blocked' : 'attacked' }); return c && (m[1][0] === 'd' ? not(c) : c); }
+    if ((m = t.match(/^(?:it|that creature|that permanent) has mana value (\d+) or (less|greater)$/))) return is({ [m[2] === 'less' ? 'mvmax' : 'mvmin']: Number(m[1]) });
+    if ((m = t.match(/^(?:it|that creature|that permanent)(?:'s| is) (?:an? )?(\w+)$/))) { const q = COLORS[m[1]] ? { c: [COLORS[m[1]]] } : h.noun(m[1]); return q && is(q); }
+    return null;
+  }
+  /** Further effects of these rules. */
+  function more(s, env) {
+    let m;
+    const back = ((b) => () => { h.restore(env, b); at(env); return null; })(h.snapshot(env));
+    if (env.pair && env.it === 'subject' && /\bthe other creature\b/.test(s)) return h.clause(s.replace(/\bthe other creature\b/g, 'that creature'), env);
+    if ((m = s.match(/^at end of combat, (.+)$/))) { const e = h.clause(m[1], env); return e ? [{ kind: 'delay', at: 'endCombat', effects: e }] : back(); }
+    if ((m = s.match(/^(destroy|sacrifice|exile|tap|untap) (it|that creature|that permanent|~) if (.+)$/)) || (m = s.match(/^(untap) (~) if (.+)$/))) { const c = about(m[3], env); const e = c && h.clause(`${m[1]} ${m[2]}`, env); return e ? [{ kind: 'cond', if: c, effects: e }] : back(); }
+    if ((m = s.match(/^(.+?) for each (?:creature|permanent) tapped this way$/)) && /"tapAnyNumber"/.test(JSON.stringify(env.prior ?? []))) {
+      const e = h.clause(m[1].replace(/\bthey\b/, 'they'), env);
+      const one = e?.length === 1 && !e[0].per && !e[0].keywords?.length && ['pump', 'gainLife', 'damage', 'draw', 'addCounters', 'loseLife', 'createTokens', 'mill'].includes(e[0].kind);
+      return one ? [{ ...e[0], per: { n: 'mem' } }] : back();
+    }
+    if ((m = s.match(/^(you may )?suspect (.+)$/)) || (m = s.match(/^()(.+?) becomes suspected$/))) { const o = perms(m[2], env); const e = o && [{ kind: 'suspectIt', target: o }]; return e ? (m[1] ? [{ kind: 'may', prompt: 'Suspect it?', effects: e }] : e) : back(); }
+    if ((m = s.match(/^(it|that creature|enchanted creature|~)(?:'s| is) no longer suspected$/))) { const o = perms(m[1], env); return o ? [{ kind: 'suspectIt', target: o, off: true }] : back(); }
+    if ((m = s.match(/^(.+?) attacks? (?:you|the opponent) this (?:turn|combat) if able$/))) {
+      const o = perms(m[1], env);
+      const mine = o && (o === 'self' || (/^chosen(\d)$/.test(o) && /"ctl":"you"/.test(env.targets[Number(o[6])])));
+      const theirs = o && /^chosen\d$/.test(o) && /"ctl":"opp"/.test(env.targets[Number(o[6])]);
+      return (/ the opponent /.test(s) ? o : theirs) && (mine || theirs || / the opponent /.test(s)) ? pump(o, ['mustAttack', 'attacksPlayer']) : back();
+    }
+    // Players for a while.
+    if ((m = s.match(/^(?:(until end of turn|until your next turn), )?you gain (hexproof|shroud|protection from .+?)(?: (until end of turn|until your next turn))?$/)) && (m[1] || m[3])) {
+      const until = /next/.test(m[1] ?? m[3]) ? 'yourNextTurn' : 'endOfTurn';
+      const em = (st, text) => ({ kind: 'emblem', text, until, static: st });
+      if (m[2] === 'protection from the color of your choice') return [{ kind: 'choose', prompt: 'Choose a color', options: Object.entries(COLORS).map(([w, c]) => ({ text: w, effects: [em([{ kind: 'rule', rule: 'proPlayer', who: 'you', q: query({ c: [c] }) }], `You have protection from ${w}`)] })) }];
+      if (m[2] === 'hexproof' || m[2] === 'shroud') return [em([{ kind: 'rule', rule: m[2], who: 'you' }], `You have ${m[2]}`)];
+      const st = rule(`you have ${m[2]}`, {});
+      return st ? [em(st, `You have ${m[2]}`)] : back();
+    }
+    if ((m = s.match(/^(?:until (?:end of turn|your next turn), )?your life total can't change(?: until end of turn| this turn)?$/)) && s !== "your life total can't change") return [{ kind: 'emblem', text: "Your life total can't change", until: /next/.test(s) ? 'yourNextTurn' : 'endOfTurn', static: [{ kind: 'rule', rule: 'lifeLocked', who: 'you' }] }];
+    if (/^players gain hexproof until end of turn$/.test(s)) return [{ kind: 'emblem', text: 'Players have hexproof', until: 'endOfTurn', static: [{ kind: 'rule', rule: 'hexproof', who: 'any' }] }];
+    // "Until your next turn, creatures your opponents control attack each combat if able": also those that come later.
+    if ((m = s.match(/^until your next turn, ((?:each |all )?creatures?(?: .+?)?) attacks? each combat if able$/))) { const q = h.noun(m[1].replace(/^(?:each|all) /, '')); return q ? [{ kind: 'emblem', text: h.sentence(s, env), until: 'yourNextTurn', static: [bonus(query(q), ['mustAttack'])] }] : back(); }
+    if ((m = s.match(/^(until your next turn|this turn), (creatures(?: .+?)? can't (?:attack|block)(?: .+)? unless their controller pays .+)$/))) {
+      const st = rule(m[2], {});
+      return st && !/"n":"x"/.test(JSON.stringify(st)) ? [{ kind: 'emblem', text: h.sentence(s, env), until: m[1] === 'this turn' ? 'endOfTurn' : 'yourNextTurn', static: st }] : back();
+    }
+    if ((m = s.match(/^exchange (target opponent|target player)'s life total with ~'s (power|toughness)$/)) && env.permanent) { const p = h.player(m[1], env); return p ? [{ kind: 'lifeSwap', a: p, b: m[2] === 'power' ? 'selfPower' : 'selfToughness' }] : back(); }
+    if ((m = s.match(/^(.+? gets? [+-]\d+\/[+-]\d+) and (.+? gets? [+-]\d+\/[+-]\d+) until end of turn$/))) { const a = h.clause(`${m[1]} until end of turn`, env); const b = a && h.clause(`${m[2]} until end of turn`, env); return b ? [...a, ...b] : back(); }
+    if ((m = s.match(/^until end of turn, (~ gets? [+-]\d+\/[+-]\d+) and (creatures you control gain [a-z ]+)$/))) { const a = h.clause(`${m[1]} until end of turn`, env); const b = a && h.clause(`${m[2]} until end of turn`, env); return b ? [...a, ...b] : back(); }
+    if (/^switch (?:its|his|her) power and toughness until end of turn$/.test(s) && env.itKind === 'perm' && env.it) return [{ kind: 'switchPT', target: env.it }];
+    if ((m = s.match(/^(.+?) gets? ([+-]\d+)\/([+-]\d+) until end of turn for each creature (blocking it|it's blocking)$/))) { const o = perms(m[1], env); const to = { self: '@self', subject: '@subject' }[o]; return to ? [{ kind: 'pump', target: o, power: Number(m[2]), toughness: Number(m[3]), per: { n: 'count', q: query({ ...C, rel: [{ is: m[4] === 'blocking it' ? 'blocking' : 'blockedBy', to }] }) } }] : back(); }
+    if ((m = s.match(/^destroy the creature with the least power$/))) return [{ kind: 'edict', player: 'you', any: true, act: 'bury', q: query({ ...C, extreme: 'leastPower' }), count: 1 }];
+    if (env.eventPlayer === 'hostPlayer' && (m = s.match(/^they (lose|draw|discard|mill|sacrifice|gain)\b(.*)$/))) return h.clause(`that player ${m[1]}s${m[2]}`, env);
+    if ((m = s.match(/^you and ((?:permanents|creatures|each permanent|each creature|planeswalkers) you control(?: .+)?) gain hexproof until end of turn$/))) { const o = perms(m[1], env); return o ? [{ kind: 'emblem', text: 'You have hexproof', until: 'endOfTurn', static: [{ kind: 'rule', rule: 'hexproof', who: 'you' }] }, { kind: 'pump', target: o, power: 0, toughness: 0, keywords: ['hexproof'] }] : back(); }
+    return null;
+  }
+
   /** "Target creature can't be blocked by Walls": what changes, without how long. */
   function temp(t, env) {
     for (const v of t.matchAll(/ (?=(?:gets?|gains?|has|have|can|can't|doesn't|don't|attacks?|blocks?|must|is|are) )/g)) {
@@ -646,6 +909,19 @@ export function makeRules(h) {
   /** Sentences about everything the one before was about. */
   function follow(list, env, out) {
     const line = list[0];
+    let m;
+    const before = out.at(-1);
+    // "If ~ was kicked, that creature gets +4/+4 until end of turn instead."
+    if ((m = line.match(/^if (.+?), (?:instead )?(.+?)(?: instead)?$/)) && /\binstead\b/.test(line) && before && !env.many) {
+      const snap = h.snapshot(env);
+      const c = h.condition(m[1], env);
+      const slots = env.targets.length;
+      const e = c && h.clause(m[2], env);
+      if (e?.length === 1 && env.targets.length === slots && e[0].kind === before.kind && JSON.stringify(e[0].target) === JSON.stringify(before.target) && JSON.stringify(e[0].player) === JSON.stringify(before.player)) { out.pop(); return { effects: [{ kind: 'cond', if: c, effects: e, otherwise: [before] }], used: 1 }; }
+      h.restore(env, snap);
+      return null;
+    }
+    if (/^(?:it|they|that creature|those creatures) can't be regenerated$/.test(line) && before?.kind === 'destroy') { before.noRegen = true; return { effects: [], used: 1 }; }
     if (!/\b(?:them|they|they're|those (?:creatures|permanents|lands|artifacts)|each of (?:them|those creatures))\b/.test(line) || /\btarget\b/.test(line)) return null;
     const one = single(line);
     if (/\b(?:they|them|those)\b/.test(one)) return null;
@@ -657,7 +933,9 @@ export function makeRules(h) {
       const q = parse(last.target);
       // What it did must not change whom the description fits.
       if (['pmin', 'pmax', 'tmin', 'tmax', 'pcmp', 'k', 'nk', 'xv'].some((k) => q[k] !== undefined) || (q.tap !== undefined && ['tap', 'untap'].includes(last.kind)) || last.kind === 'takeControl' || last.kind === 'phaseOut') return null;
-      about.push(last.target);
+      if (last.side === 'chosen0') about.push(query({ ...q, rel: [...(q.rel ?? []), { is: 'controlledBy', to: '@chosen0' }] }));
+      else if (last.side) return null;
+      else about.push(last.target);
     }
     if (!about.length) return null;
     const effs = [];
@@ -680,6 +958,21 @@ export function makeRules(h) {
       if (!list || !list.every((k) => k?.length === 1) || m[3] !== m[5]) return null;
       return list.map(([k]) => ({ kind: 'cond', if: cnt({ ...C, ctl: 'you', k }, 1), effects: pump(o, [k]) }));
     }
+    if ((m = s.match(/^at the beginning of your next upkeep, (pay (?:\{[^}]+\})+\. if you don't, you lose the game)$/))) { const e = effects(m[1], env); return e && [{ kind: 'delay', at: 'yourUpkeep', effects: e }]; }
+    if ((m = s.match(/^(sacrifice (an?|another|two|three) (.+?))(?:, then ([^.]+))?\. if you can't(?: sacrifice an? \w+)?, (.+)$/))) {
+      const n = m[2] === 'another' ? 1 : num(m[2]);
+      const q = h.noun((m[2] === 'another' ? 'other ' : '') + m[3].replace(/ of your choice$/, ''));
+      const snap = h.snapshot(env);
+      const a = q && h.effects(m[1] + (m[4] ? `, then ${m[4]}` : ''), env);
+      h.restore(env, snap);
+      const b = a && h.effects(m[5], env);
+      return b ? [{ kind: 'cond', if: cnt({ ...q, ctl: 'you' }, n), effects: a, otherwise: b }] : null;
+    }
+    if ((m = s.match(/^that player sacrifices (an?|two) (.+?)(?: of their choice)?\. if (?:the player|they) can't, (.+)$/)) && env.eventPlayer) {
+      const q = h.noun(m[2]);
+      const b = q && h.effects(m[3], env);
+      return b ? [{ kind: 'cond', if: { k: 'amt', a: { n: 'controls', of: env.eventPlayer, q: query(q) }, min: num(m[1]) }, effects: [{ kind: 'edict', player: env.eventPlayer, q: query(q), count: num(m[1]) }], otherwise: b }] : null;
+    }
     if ((m = s.match(/^pay ((?:\{[^}]+\})+)\. if you don't, you lose the game$/))) return [{ kind: 'may', prompt: `Pay ${m[1].toUpperCase()}? If you don't, you lose the game`, cost: m[1].toUpperCase(), effects: [], otherwise: [{ kind: 'loseGame', player: 'you' }] }];
     if ((m = s.match(/^each player gains control of (?:all|each) (.+?)$/))) return null;
     if ((m = s.match(/^that player may pay ((?:\{[^}]+\})+)\. if the player does, untap (?:the|that) creature$/)) && env.eventPlayer) return [{ kind: 'may', who: env.eventPlayer, prompt: `Pay ${m[1].toUpperCase()} to untap it?`, cost: m[1].toUpperCase(), effects: [{ kind: 'untap', target: 'attachedTo' }] }];
@@ -700,7 +993,29 @@ export function makeRules(h) {
     if ((m = s.match(/^until end of turn, gain control of (target .+?) and it gains haste((?:\. .+)?)$/))) return h.effects(`gain control of ${m[1]} until end of turn. it gains haste until end of turn${m[2]}`, env);
     if ((m = s.match(/^gain control of (all .+?|target .+?) until end of turn, untap (?:that creature|them|it), and (?:it gains|they gain) haste until end of turn$/))) return h.effects(`gain control of ${m[1]} until end of turn. untap it. it gains haste until end of turn`, env);
     if ((m = s.match(/^untap (all creatures) and gain control of them until end of turn\. they gain haste until end of turn$/))) return h.effects('gain control of all creatures until end of turn. untap them. they gain haste until end of turn', env);
-    return null;
+    return loop(s.split(/\.\s+/), env);
+  }
+  /** Sentence by sentence, with the ways to go on from one to the next that only this file knows. */
+  function loop(list, env) {
+    if (list.length < 2 || /"/.test(list.join())) return null;
+    const out = [], earlier = env.prior ?? [];
+    for (let i = 0; i < list.length; i++) {
+      const line = list[i];
+      env.prior = [...earlier, ...out];
+      const f = i > 0 ? follow(list.slice(i), env, out) : null;
+      if (f) { out.push(...f.effects); i += f.used - 1; continue; }
+      if (i > 0 && (/^(?:then )?(?:if|when) (?:you|they|the player|that player|the first player) (?:do|does|can't|don't|doesn't)\b|^otherwise\b|\binstead\b|this way\b|^for each\b|^you may [^.]*\bpay\b/.test(line) || /^(?:then )?(?:if|when) (?:you|they|the player|that player) (?:do|does|can't|don't|doesn't)\b/.test(list[i + 1] ?? ''))) {
+        // The rest belongs together.
+        if (/^(?:then )?(?:if|when) (?:you|they|the|that|no)\b|^otherwise|\binstead\b/.test(line) || /this way\b/.test(line) && !out.some((x) => x.kind === 'tapAnyNumber')) return null;
+        const e = /^(?:then )?(?:if|when) /.test(list[i + 1] ?? '') ? h.effects(list.slice(i).join('. ').replace(/^then /, ''), env) : null;
+        if (e) return [...out, ...e];
+      }
+      if (env.many && /\b(?:it|that creature|they|them|those creatures)\b/.test(line)) return null;
+      const e = h.effects(line, env);
+      if (!e) return null;
+      out.push(...e);
+    }
+    return out.length ? out : null;
   }
 
   const KEPT = /^(?:boast|exhaust|forecast|max speed|channel|cycling|cohort|renew|solved|to solve|grandeur|kicker|companion|splice onto arcane|specialize|\w+cycling|partner|escalate|visit|case|power-up|gift|prize|secret|activate|station|imprint)\b/i;
@@ -708,10 +1023,52 @@ export function makeRules(h) {
   function plainText(card, meta, raw) {
     let out = raw.split('\n').map((l) => { const m = l.match(/^([A-Z0-9][\w' ,!.-]{2,38}) — (?=[A-Z{~\d])/); return m && !KEPT.test(m[1]) && !/[.:]/.test(m[1]) ? l.slice(m[0].length) : l; }).join('\n');
     const first = card.name.split(' // ')[0].split(/[ ,]/)[0];
-    if (meta.supertypes.includes('legendary') && first.length > 3 && first !== card.name && !singular.has(first.toLowerCase()) && !/^(?:the|king|lord|lady|captain|queen|general|master|doctor|great|black|white|blue|green|red)$/i.test(first)) out = out.replace(new RegExp(`(?<![\\w'-])${first}(?![\\w-]|,? (?:the|of|,))(?!'s [A-Z])`, 'g'), card.name.split(' // ')[0]);
+    if (meta.supertypes.includes('legendary') && first.length > 3 && first !== card.name && !singular.has(first.toLowerCase()) && !/^(?:the|king|lord|lady|captain|queen|general|master|doctor|great|black|white|blue|green|red)$/i.test(first)) { const whole = card.name.split(' // ')[0]; out = out.split(whole).join('\u0001').replace(new RegExp(`(?<![\\w'-])${first}(?![\\w-]|,? (?:the|of|,))(?!'s [A-Z])`, 'g'), whole).replaceAll('\u0001', whole); }
     return out === raw ? null : out;
   }
-  function prepare(lines) { cur = null; return lines; }
+  function prepare(lines, card, base) { cur = null; return lines.flatMap((l) => tidy(l, card, base)); }
+  /** The same rule in the words the rest of the parser knows. */
+  function tidy(l, card, base) {
+    if (/["“]/.test(l)) return [l];
+    let m;
+    const third = (t) => t.replace(/\beach of those (creatures|permanents)\b/g, (_m, x) => `that ${x.slice(0, -1)}`).replace(/\bthose (creatures|permanents|artifacts) (gain|get|become|don't|can't)\b/g, (_m, x, v) => `that ${x.slice(0, -1)} ${{ "don't": "doesn't", "can't": "can't" }[v] ?? v + 's'}`).replace(/\bthose (creatures|permanents|artifacts)\b/g, (_m, x) => `that ${x.slice(0, -1)}`)
+      .replace(/\bthey (gain|get|become)\b/g, 'it $1s').replace(/\bthem\b/g, 'it').replace(/\btheir controllers?'s?\b/g, "its controller's");
+    l = l.replace(/\byou can't activate this ability during combat\b/, "activate only if it isn't a combat phase").replace(/\bactivate only during combat after blockers are declared\b/, 'activate only if blockers have been declared')
+      .replace(/\bcreatures (without \w+) your opponents control\b/g, 'creatures your opponents control $1').replace(/\btarget creature (with power less than or equal to that creature's power) an opponent controls\b/, 'target creature an opponent controls $1')
+      .replace(/^(when(?:ever)? [^,]+, if ~ has ([a-z ]+), )it (loses \2)/, '$1~ $3').replace(/^protection from (\w+), from (\w+), and from (\w+)/, 'protection from $1, protection from $2, protection from $3')
+      .replace(/^until end of turn, gain control of (target .+?) and it gains haste\. untap and goad that creature/, 'gain control of $1 until end of turn. untap that creature. it gains haste until end of turn. goad that creature')
+      .replace(/^(when enchanted creature becomes tapped)/, '$1').replace(/^whenever ~ blocks a creature, tap that creature\. that creature doesn't untap/, "whenever ~ blocks a creature, tap that creature. it doesn't untap")
+      .replace(/\bdestroy the creature with the least power\. it can't be regenerated\. if two or more creatures are tied for least power, you choose one of them/, 'destroy the creature with the least power');
+    if ((m = l.match(/^(whenever (?:one or more|two or more|three or more) .+? attack one of your opponents(?: or a planeswalker they control)?), those creatures (get|gain) (.+)$/))) l = `${m[1]}, attacking creatures you control ${m[2]} ${m[3]}`;
+    // There is one opponent.
+    if ((m = l.match(/^(.*?)for each opponent, (.*?\btarget (?:.+?)) that player controls\b(.*)$/)) && !/when you do/.test(l)) l = `${m[1]}${m[2]} an opponent controls${third(m[3])}`;
+    l = l.replace(/\bthe player to your (?:left|right)\b/g, 'an opponent').replace(/\bif your team controls another\b/g, 'if you control another').replace(/\bchoose an opponent at random\. ~ attacks that player this combat if able/, '~ attacks the opponent this combat if able')
+      .replace(/\bthat attacking player\b/g, 'that player').replace(/\bat this turn's next end of combat\b/g, 'at end of combat').replace(/\bdestroy both creatures\b/g, 'destroy that creature and ~')
+      .replace(/\battacks? target opponent this turn if able\b/g, 'attacks the opponent this turn if able')
+      .replace(/ and attacks? a player other than you if able\b/g, '')
+      .replace(/\b(it|that creature|that permanent|those creatures|those permanents) also (gets?|gains?)\b/g, '$1 $2').replace(/\bpermanents you control also gain\b/g, 'permanents you control gain')
+      .replace(/\bthey each (get|gain)\b/g, 'they $1').replace(/\byou and (that player|target opponent|target player) each (draw|gain|lose|discard|mill) ([^.,]+)/g, 'you $2 $3 and $1 $2s $3')
+      .replace(/ \. /g, '. ');
+    if (base.creature && !/\b(?:enchanted|equipped|another|target|that) /.test(l)) l = l.replace(/\b(he|she) (gets|gains|phases|can't|deals|has)\b/g, 'it $2').replace(/\b(?:tap|untap) (?:him|her)\b/g, (x) => x.replace(/ .+/, ' ~'));
+    if (/^whenever ~ attacks for the first time each turn, /.test(l) && !/triggers only once/.test(l)) l = `${l.replace(' for the first time each turn', '').replace(/\.$/, '')}. this ability triggers only once each turn.`;
+    // "It gets +2/+2 until end of turn and can block an additional creature this turn."
+    if ((m = l.match(/^(.*?)((?:[^.,]|, (?=and |and\/or ))+?) (gets?|gains?) ([^.]+?) until end of turn and (must be blocked|can block|attacks?|can't be blocked)\b([^.]*)(.*)$/)) && !/ for each /.test(m[4])) l = `${m[1]}${m[2]} ${m[3]} ${m[4]} until end of turn. ${/^each |s\b(?! you control$).*$/.test(m[2].trim()) && !/target/.test(m[2]) ? 'they' : 'it'} ${m[5]}${m[6]}${m[7]}`;
+    // Exactly one creature.
+    if ((m = l.match(/^(as long as you control exactly one creature), that creature (gets|has) (.+)$/))) l = `${m[1]}, creatures you control ${m[2] === 'gets' ? 'get' : 'have'} ${m[3].replace(/ and has /, ' and have ')}`;
+    // The creatures that attacked.
+    const group = (who) => { const o = /^other /.test(who) ? 'other ' : ''; return `${o}attacking ${who.replace(/^other /, '')}`; };
+    if ((m = l.match(/^(whenever (?:one or more|two or more|three or more) ([^,]+?) attack( you| a player)?), (.*?)\b(?:those creatures|they) (get|gain) (.+)$/)) && !/target|that player/.test(m[4])) l = `${m[1]}, ${m[4]}${m[3] === ' you' ? 'creatures attacking you' : /you control/.test(m[2]) ? group(m[2]) : ''} ${m[5]} ${m[6]}`.replace(/ {2}/g, ' ');
+    if ((m = l.match(/^(whenever you attack with (?:one or more|two or more|three or more|eight or more) (.+?)), (.*)$/))) {
+      const who = / you control/.test(m[2]) ? group(m[2]) : group(m[2]).replace(/^(.*?\b(?:creatures|\w+s))\b/, '$1 you control');
+      l = `${m[1]}, ${m[3].replace(/\b(?:those creatures|they) (get|gain)\b/, `${who} $1`).replace(/\byou gain that much life\b/, `you gain x life, where x is the number of ${who}`).replace(/\byou gain twice that much life\b/, `you gain x life, where x is twice the number of ${who}`).replace(/^each opponent loses that much life and you gain x life, where x is (.+?)(\.?)$/, 'each opponent loses x life and you gain x life, where x is $1$2')}`;
+    }
+    // A card named like a verb.
+    if (base.spell && /^~ (?:target|all|each|up to) /.test(l)) l = l.replace('~', card.name.toLowerCase());
+    // Lines that say two things.
+    if (/^this effect doesn't remove /.test(l)) return [l];
+    if ((m = l.match(/^((?:as long as [^,]+, )?)(.+?),? and all creatures able to block it do so\.?$/)) && /^(?:enchanted creature|it) /.test(m[2])) return [`${m[1]}${m[2]}.`, `${m[1]}all creatures able to block enchanted creature do so.`];
+    return [l];
+  }
 
-  return { at, noun, grant, keyword, condition, restriction, verbs, rule, line, enchant, event, clause, follow, effects, prepare, plainText };
+  return { at, noun, cost, grant, keyword, condition, restriction, verbs, rule, line, enchant, event, clause, follow, effects, prepare, plainText };
 }

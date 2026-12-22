@@ -2,7 +2,7 @@
 // answers pending choices, so it always plays by the same rules as a human.
 import {
   applyAction, canAttackNow, canBlockNow, defOf, effectivePower, effectiveToughness, findPermanent, getLegalActions, hasKeyword,
-  keywordsOf, isWalker, loyaltyOf, manaSources, opponentOf, blockerBlockReason, checkDeclareAttackers, checkDeclareBlockers, evasionReason, isManaAbility, leastUseful, requiredAttackers, faceDef, blockerOf, blocksAllowed,
+  keywordsOf, isWalker, loyaltyOf, manaSources, opponentOf, blockerBlockReason, checkDeclareAttackers, checkDeclareBlockers, evasionReason, isManaAbility, leastUseful, requiredAttackers, someHaveToAttack, faceDef, blockerOf, blocksAllowed,
   completeBlocks,
   blockFloor, combatPower,
   type Action, type CardDef, type GameState, type Permanent, type PlayerId, type PendingChoice,
@@ -323,6 +323,7 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
       return combatPower(state, p) > 0 || hasKeyword(state, p, 'unblockable');
     }).map((p) => p.id);
     const forced = requiredAttackers(state, player);
+    const some = forced.length ? [] : someHaveToAttack(state, player);
     const attack = (ids: string[]): Action => {
       let attackers = [...new Set([...ids, ...forced])];
       // Too dear to attack with everything (or not allowed alone): leave the weakest at home.
@@ -332,6 +333,8 @@ function choosePlayPhaseAction(state: GameState, player: PlayerId, difficulty: B
         attackers = ranked;
       }
       if (attackers.length > 0 && forced.length > 0 && checkDeclareAttackers(state, player, attackers) !== null) attackers = [...forced];
+      // Some creature has to: the one that is missed least.
+      if (some.length && (!attackers.length || checkDeclareAttackers(state, player, attackers) !== null)) attackers = [some.reduce((a, b) => (effectivePower(state, findPermanent(state, b)!.perm) < effectivePower(state, findPermanent(state, a)!.perm) ? b : a))];
       return attackers.length > 0 && checkDeclareAttackers(state, player, attackers) === null ? { type: 'declareAttackers', attackers } : pass;
     };
     if (candidates.length === 0) return attack([]);

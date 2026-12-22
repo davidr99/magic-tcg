@@ -9,6 +9,7 @@ import {
   ALL_COLORS, addCosts, adjustCost, canPayMana, cardInZoneMatches, checkCond, costWithX, defOf, effectivePower, evalAmt, findPermanent, hasX, isInstantSpeed,
   manaSources, opponentOf, parseManaCost, parseQuery, permsMatching, planMana, reduceGeneric, targetCandidates,
 } from './core.js';
+import { canSacrifice } from './r2-rules.js';
 import { attachPermanent, loseLife, movePermToZone, payManaCost, putCardOntoBattlefield, requestChoice, sacrificePermanent, tapPerm } from './effects.js';
 import { putCounters } from './amounts.js';
 import { refreshDerived } from './layers.js';
@@ -94,7 +95,7 @@ function needsOf(state: GameState, player: PlayerId, card: string, costs: readon
   return merged.map((take): Need => {
     const inZone = (id: string): boolean => id !== card && [take.q, ...(take.or ? [take.or] : [])].some((q) => cardInZoneMatches(defOf(state, id), parseQuery(q)));
     const mine = (): string[] => [...new Set([take.q, ...(take.or ? [take.or] : [])].flatMap((q) => permsMatching(state, q, player, card)))]
-      .filter((p) => p.controller === player && !((take.do === 'tap' || take.do === 'harmonize') && p.tapped)).map((p) => p.id);
+      .filter((p) => p.controller === player && !((take.do === 'tap' || take.do === 'harmonize') && p.tapped) && !((take.do === 'sacrifice' || take.do === 'emerge') && !canSacrifice(state, p))).map((p) => p.id);
     const ids = take.from === 'hand' ? ps.hand.filter(inZone) : take.from === 'graveyard' ? ps.graveyard.filter(inZone)
       : take.from === 'battlefield' ? mine() : [...mine(), ...ps.hand.filter(inZone)];
     const open = take.power !== undefined || take.mv !== undefined;
@@ -953,7 +954,7 @@ function castNow(state: GameState, ctx: EffectCtx, e: Extract<Effect, { kind: 'c
   const forced: Forced = { ...(e.cost !== undefined ? { cost: e.cost } : {}), ...(e.pay ? { pay: e.pay } : {}) };
   const ways = wayVariants(state, me, id, forced).map((v) => {
     const parts = spellParts(def, v.modes, v);
-    return { v, combos: aimedTargets(state, me, def, v, targetCombos(state, me, parts.kinds, undefined, parts.optional, def.colors)) };
+    return { v, combos: aimedTargets(state, me, def, v, targetCombos(state, me, parts.kinds, undefined, parts.optional, def.colors, undefined, v.x)) };
   }).filter((w) => w.combos.length);
   if (!ways.length) return give();
   const ask = (what: 'cast' | 'how' | 'target', ids: string[], options?: string[], prompt = ''): null => {

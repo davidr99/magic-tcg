@@ -93,6 +93,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
       out.push({ on: 'youAttack', player: e.player, nth: e.attackers.length });
       return out;
     }
+    case 'exerted': return [{ on: 'exerts', subject: e.permanentId, player: e.player }];
     case 'blocked': {
       const out: Occurrence[] = [...new Set(Object.keys(e.blocks).map(blockerOf))].map((id) => ({ on: 'blocks', subject: id, player: e.player }));
       for (const id of new Set(Object.values(e.blocks))) out.push({ on: 'becomesBlocked', subject: id, player: opponentOf(e.player) });
@@ -268,9 +269,9 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
     if (e.type === 'spellCast' || e.type === 'abilityActivated' || (e.type === 'stepChanged' && state.stack.length === 0)) delete state.chain;
     const occs = occurrences(state, events, i);
     if (occs.length === 0) continue;
-    if (e.type === 'stepChanged' && (e.step === 'end' || e.step === 'upkeep' || e.step === 'endCombat') && state.delayed?.length) {
+    if (e.type === 'stepChanged' && (e.step === 'end' || e.step === 'upkeep' || e.step === 'endCombat' || e.step === 'beginCombat') && state.delayed?.length) {
       const mine = (d: { controller: PlayerId }): boolean => d.controller === e.player;
-      const now = state.delayed.filter((d) => (e.step === 'upkeep' ? d.at === 'upkeep' || (d.at === 'yourUpkeep' && mine(d)) : e.step === 'endCombat' ? d.at === 'endCombat' : !d.at || (d.at === 'yourEnd' && mine(d))));
+      const now = state.delayed.filter((d) => (e.step === 'beginCombat' ? d.at === 'combat' : d.at === 'combat' ? false : e.step === 'upkeep' ? d.at === 'upkeep' || (d.at === 'yourUpkeep' && mine(d)) : e.step === 'endCombat' ? d.at === 'endCombat' : !d.at || (d.at === 'yourEnd' && mine(d)) || (d.at === 'nextTurnEnd' && mine(d) && state.turn > (d.turn ?? 0))));
       for (const d of now) queueDelayed(state, d);
       state.delayed = state.delayed.filter((d) => !now.includes(d));
     }

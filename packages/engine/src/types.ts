@@ -29,7 +29,7 @@ export type Keyword =
   | 'noActivate' | 'noActivateNonMana'
   | 'assignsToughness' | 'umbraArmor' | 'exileIfDies'
   /** May stay tapped in its controller's untap step; phases in and out; bands; can only attack alone; can't be regenerated / sacrificed. */
-  | 'mayStayTapped' | 'phasing' | 'banding' | 'attacksAlone' | 'cantRegen' | 'cantSacrifice'
+  | 'mayStayTapped' | 'phasing' | 'banding' | 'attacksAlone' | 'cantRegen' | 'attacksPlayer' | 'cantSacrifice'
   | ParamKeyword;
 
 /**
@@ -38,7 +38,7 @@ export type Keyword =
  * "minBlockers" / "maxBlockers"; "ward" a cost; "walk" landwalk of matching lands; "moreBlocks" can block that many more creatures;
  * "goaded" by that player ("you" in a static ability); "attackWith" / "blockWith" only attacks or blocks together with `n` others matching `q`.
  */
-export type ParamKeyword = `${'pro' | 'hexfrom' | 'shroudfrom' | 'cantBlock' | 'notBy' | 'onlyBy' | 'minBlockers' | 'maxBlockers' | 'ward' | 'walk' | 'moreBlocks' | 'goaded' | 'attackWith' | 'blockWith'}:${string}`;
+export type ParamKeyword = `${'pro' | 'hexfrom' | 'shroudfrom' | 'cantBlock' | 'notBy' | 'onlyBy' | 'minBlockers' | 'maxBlockers' | 'ward' | 'walk' | 'moreBlocks' | 'goaded' | 'attackWith' | 'blockWith' | 'lureBy'}:${string}`;
 
 export type ManaColor = Color | 'C' | 'any';
 
@@ -114,7 +114,13 @@ export interface Query {
   /** At least one of these matches as well / this one doesn't match. */
   or?: Query[]; not?: Query;
   /** Attacking and blocked; attacking alone; goaded; tapped or untapped since it attacked; attacked or blocked this turn. */
-  blkd?: boolean; solo?: boolean; goad?: boolean; foughtNow?: 'attacked' | 'blocked' | 'any';
+  blkd?: boolean; solo?: boolean; goad?: boolean; foughtNow?: 'attacked' | 'blocked' | 'any' | 'duel';
+  /** Attacking a player rather than a planeswalker; attacked during its controller's last turn. */
+  atPl?: boolean; lastAtk?: boolean;
+  /** Enchanted by an Aura of the player asking; power equal to toughness; compared with a number; the one with the least or most among those that fit the rest. */
+  auraBy?: boolean; ptEq?: boolean; cmpA?: { of: 'mv' | 'power' | 'toughness'; is: '<' | '<=' | '='; a: Amt }; extreme?: 'leastPower' | 'mostPower' | 'leastMv' | 'mostMv';
+  /** Compared only with its controller's other permanents; suspected. */
+  extremeOwn?: boolean; susp?: boolean;
   /** Controlled (or with false: not controlled) by the player this is attached to, or who controls what it is attached to. */
   ctlHost?: boolean;
   /** How it stands to another object: '@self', '@host', or an id ('@chosen0' and the like are filled in as an effect happens). */
@@ -310,7 +316,7 @@ export type Effect =
   | { kind: 'tap'; target: PermanentEffectTarget; stun?: boolean; keep?: boolean } & Side
   | { kind: 'untap'; target: PermanentEffectTarget } & Side
   | { kind: 'addCounters'; target: PermanentEffectTarget; count: number; per?: Amt }
-  | { kind: 'fight'; a: 'chosen0' | 'chosen1' | 'self' | 'subject'; b: 'chosen0' | 'chosen1' | 'subject' }
+  | { kind: 'fight'; a: 'chosen0' | 'chosen1' | 'self' | 'subject' | 'attachedTo'; b: 'chosen0' | 'chosen1' | 'subject' }
   | { kind: 'draw'; player: EffectTarget; count: number; per?: Amt }
   | { kind: 'discard'; player: EffectTarget; count: number; per?: Amt; random?: boolean }
   | { kind: 'gainLife'; player: EffectTarget; amount: number; per?: Amt }
@@ -434,10 +440,10 @@ export type Effect =
   | { kind: 'noop' };
 
 /** What a chosen permanent is made to do by `edict`. */
-export type PickAct = 'hand' | 'tap' | 'untap' | 'exile' | 'counter' | 'destroy';
+export type PickAct = 'hand' | 'tap' | 'untap' | 'exile' | 'counter' | 'destroy' | 'bury';
 
 /** When a delayed effect happens: the next end step (default), any upkeep, your next upkeep, the end of combat, your next end step. */
-export type DelayedAt = 'upkeep' | 'yourUpkeep' | 'endCombat' | 'yourEnd';
+export type DelayedAt = 'upkeep' | 'yourUpkeep' | 'endCombat' | 'yourEnd' | 'combat' | 'nextTurnEnd';
 
 /** Something a player may do or pay while an effect resolves. Exactly one field is set. */
 export interface Payment {
@@ -551,7 +557,7 @@ export type TriggerEvent =
   | 'drawStep' | 'main2' | 'endCombat'
   /** Goes off whenever `when` is true and it is not already waiting to resolve. */
   | 'state'
-  | 'explored' | 'coinWon'
+  | 'explored' | 'coinWon' | 'exerts'
   | 'turnedUp';
 
 export interface AbilityMode { text: string; targets?: TargetKind[]; effects: Effect[] }
@@ -661,7 +667,7 @@ export interface RuleStatic {
     /** Doesn't lose for having 0 life; can't win; has protection from matching sources (`own`: not from your own); damage doesn't cause life loss. */
     | 'zeroLife' | 'cantWin' | 'proPlayer' | 'damageNoLoss'
     /** At most `n` creatures block; blocking with a matching creature costs {n} (or `n` life with `life`). */
-    | 'maxBlockers' | 'blockTax';
+    | 'maxBlockers' | 'blockTax' | 'someAttack';
   who: 'you' | 'opp' | 'any';
   q?: QueryKind;
   n?: number;
@@ -985,6 +991,8 @@ export interface CardDef {
   /** If it is neither day nor night, it becomes day as this enters. */
   entersDay?: boolean;
   entersPrepared?: boolean;
+  /** It enters under the control of the opponent of whoever puts it onto the battlefield. */
+  entersOpp?: boolean;
   /** As this land enters you may pay this much life; if you don't, it enters tapped. */
   entersPay?: number;
   /** It is exiled instead of being put into a graveyard. */
@@ -1014,6 +1022,8 @@ export interface Modifier {
   stamp?: number;
   /** Lasts only as long as this holds. */
   held?: Hold;
+  /** Being suspected gives it. */
+  suspected?: boolean;
 }
 
 export interface Permanent {
@@ -1384,7 +1394,7 @@ export interface GameState {
   duels?: [string, string][];
   triggerQueue?: QueuedTrigger[];
   /** "At the beginning of the next end step" effects. */
-  delayed?: { controller: PlayerId; source: string; effects: Effect[]; targets: string[]; at?: DelayedAt; subject?: string; subjectPlayer?: PlayerId; mem?: string[] }[];
+  delayed?: { controller: PlayerId; source: string; effects: Effect[]; targets: string[]; at?: DelayedAt; subject?: string; subjectPlayer?: PlayerId; mem?: string[]; turn?: number }[];
   /** Triggered abilities put on the stack since a player last did something; stops endless loops. */
   chain?: number;
   /** Cards about to enter that need a decision first (what an Aura enchants, what a Clone copies). */

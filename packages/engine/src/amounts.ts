@@ -92,7 +92,7 @@ export function countersOn(perm: Permanent | undefined, name: string): number {
   return Math.abs(perm.plus1Counters) + Object.entries(perm.counters ?? {}).reduce((n, [k, v]) => n + (MARKERS.has(k) ? 0 : v), 0);
 }
 /** Entries of `counters` that only remember something and are not real counters. */
-export const MARKERS = new Set(['monstrous', 'renowned']);
+export const MARKERS = new Set(['monstrous', 'renowned', 'suspected']);
 
 const permOf = (state: GameState, id: string | undefined): Permanent | undefined => (id ? findPermanent(state, id)?.perm ?? state.left?.[id]?.perm : undefined);
 

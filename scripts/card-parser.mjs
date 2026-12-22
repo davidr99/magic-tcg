@@ -818,7 +818,7 @@ export function makeParser(subtypes) {
       const z = zoned && zones.multi(list.slice(at), env, out);
       if (z) { out.push(...z.effects); skip = z.used - 1; continue; }
       const prev = out[out.length - 1];
-      if (/^(?:those creatures|they|those permanents) don't untap during their controllers?'?s? next untap steps?$/.test(line)) { if (!env.many || !out.length || out.some((e) => e.kind !== 'tap')) return null; for (const e of out) e.stun = true; continue; }
+      if (/^(?:those creatures|they|those permanents) don't untap during their controllers?'?s? next untap steps?$/.test(line)) { if (env.many && out.length && out.every((e) => e.kind === 'tap')) { for (const e of out) e.stun = true; continue; } }
       if (fixed.follows(line, prev, out, env)) continue;
       if (cantTrip(line)) return null;
       if (A.follow(line, prev, env, out, list.indexOf(line))) continue;
@@ -832,7 +832,7 @@ export function makeParser(subtypes) {
         if (/^(?:exile|sacrifice) (?:that token|it|the token|those tokens|them) at the beginning of the next end step$/.test(line)) { if (/^sac/.test(line)) prev.atEnd = 'sacrifice'; else prev.exileAtEnd = true; continue; }
       }
       if (/^if that spell is countered this way, exile it instead of putting it into its owner's graveyard$/.test(line)) { if (prev?.kind !== 'counterSpell') return null; prev.exile = true; continue; }
-      if (/^(?:it|that creature|that permanent) doesn't untap during its controller's next untap step$/.test(line)) { if (prev?.kind !== 'tap' || !/^chosen/.test(prev.target)) return null; prev.stun = true; continue; }
+      if (/^(?:it|that creature|that permanent) doesn't untap during its controller's next untap step$/.test(line) && prev?.kind === 'tap' && /^chosen/.test(prev.target)) { prev.stun = true; continue; }
       if ((k = line.match(/^if (.+?), create (\w+) of those tokens instead$/)) && (prev?.kind === 'createTokens' || prev?.kind === 'namedToken') && !prev.per && out.length === 1) {
         const c = condition(k[1], env);
         if (!c || !num(k[2])) return null;
@@ -895,7 +895,7 @@ export function makeParser(subtypes) {
     if (s === '~ attacks with two others') return [self('attacks', { def: { when: { k: 'count', q: query({ t: ['creature'], atk: true, ctl: 'you' }), min: 3 } } })];
     if ((m = s.match(/^(?:enchanted|equipped) creature (attacks|dies|blocks|becomes blocked|deals combat damage to a player|is dealt damage)$/))) {
       const on = { attacks: 'attacks', dies: 'dies', blocks: 'blocks', 'becomes blocked': 'becomesBlocked', 'deals combat damage to a player': 'combatDamagePlayer', 'is dealt damage': 'dealtDamage' }[m[1]];
-      return [{ on, who: 'attachedTo', it: 'subject', ...(on === 'dies' ? { subjectGone: true } : {}), ...(on === 'combatDamagePlayer' ? { eventPlayer: 'triggerPlayer', eventAmount: true } : {}) }];
+      return [{ on, who: 'attachedTo', it: 'subject', ...(on === 'dies' ? { subjectGone: true } : {}), ...(on === 'combatDamagePlayer' ? { eventPlayer: 'triggerPlayer', eventAmount: true } : on === 'dealtDamage' ? { eventAmount: true } : {}) }];
     }
     if ((m = s.match(/^(~ or )?(an?|another) (.+?) (enters|dies|attacks|blocks|becomes blocked|deals combat damage to a player|deals combat damage to an opponent)( under your control)?$/))) {
       const q = noun((m[2] === 'another' ? 'other ' : '') + m[3] + (m[5] ?? ''));
@@ -1019,7 +1019,7 @@ export function makeParser(subtypes) {
         const q = noun((m[1] === 'another' ? 'other ' : '') + m[3]);
         if (!q || cost.discard || cost.sac) return null;
         cost.sac = { q: query({ ...q, ctl: 'you' }), count: m[1] === 'another' ? 1 : num(m[2]) };
-      } else if (!A.cost(p, cost) && !zones.costPart(p, cost)) return null;
+      } else if (!A.cost(p, cost) && !zones.costPart(p, cost) && !rules.cost(p, cost)) return null;
     }
     if (['sac', 'discard', 'tapOther', 'bounce', 'exileGy', 'counterFrom', 'crew'].filter((k) => cost[k]).length > 1) return null;
     return { cost, zone };
@@ -1102,7 +1102,7 @@ export function makeParser(subtypes) {
     const env = { targets: [], permanent: !c.zone, cardName: base.cardName, equipment: base.equipment, vehicle: base.vehicle, hasX: /X/.test(c.cost.mana ?? '') || !!c.cost.counterX, paidOne: c.cost.sac?.count === 1 ? 'sac' : c.cost.tapOther?.count === 1 ? 'tap' : undefined, it: c.zone ? undefined : 'self', itKind: c.zone ? undefined : 'perm', selfGone: !!(c.cost.sacrifice || c.cost.exileHere || c.cost.bounceSelf), fromGraveyard: c.zone === 'graveyard' };
     const effs = effects(body, env);
     if (!effs || env.upTo) return null;
-    if (env.hasX && !JSON.stringify(effs).includes('{"n":"x"}')) return null;
+    if (env.hasX && !JSON.stringify(effs).includes('{"n":"x"}') && !/\\?"xv\\?"/.test(JSON.stringify([effs, env.targets]))) return null;
     // Damage from a card that is not on the battlefield still names its source; abilities returning it must not have moved it first.
     if ((c.cost.exileHere || c.cost.bounceSelf) && /"(?:target|what)":"self"/.test(JSON.stringify(effs))) return null;
     return { ability: { name: pretty(body, base), cost: c.cost, ...(env.targets.length ? { targets: env.targets } : {}), effects: effs, ...flags, ...(c.zone ? { zone: c.zone } : {}) } };
@@ -1460,7 +1460,7 @@ export function makeParser(subtypes) {
     if (!ways.finish(def, base, spellLines)) { parser.rejected = `(${lines.at(-1)})`; return null; }
     // An X or kicker that nothing reads means the text was misunderstood.
     const all = JSON.stringify(def);
-    if (base.hasX && !all.includes('{"n":"x"}')) return null;
+    if (base.hasX && !all.includes('{"n":"x"}') && !/\\"xv\\"/.test(all)) return null;
     if (def.cast?.kicker && !def.cast.buyback && !def.cast.modes?.kickedMax && !all.includes('{"k":"kicked"}')) return null;
     // A "*" size must be defined by the card's own text.
     if (creature && (meta.power === undefined || meta.toughness === undefined)) {
@@ -1567,7 +1567,7 @@ export function makeParser(subtypes) {
   const A = amountsParser({ N, num, query, COLORS, COUNTERS, GRANTABLE, KEYWORDS, singular, nested, priorDid, keywordList, noun, amount, obj, player, clause, effects, condition, each, sentence, snapshot, restore });
   const walkers = makeWalkerRules({ noun, clause, parseSentence, effects, obj, player, statics, trigger, activated, condition, amount, token, addTarget, query, snapshot, restore, singular, pretty, sentence, keywordList, COUNTERS });
   const tx = makeTriggers({ amount, keywordList, query, num, N, singular, KEYWORDS, noun, obj, player, clause, condition, eventOf, effects, parseSentence, snapshot, restore, sentence, pretty });
-  const rules = makeRules({ noun, plainNoun, obj, player, addTarget, amount, each, keywordList, condition, effects, clause, parseSentence, statics, trigger, activated, eventOf: (t) => eventOf(t) ?? tx.event(t) ?? rules.event(t, {}), token, typeWord, singular, query, num, N, COLORS, KEYWORDS, GRANTABLE, COUNTERS, sentence, snapshot, restore, modeOf, pretty, fixed: () => fixed, fixedSpell: (t) => { const q = noun(t, { zone: 'stack' }); if (q) delete q.z; return q; } });
+  const rules = makeRules({ keywordAbility: (p, def, base) => keywordAbility(p, def, base), noun, plainNoun, obj, player, addTarget, amount, each, keywordList, condition, effects, clause, parseSentence, statics, trigger, activated, eventOf: (t) => eventOf(t) ?? tx.event(t) ?? rules.event(t, {}), token, typeWord, singular, query, num, N, COLORS, KEYWORDS, GRANTABLE, COUNTERS, sentence, snapshot, restore, modeOf, pretty, fixed: () => fixed, fixedSpell: (t) => { const q = noun(t, { zone: 'stack' }); if (q) delete q.z; return q; } });
   const fixed = makeStatics({ rules, noun, obj, amount, each, keywordList, condition, effects, trigger, activated, statics, typeWord, singular, query, num, COLORS, KEYWORDS, COUNTERS, N });
   const scaled = (text, per, env) => {
     const e = clause(text, env);

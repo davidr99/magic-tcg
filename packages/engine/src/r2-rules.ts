@@ -11,7 +11,8 @@ import { lastDef, nextStamp, refreshDerived } from './layers.js';
 import {
   attachPermanent, changeControl, endGame, gainLife, loseLife, payManaCost, refs, requestChoice, resolvePermanentTargets, resolvePlayerTargets, tapPerm, untapPerm,
 } from './effects.js';
-import { hasRule, paramsOf, protectsFrom, rulesOn } from './rules.js';
+import { attackTax, hasRule, paramsOf, protectsFrom, rulesOn } from './rules.js';
+import { possibleAttackers } from './legal.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -40,6 +41,10 @@ export type RulesEffect =
   | { kind: 'phaseOut'; target: PermanentEffectTarget; how?: HoldHow; tapped?: boolean } & Side
   /** Everything phased out phases in as everything with phasing phases out. */
   | { kind: 'phaseSwap' }
+  /** Suspected: menace and can't block, until it no longer is. */
+  | { kind: 'suspectIt'; target: PermanentEffectTarget; off?: boolean }
+  /** Untaps the tapped ones and taps the untapped ones, all at once. */
+  | { kind: 'tapSwap'; q: QueryKind }
   | { kind: 'extraPhases'; add: ('combat' | 'main')[] }
   | { kind: 'skipNext'; player: EffectTarget; what: 'untap' | 'turn' | 'combat' | 'combats'; count?: number }
   | { kind: 'winGame'; player: EffectTarget }
@@ -64,7 +69,7 @@ export type RulesCond =
   /** Your life total is at least this much above the starting life total. */
   | { k: 'overStartLife'; by: number }
   /** This is the first combat phase of the turn. */
-  | { k: 'firstCombat' }
+  | { k: 'inCombat' } | { k: 'afterBlocks' } | { k: 'firstCombat' }
   | { k: 'isMonarch'; who: 'opp' | 'host' }
   /** The source was blocked this turn. */
   | { k: 'wasBlocked' }
@@ -79,6 +84,7 @@ export type RulesEvent =
   | { type: 'permanentPhased'; player: PlayerId; card: string; permanentId: string; out: boolean }
   | { type: 'becameBlocked'; player: PlayerId; permanentId: string }
   | { type: 'phaseSkipped'; player: PlayerId; what: 'untap' | 'turn' | 'combat' | 'combats' }
+  | { type: 'exerted'; player: PlayerId; permanentId: string; card: string }
   | { type: 'goaded'; player: PlayerId; permanentId: string; card: string }
   | { type: 'lifeSwapped'; player: PlayerId };
 
@@ -160,7 +166,23 @@ export function rulesPermMatch(state: GameState, perm: Permanent, q: Query, play
   if (q.goad && !paramsOf(keywordsOf(state, perm), 'goaded').length) return false;
   if (q.foughtNow) {
     const attacked = perm.attackedTurn === state.turn, blocked = !!state.duels?.some(([b]) => b === perm.id);
-    if (!(q.foughtNow === 'attacked' ? attacked : q.foughtNow === 'blocked' ? blocked : attacked || blocked)) return false;
+    if (q.foughtNow === 'duel') { if (!state.duels?.some(([b, a]) => b === perm.id || a === perm.id)) return false; } else if (!(q.foughtNow === 'attacked' ? attacked : q.foughtNow === 'blocked' ? blocked : attacked || blocked)) return false;
+  }
+  if (q.atPl && (!state.combat?.attackers.includes(perm.id) || state.combat.targets?.[perm.id])) return false;
+  if (q.lastAtk !== undefined && (!!perm.lastAttack && perm.lastAttack === state.lastTurnOf?.[perm.controller]) !== q.lastAtk) return false;
+  if (q.susp && !perm.counters?.suspected) return false;
+  if (q.auraBy && !perm.attachments.some((id) => { const x = findPermanent(state, id)?.perm; return !!x && x.controller === player && hasSubtype(defOf(state, id), 'Aura'); })) return false;
+  if (q.ptEq && effectivePower(state, perm) !== effectiveToughness(state, perm)) return false;
+  if (q.cmpA) {
+    const v = q.cmpA.of === 'mv' ? defOf(state, perm.id).manaValue : q.cmpA.of === 'power' ? effectivePower(state, perm) : effectiveToughness(state, perm);
+    const n = evalAmt(state, q.cmpA.a, { controller: player, ...(sourceId ? { sourceId } : {}) });
+    if (!(q.cmpA.is === '<' ? v < n : q.cmpA.is === '=' ? v === n : v <= n)) return false;
+  }
+  if (q.extreme) {
+    const { extreme, extremeOwn, ...rest } = q;
+    const v = (x: Permanent): number => (extreme.endsWith('Mv') ? defOf(state, x.id).manaValue : effectivePower(state, x));
+    const all = [...state.players.p1.battlefield, ...state.players.p2.battlefield].filter((x) => (!extremeOwn || x.controller === perm.controller) && permMatches(state, x, rest, player, sourceId, printed)).map(v);
+    if (!all.length || v(perm) !== (extreme.startsWith('least') ? Math.min(...all) : Math.max(...all))) return false;
   }
   if (q.ctlHost !== undefined && (perm.controller === hostPlayer(state, sourceId)) !== q.ctlHost) return false;
   if (q.rel) {
@@ -189,6 +211,8 @@ export function rulesCond(state: GameState, c: Cond, ctx: Partial<EffectCtx> & {
     }
     case 'dungeonDone': return !!state.players[ctx.controller].dungeonsDone;
     case 'overStartLife': return state.players[ctx.controller].life >= (state.startLife ?? 20) + c.by;
+    case 'inCombat': return ['beginCombat', 'declareAttackers', 'declareBlockers', 'combatDamage', 'endCombat'].includes(state.step);
+    case 'afterBlocks': return !!state.combat?.blocksDeclared;
     case 'firstCombat': return (state.combats ?? 0) <= 1;
     case 'isMonarch': return state.monarch !== undefined && state.monarch === (c.who === 'opp' ? opponentOf(ctx.controller) : hostPlayer(state, ctx.sourceId));
     case 'wasBlocked': return !!state.duels?.some(([, a]) => a === ctx.sourceId);
@@ -480,15 +504,25 @@ export function attackersError(state: GameState, player: PlayerId, attackers: re
     if (!perm) continue;
     if (barredFromAttack(state, perm, walker(id))) return walker(id) ? "That creature can't attack that planeswalker" : "That creature can't attack that player";
     if (attackers.length > 1 && hasKeyword(state, perm, 'attacksAlone')) return 'That creature can only attack alone';
+    if (walker(id) && hasKeyword(state, perm, 'attacksPlayer')) return 'That creature has to attack the player';
     if (walker(id) && paramsOf(keywordsOf(state, perm), 'goaded').includes(player)) return 'A creature you goaded attacks your opponent if able';
   }
   for (const id of attackers) if (lacksCompany(state, id, attackers, 'attackWith')) return 'That creature can only attack together with others';
   const most = maxAttackers(state, player);
+  if (!attackers.length && someHaveToAttack(state, player).length) return 'At least one creature has to attack';
   if (attackers.length > most) return `No more than ${most} creature${most === 1 ? '' : 's'} can attack`;
   return null;
 }
 export function maxAttackers(state: GameState, player: PlayerId): number {
   return Math.min(Infinity, ...rulesOn(state, player, 'maxAttackers').map(({ st }) => st.n ?? 1));
+}
+
+export const canSacrifice = (state: GameState, perm: Permanent | null): boolean => !perm || !hasKeyword(state, perm, 'cantSacrifice');
+
+/** Creatures one of which has to attack, when a rule asks for an attack. */
+export function someHaveToAttack(state: GameState, player: PlayerId): string[] {
+  if (!rulesOn(state, player, 'someAttack').length) return [];
+  return possibleAttackers(state, player).filter((id) => !hasKeyword(state, findPermanent(state, id)!.perm, 'cantAttackAlone') && !attackTax(state, player, 1, [id]) && !attackTax(state, player, 1, [id], true) && !attackersError(state, player, [id]));
 }
 
 function lacksCompany(state: GameState, id: string, all: readonly string[], what: 'attackWith' | 'blockWith'): boolean {
@@ -696,6 +730,27 @@ export function applyRulesEffect(state: GameState, ctx: EffectCtx, e: Effect, ev
       }
       refreshDerived(state);
       break;
+    case 'suspectIt':
+      for (const perm of targets(e.target)) {
+        const now = !!perm.counters?.suspected;
+        if (now === !e.off) continue;
+        if (e.off) {
+          delete perm.counters!.suspected;
+          perm.modifiers = perm.modifiers?.filter((m) => !m.suspected);
+        } else {
+          (perm.counters ??= {}).suspected = 1;
+          lasting(perm, { keywords: ['menace', 'cantBlock'], expires: 'permanent', suspected: true });
+        }
+      }
+      break;
+    case 'tapSwap': {
+      const all = permsMatching(state, bindRefs(e.q, ctx), ctx.controller, ctx.sourceId);
+      const [down, up] = [all.filter((x) => x.tapped), all.filter((x) => !x.tapped)];
+      ctx.mem = undefined;
+      for (const x of down) untapPerm(state, x, events);
+      for (const x of up) tapPerm(state, x, events);
+      break;
+    }
     case 'phaseSwap': phasingStep(state, ['p1', 'p2'], events); break;
     case 'extraPhases': state.extraPhases = [...e.add, ...(state.extraPhases ?? [])]; break;
     case 'skipNext':

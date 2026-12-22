@@ -12,7 +12,7 @@ import { attackTargetsError, loyaltyBlockReason, loyaltyOf, sorceryOnly } from '
 import { castWays, craftMaterials, faceDef, hasCastFaces, isSpecialAction, landFaces, otherCastable, timingAllows, type CastWay } from './multipart.js';
 import { countersOn } from './amounts.js';
 import { blockCap, blockFloor, paramBlockReason } from './blocking.js';
-import { looseKind, blockersError, bindRefs, attackersError, barredFromAttack, blockerOf, sameBlockerError, trimAttackers } from './r2-rules.js';
+import { canSacrifice, looseKind, blockersError, bindRefs, attackersError, barredFromAttack, blockerOf, sameBlockerError, trimAttackers } from './r2-rules.js';
 import { attackTax, castForbidden, castWithFlash, hasRule, paramQuery, paramsOf } from './rules.js';
 
 /** All target kinds a card's cast action must satisfy (spell targets plus ETB targets, in order). */
@@ -30,12 +30,12 @@ export function abilityTargetKinds(ability: ActivatedAbility): TargetKind[] {
  * as another slot (e.g. Agony Warp or Bounty of Might with multiple "target creature" sentences).
  */
 export function targetCombos(
-  state: GameState, player: PlayerId, kinds: TargetKind[], sourceId?: string, optional?: readonly boolean[], colors: readonly Color[] = [], from?: CardDef,
+  state: GameState, player: PlayerId, kinds: TargetKind[], sourceId?: string, optional?: readonly boolean[], colors: readonly Color[] = [], from?: CardDef, x?: number,
 ): string[][] {
   if (kinds.length === 0) return [[]];
   // An optional slot (an enters-the-battlefield trigger's target) with no legal choice is left empty ('').
   // A slot may depend on what an earlier one chose ("target creature that player controls").
-  const tied = kinds.map((k) => k.includes('"@chosen'));
+  const tied = kinds.map((k) => k.includes('"@chosen') || (x !== undefined && k.includes('"xv"')));
   const lists = kinds.map((k, i) => {
     const l = targetCandidates(state, player, tied[i] ? looseKind(k) : k, sourceId, colors, from);
     const q = isQuery(k) ? parseQuery(k) : null;
@@ -60,7 +60,7 @@ export function targetCombos(
       const rep = reps[i];
       if (rep && i > 0 && chosen[i - 1] !== id && (lists[i]!.indexOf(id) < lists[i]!.indexOf(chosen[i - 1]!) || new Set([...chosen, id]).size > rep)) continue;
       if (differ[i] && id !== '' && chosen.includes(id)) continue;
-      if (tied[i] && id !== '' && !targetCandidates(state, player, bindRefs(kinds[i]!, { targets: chosen }), sourceId, colors, from).includes(id)) continue;
+      if (tied[i] && id !== '' && !targetCandidates(state, player, bindRefs(kinds[i]!, { targets: chosen, ...(x !== undefined ? { x } : {}) }), sourceId, colors, from).includes(id)) continue;
       if (single[i] && id !== '' && i > 0 && state.players.p1.graveyard.includes(id) !== state.players.p1.graveyard.includes(chosen[0]!)) continue;
       // Leaving out an earlier optional target instead of a later one is the same choice.
       if (differ[i] && id !== '' && i > 0 && chosen[i - 1] === '') continue;
@@ -162,10 +162,10 @@ function faceVariants(state: GameState, player: PlayerId, instanceId: string, { 
   return out;
 }
 
-export function variantTargets(state: GameState, player: PlayerId, def: CardDef, v: Pick<CastVariant, 'modes' | 'face' | 'way' | 'extra' | 'aimed'>): string[][] {
+export function variantTargets(state: GameState, player: PlayerId, def: CardDef, v: Pick<CastVariant, 'modes' | 'face' | 'way' | 'extra' | 'aimed' | 'x'>): string[][] {
   def = faceDef(def, v.face);
   const { kinds, optional } = spellParts(def, v.modes, v);
-  return aimedTargets(state, player, def, v, targetCombos(state, player, kinds, undefined, optional, def.colors, def));
+  return aimedTargets(state, player, def, v, targetCombos(state, player, kinds, undefined, optional, def.colors, def, v.x));
 }
 
 export function totalPower(state: GameState, ids: readonly string[]): number {
@@ -180,7 +180,7 @@ export function costChoices(state: GameState, player: PlayerId, cost: AbilityCos
   }
   if (cost?.craft) return { ids: craftMaterials(state, player, cost.craft, card), count: 1, zone: 'battlefield', prompt: 'Exile one of these to craft (choose none to cancel).' };
   if (cost?.sac) {
-    const ids = permsMatching(state, cost.sac.q, player, card).filter((x) => x.controller === player).map((x) => x.id);
+    const ids = permsMatching(state, cost.sac.q, player, card).filter((x) => x.controller === player && canSacrifice(state, x)).map((x) => x.id);
     return { ids, count: cost.sac.count, zone: 'battlefield', prompt: `Sacrifice ${cost.sac.count === 1 ? 'a permanent' : `${cost.sac.count} permanents`} to pay the cost (choose none to cancel).` };
   }
   if (cost?.tapOther) {
@@ -390,6 +390,8 @@ export function activationBlockReason(state: GameState, player: PlayerId, permId
   if (cost.mana && abilityCosts(state, player, permId, ability).length === 0) return `Not enough mana (needs ${cost.mana})`;
   const kinds = abilityTargetKinds(ability);
   if (kinds.length > 0 && targetCombos(state, player, kinds, permId, undefined, def.colors).length === 0) return 'No legal targets';
+  if (kinds.some((k) => k.includes('"xv"')) && !abilityCosts(state, player, permId, ability).some(({ x }) => targetCombos(state, player, kinds, permId, undefined, def.colors, undefined, x).length > 0)) return 'No legal targets';
+  if (cost.sacrifice && !cost.exileHere && canSacrifice(state, findPermanent(state, permId)?.perm ?? null) === false) return 'That permanent cannot be sacrificed';
   return null;
 }
 
