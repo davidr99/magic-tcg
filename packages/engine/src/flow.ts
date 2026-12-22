@@ -1,13 +1,18 @@
 // Turn flow, priority, stack resolution, combat and state-based cleanup.
 import type { GameEvent, GameState, Permanent, PlayerId, StackItem, Step, TargetKind } from './types.js';
 import {
-  canAttackNow, defOf, effectivePower, effectiveToughness, findPermanent, hasKeyword, isCreatureCard,
+  canAttackNow, defOf, effectiveToughness, findPermanent, hasKeyword, isCreatureCard,
   isLegalTarget, keywordsOf, opponentOf,
 } from './core.js';
 import {
   checkStateBasedActions, cleanupDiscard, clearEndOfTurnEffects, damagePermanent, damagePlayer, drawCards, endGame,
-  movePermToZone, putCardOntoBattlefield, runEffects,
+  movePermToZone, payManaCost, putCardOntoBattlefield, runEffects,
 } from './effects.js';
+import { combatPower } from './blocking.js';
+import { askEntering } from './entry.js';
+import { lastDef } from './layers.js';
+import { graveyardOf } from './replace.js';
+import { attackTax, hasRule } from './rules.js';
 import { blockerBlockReason, hasInstantActions, hasPossibleBlockers, possibleAttackers, spellParts } from './legal.js';
 import { collectTriggers, flushTriggers, hasUpkeepTriggers } from './triggers.js';
 
@@ -60,6 +65,7 @@ export function settle(state: GameState, events: GameEvent[]): void {
   let guard = 0;
   while (guard++ < 500) {
     if (state.phase !== 'play' || state.pending) return;
+    if (state.entering && askEntering(state, events)) return;
     checkStateBasedActions(state, events);
     collectTriggers(state, events);
     if (state.phase !== 'play' || state.pending) return;
@@ -192,7 +198,10 @@ export function beginNextTurn(state: GameState, events: GameEvent[]): void {
     perm.summoningSick = false;
     delete perm.abilityUses;
   }
-  for (const perm of state.players[opponentOf(p)].battlefield) delete perm.abilityUses;
+  for (const perm of state.players[opponentOf(p)].battlefield) {
+    delete perm.abilityUses;
+    if (perm.tapped && hasKeyword(state, perm, 'untapsEachTurn')) perm.tapped = false;
+  }
   ps.landsPlayedThisTurn = 0;
   state.step = 'main1';
   state.combat = null;
@@ -214,8 +223,8 @@ function drawAndBeginMain(state: GameState, events: GameEvent[]): void {
   state.consecutivePasses = 0;
   state.priority = p;
   // The first player skips their draw on turn 1.
-  if (!(state.turn === 1 && p === state.firstPlayer)) {
-    drawCards(state, p, 1, events);
+  if (!(state.turn === 1 && p === state.firstPlayer) && !hasRule(state, p, 'skipDraw')) {
+    drawCards(state, p, 1, events, true);
   }
   emit(events, { type: 'stepChanged', player: p, step: 'main1', turn: state.turn });
 }
@@ -233,14 +242,15 @@ function recheckTargets(
   state: GameState, item: StackItem, kinds: readonly TargetKind[],
 ): { targets: string[]; fizzled: boolean } {
   const sourceId = item.kind === 'ability' ? item.card : undefined;
-  const { colors } = defOf(state, item.card);
+  const from = item.kind === 'ability' ? lastDef(state, item.card) : defOf(state, item.card);
+  const { colors } = from;
   let had = 0;
   let legal = 0;
   const targets = item.targets.map((id, i) => {
     if (!id) return '';
     had++;
     const kind = kinds[i];
-    if (!kind || isLegalTarget(state, item.controller, kind, id, sourceId, colors)) {
+    if (!kind || isLegalTarget(state, item.controller, kind, id, sourceId, colors, from)) {
       legal++;
       return id;
     }
@@ -266,7 +276,7 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
         const targetId = targets[0];
         const target = targetId ? findPermanent(state, targetId)?.perm : undefined;
         if (!target) {
-          state.players[item.controller].graveyard.push(item.card);
+          graveyardOf(state, item.controller, item.card).push(item.card);
           emit(events, { type: 'spellFizzled', player: item.controller, card: def.id });
           return;
         }
@@ -287,7 +297,7 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
     // whose targets are all illegal does not resolve at all.
     if (item.flashback) state.players[item.controller].exile.push(item.card);
     else if (item.kicked && def.cast?.buyback && !fizzled) state.players[item.controller].hand.push(item.card);
-    else state.players[item.controller].graveyard.push(item.card);
+    else graveyardOf(state, item.controller, item.card).push(item.card);
     if (fizzled) {
       emit(events, { type: 'spellFizzled', player: item.controller, card: def.id });
       return;
@@ -307,7 +317,7 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
     }
     runEffects(state, {
       controller: item.controller, sourceId: item.card, stackItemId: item.id, targets, ...(item.subject ? { subject: item.subject } : {}),
-      ...(item.subjectPlayer ? { subjectPlayer: item.subjectPlayer } : {}), ...(item.amount !== undefined ? { amount: item.amount } : {}),
+      ...(item.subjectPlayer ? { subjectPlayer: item.subjectPlayer } : {}), ...(item.amount !== undefined ? { amount: item.amount } : {}), ...(item.x !== undefined ? { x: item.x } : {}),
     }, item.effects, 'finishResolution', events, 'ability');
     return;
   }
@@ -330,6 +340,8 @@ export function resolveTopOfStack(state: GameState, events: GameEvent[]): void {
 export function performDeclareAttackers(state: GameState, player: PlayerId, attackers: string[], events: GameEvent[]): void {
   const combat = { attackers: [...attackers], blocks: {}, blocksDeclared: false, damageDone: false };
   state.combat = combat;
+  const tax = attackTax(state, player, attackers.length);
+  if (tax > 0) payManaCost(state, player, `{${tax}}`, events);
   for (const id of attackers) {
     const perm = findPermanent(state, id)?.perm;
     if (!perm) continue;
@@ -424,7 +436,7 @@ function dealCombatRound(state: GameState, events: GameEvent[], combat: NonNulla
     const attacker = findPermanent(state, attackerId)?.perm;
     if (!attacker || attacker.controller !== active) continue;
     if (!eligibleForRound(attacker, state, firstRound)) continue;
-    const power = effectivePower(state, attacker);
+    const power = combatPower(state, attacker);
     if (power <= 0) continue;
 
     // A creature that was ever blocked stays blocked even if its blockers have left.
@@ -475,7 +487,7 @@ function dealCombatRound(state: GameState, events: GameEvent[], combat: NonNulla
     const attacker = findPermanent(state, attackerId)?.perm;
     if (!attacker || attacker.controller !== active) continue;
     if (!combat.attackers.includes(attackerId)) continue;
-    const power = effectivePower(state, blocker);
+    const power = combatPower(state, blocker);
     if (power <= 0) continue;
     damagePermanent(state, attacker, power, blockerId, defender, 'combat', events);
   }

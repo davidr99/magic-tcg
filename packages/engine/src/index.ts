@@ -21,3 +21,5 @@ export {
   validateDeclareBlockers as checkDeclareBlockers,
 } from './legal.js';
 export { nextRandom, seedToRng } from './rng.js';
+export { blockCap, blockFloor, combatPower, completeBlocks } from './blocking.js';
+export { CREATURE_TYPES } from './creature-types.js';

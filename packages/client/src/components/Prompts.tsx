@@ -60,11 +60,14 @@ const PURPOSE_TITLE: Record<string, string> = {
   sacrifice: 'Sacrifice',
   dig: 'Look at the top of your library',
   handPick: "Your opponent's hand",
+  entry: 'Make a choice',
+  entryReveal: 'Reveal a card?',
 };
 
 export function ChoicePrompt({ choice, view, me, busy, onHide }: { choice: ChoiceView; view: PlayerView; me: PlayerId; busy: boolean; onHide: () => void }) {
   const [sel, setSel] = useState<string[]>([]);
-  useEffect(() => setSel([]), [choice.id]);
+  const [filter, setFilter] = useState('');
+  useEffect(() => { setSel([]); setFilter(''); }, [choice.id]);
   const title = PURPOSE_TITLE[choice.purpose] ?? 'Make a choice';
   const answer = (extra: { selected?: string[]; yes?: boolean; option?: number }) => act({ type: 'resolveChoice', choiceId: choice.id, ...extra });
 
@@ -81,7 +84,8 @@ export function ChoicePrompt({ choice, view, me, busy, onHide }: { choice: Choic
       <Modal title={title} onClose={onHide} footer={<button type="button" class="ghost" onClick={onHide}>Look at the board</button>}>
         <p class="prompt">{choice.prompt}</p>
         <div class="option-list">
-          {(choice.options ?? []).map((o, i) => <button type="button" key={i} disabled={busy} onClick={() => answer({ option: i })}>{o}</button>)}
+          {(choice.options?.length ?? 0) > 20 && <input type="search" value={filter} placeholder="Type to filter" aria-label="Filter the options" onInput={(e) => setFilter(e.currentTarget.value)} />}
+          {(choice.options ?? []).map((o, i) => o.toLowerCase().includes(filter.trim().toLowerCase()) && <button type="button" key={i} disabled={busy} onClick={() => answer({ option: i })}>{o}</button>)}
         </div>
       </Modal>
     );

@@ -6,7 +6,8 @@ const issues = [];
 /** One spell, mode, trigger or ability: its targets and the effects that use them. */
 function check(label, targets, effects, aura = false) {
   const n = (targets ?? []).length;
-  const text = JSON.stringify(effects ?? []);
+  // Abilities handed out by an effect have targets of their own, and are checked separately below.
+  const text = JSON.stringify(effects ?? [], (k, v) => (k === 'change' ? undefined : v));
   const used = new Set([...text.matchAll(/"(?:chosen|controllerOf|ownerOf)(\d)"/g)].map((m) => Number(m[1])));
   // These effects always act on their targets by position.
   if (/"kind":"fight"/.test(text) && !/"a":"self"/.test(text)) { used.add(0); used.add(1); }
@@ -24,6 +25,12 @@ for (const c of ALL_CARDS) {
   (c.triggers ?? []).forEach((t, i) => {
     if (t.modes) (t.modes.list ?? t.modes).forEach((m, k) => check(`${c.name} trigger ${i + 1} mode ${k + 1}`, m.targets, m.effects));
     else check(`${c.name} trigger ${i + 1}`, t.targets, t.effects);
+  });
+  JSON.stringify([c.static, c.spellEffects, c.etb, c.triggers, c.activated, c.cast], (k, v) => {
+    if (v && typeof v === 'object' && !Array.isArray(v) && (v.kind === 'change' || k === 'change')) {
+      for (const a of [...(v.activated ?? []), ...(v.triggers ?? [])]) check(`${c.name} grants "${a.name ?? a.text}"`, a.targets, a.effects);
+    }
+    return v;
   });
   if (c.cardTypes.includes('land') && !c.mana && !c.activated?.length) issues.push(`${c.name}: land without mana or abilities`);
 }

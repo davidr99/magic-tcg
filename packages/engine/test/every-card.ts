@@ -5,6 +5,7 @@ import {
   type Action, type CardDef, type GameEvent, type GameState, type Permanent, type PlayerId, type Query,
 } from '../src/index.js';
 import { flushTriggers } from '../src/triggers.js';
+import { refreshDerived } from '../src/layers.js';
 import { ALL_CARDS, CURATED_IDS } from '@magic-tcg/cards';
 
 const byName = new Map(ALL_CARDS.map((c) => [c.name, c]));
@@ -36,6 +37,7 @@ function matching(q: Query): CardDef {
     : sub.some((x) => ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest', 'Desert', 'Gate', 'Lair', 'Cave', 'Locus', 'Sphere'].includes(x)) ? 'land'
       : sub.some((x) => ['Arcane', 'Lesson', 'Trap'].includes(x)) ? 'sorcery' : 'creature';
   const types = (q.all ?? (q.t ? [q.t[0]!] : [])) as CardDef['cardTypes'];
+  if (q.hist && !types.length) types.push('artifact');
   let cardTypes = types.length ? types : q.nt?.includes('creature') ? (['artifact', 'enchantment', 'instant'] as const).filter((t) => !q.nt!.includes(t)).slice(0, 1) : [guess as 'creature'];
   if (q.mc && cardTypes.length === 0) cardTypes = ['creature'];
   const colors = q.cl ? [] : q.mc ? (['G', 'W'] as const).slice() : q.c ? [q.c[0]!] : q.nc ? (['G', 'W', 'R', 'U', 'B'] as const).filter((c) => !q.nc!.includes(c)).slice(0, 1) : (['G'] as const).slice();
@@ -71,7 +73,13 @@ export function world(def: CardDef): GameState {
     for (const p of ['p1', 'p2'] as const) for (let i = 0; i < 3; i++) {
       const m = matching(q);
       if (q.z === 'gy') s.players[p].graveyard.push(put(s, m));
-      else if (q.z !== 'stack' && !m.cardTypes.some((t) => t === 'instant' || t === 'sorcery')) board(s, p, m, { tapped: q.tap === true, plus1Counters: q.ctr ? 2 : 0, ...(q.tok ? { isToken: true } : {}) });
+      else if (q.z !== 'stack' && !m.cardTypes.some((t) => t === 'instant' || t === 'sorcery')) board(s, p, m, { tapped: q.tap === true, plus1Counters: q.ctr || q.anyctr || q.mod ? 2 : 0, ...(q.tok ? { isToken: true } : {}) });
+    }
+    // Something enchanted or equipped.
+    if (q.ench || q.eqp) for (const p of ['p1', 'p2'] as const) for (let i = 0; i < 2; i++) {
+      const host = board(s, p, matching(q));
+      const on = board(s, p, { ...matching({ t: [q.ench ? 'enchantment' : 'artifact'] }), subtypes: [q.ench ? 'Aura' : 'Equipment'], ...(q.ench ? { targets: [{ for: 'spell', kind: 'q:{}' }] } : {}) }, { attachedTo: host });
+      s.players[p].battlefield.find((x) => x.id === host)!.attachments.push(on);
     }
     if (q.atk || q.blk) {
       // Something is fighting: attack with our match, blocked by theirs.
@@ -196,6 +204,27 @@ export function exercise(def: CardDef): string[] {
     }
     settleAll(apply(s, 'p1', acts[Math.floor(acts.length / 2)]!), yes);
   }); });
+
+  // Abilities it hands to other permanents, or to itself.
+  def.static?.forEach((st, idx) => {
+    if (st.kind !== 'change' || !st.activated) return;
+    for (const yes of [true, false]) attempt(`granted ability ${idx}`, () => {
+      let s = world(def);
+      const id = board(s, 'p1', def, { plus1Counters: 3 });
+      if (def.subtypes.includes('Aura') || def.subtypes.includes('Equipment')) attachTo(s, id);
+      refreshDerived(s);
+      s = setTurn(s, def, wantsStack(st.activated));
+      const has = s.players.p1.battlefield.filter((x) => s.derived?.[x.id]?.activated?.some((a) => st.activated!.some((b) => b.name === a.name)));
+      if (has.length === 0) { if (st.if) return; throw new Error('nothing has it'); }
+      const act = getLegalActions(s, 'p1').find((a) => a.type === 'activateAbility' && has.some((x) => x.id === a.permanent) && st.activated!.some((b) => b.name === s.derived![a.permanent]!.activated![a.ability]!.name));
+      if (!act) {
+        const why = activationBlockReason(s, 'p1', has[0]!.id, s.derived![has[0]!.id]!.activated!.findIndex((a) => a.name === st.activated![0]!.name));
+        if (why === 'You cannot activate this right now' || /counter/.test(why ?? '')) return;
+        throw new Error(`not offered: ${why}`);
+      }
+      settleAll(apply(s, 'p1', act), yes);
+    });
+  });
 
   def.triggers?.forEach((t, idx) => { for (const yes of [true, false]) for (const mode of t.modes ? t.modes.keys() : [0]) attempt(`trigger ${idx}`, () => {
     let s = world(def);

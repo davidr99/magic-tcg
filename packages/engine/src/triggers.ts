@@ -4,9 +4,12 @@ import type {
   Color, GameEvent, GameState, Permanent, PlayerId, QueuedTrigger, StackItem, TriggerDef, TriggerEvent,
 } from './types.js';
 import {
-  cardInZoneMatches, checkCond, defOf, findPermanent, isQuery, opponentOf, parseQuery, permMatches, targetCandidates,
+  cardInZoneMatches, checkCond, defOf, findPermanent, isQuery, keywordsOf, opponentOf, parseQuery, permMatches, targetCandidates,
 } from './core.js';
 import { drawCards, requestChoice } from './effects.js';
+import { recordFact } from './facts.js';
+import { lastDef } from './layers.js';
+import { paramsOf } from './rules.js';
 
 /** How far each event list has been read. */
 const cursors = new WeakMap<GameEvent[], number>();
@@ -111,6 +114,7 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
   const end = events.length;
   for (let i = from; i < end; i++) {
     const e = events[i]!;
+    recordFact(state, e);
     const occs = occurrences(state, e);
     if (occs.length === 0) continue;
     if (e.type === 'stepChanged' && (e.step === 'end' || e.step === 'upkeep') && state.delayed?.length) {
@@ -133,7 +137,7 @@ export function collectTriggers(state: GameState, events: GameEvent[]): void {
       if (left && (at >= i || together) && !findPermanent(state, id) && (enteredAt.get(id) ?? -1) <= i) present.push(left);
     }
     for (const src of present) {
-      const def = defOf(state, src.id);
+      const def = lastDef(state, src.id);
       if (!def.triggers) continue;
       def.triggers.forEach((t, idx) => {
         const hits = occs.filter((o) => matches(state, t, src, o));
@@ -194,7 +198,7 @@ export function flushTriggers(state: GameState, events: GameEvent[]): boolean {
     if (i < 0) i = q.findIndex((t) => t.controller === state.activePlayer);
     if (i < 0) i = 0;
     const t = q[i]!;
-    const def = defOf(state, t.source);
+    const def = lastDef(state, t.source);
     const colors: readonly Color[] = def.colors;
     if (t.modes) {
       const usable = t.modes.map((m, idx) => ({ m, idx })).filter(({ m }) => (m.targets ?? []).every((k) => targetCandidates(state, t.controller, k, t.source, colors).length > 0));
@@ -254,10 +258,9 @@ export function triggerWard(state: GameState, item: StackItem): void {
     const perm = findPermanent(state, id)?.perm;
     if (!perm || perm.controller === item.controller) continue;
     const def = defOf(state, id);
-    if (!def.ward) continue;
-    queue(state, {
-      controller: perm.controller, source: id, text: `Ward ${def.ward}`, targets: [], chosen: [item.id],
-      effects: [{ kind: 'counterUnlessPay', target: 'chosen0', amount: 0, cost: def.ward }],
+    for (const cost of [...(def.ward ? [def.ward] : []), ...paramsOf(keywordsOf(state, perm), 'ward')]) queue(state, {
+      controller: perm.controller, source: id, text: `Ward ${cost}`, targets: [], chosen: [item.id],
+      effects: [{ kind: 'counterUnlessPay', target: 'chosen0', amount: 0, cost }],
     });
   }
 }

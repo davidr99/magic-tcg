@@ -11,7 +11,7 @@ const known = new WeakMap<CardDef, boolean>();
 export function needsSim(def: CardDef): boolean {
   let v = known.get(def);
   if (v === undefined) {
-    v = !!(def.triggers || def.cast || def.entersCounters) || /"q:|"kind":"(?:bonus|costLess|control|named|cond|may|per|animate)"|"per":/.test(JSON.stringify([def.targets, def.spellEffects, def.static, def.activated]));
+    v = !!(def.triggers || def.cast || def.entersCounters) || /"q:|"kind":"(?:bonus|costLess|control|named|cond|may|per|animate|change|rule|replace|abilityLess|choose)"|"per":/.test(JSON.stringify([def.targets, def.spellEffects, def.static, def.activated]));
     known.set(def, v);
   }
   return v;
