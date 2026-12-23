@@ -144,7 +144,7 @@ The engine implements a focused, fully-tested subset of Magic designed around re
 
 - **Setup**: 60-card decks, 20 life, 7-card opening hands, **London mulligan** (shuffle back and redraw 7; after keeping, bottom one card per mulligan), a seeded coin-flip for who goes first, and the first player skips their turn-1 draw.
 - **Turn structure**: untap → draw → first main → beginning of combat → declare attackers → declare blockers → combat damage → end of combat → second main → end step/cleanup (discard down to 7) → next turn.
-- **Mana**: one land per turn; lands and mana creatures tap for mana. Costs are **paid automatically** when casting a spell or activating an ability, preferring lands over creatures and matching coloured pips first. Creatures have summoning sickness (haste ignores it) and can't use `{T}` abilities or attack until your next turn.
+- **Mana**: one land per turn; lands and mana creatures tap for mana. Click a permanent to tap it for mana yourself; what your pool does not cover is **paid automatically** when casting a spell or activating an ability, preferring lands over creatures and matching coloured pips first. Creatures have summoning sickness (haste ignores it) and can't use `{T}` abilities or attack until your next turn.
 - **The stack and priority**: spells and activated abilities go on the stack; both players get priority and may respond with instants, flash creatures, counterspells or instant-speed abilities. The game auto-passes whenever a player has no legal instant-speed action so turns stay snappy. Top of the stack resolves first.
 - **Countermagic**: Counterspell, Cancel, Essence Scatter, Negate and Mana Leak (with the `{3}` payment choice) work on the stack.
 - **Combat**: declare any number of legal attackers; the defender assigns any number of blockers (each blocker blocks one attacker, multiple blockers may gang-block). Flying can only be blocked by flying or reach; menace requires two or more blockers; unblockable creatures cannot be blocked; vigilance avoids tapping. First strike and double strike create an earlier damage round. Trample assigns lethal damage then excess to the player; deathtouch makes any damage lethal; lifelink gains life; indestructible survives destruction and lethal damage. Damage is marked and cleared at cleanup.
@@ -158,7 +158,7 @@ The engine implements a focused, fully-tested subset of Magic designed around re
 
 - The playable pool is a verified subset of the 32,752-card catalogue; battles, cards for three or more players and many one-off effects are collector-only for now.
 - The definitions are generated from the printed text. The 3,055 playable cards with the longest, most intertwined texts were also read against it one by one (about 45 misreadings, 1.5%, were found and fixed); the rest are covered by automatic checks and samples, so a few may still behave differently from their text.
-- Mana is paid automatically — you cannot choose which lands to tap. Mana made by activated abilities stays in a pool until the step ends and is spent first.
+- Automatic payment taps lands in the order they were played, without looking at the rest of your hand. Tap lands yourself first to choose. Unspent mana stays in a pool, shown beside the life total, until the step ends.
 - Combat damage assignment for multiple blockers is deterministic (weakest-toughness-first), not manually ordered.
 - No sideboards, best-of-three sideboarding, or multiplayer formats beyond two-player duel.
 - Rooms are held in server memory; restarting the server ends in-progress online games.

@@ -7,7 +7,7 @@ import type {
 import { wentSecond } from './r2-facts.js';
 import { mechanicMatches } from './r2-mechanics.js';
 import { atLeast, costApplies, mergeGeneric, reducePips } from './r2-costs.js';
-import { maySpend, settleColor, sourceWays, tapBonuses, wildMana, type ManaUnit } from './r2-mana.js';
+import { maySpend, spendOrder, settleColor, sourceWays, tapBonuses, wildMana, type ManaUnit } from './r2-mana.js';
 import { abilityHolders, namedCounters } from './walkers.js';
 import { multipartCond } from './multipart.js';
 import { factOf } from './turn-facts.js';
@@ -820,7 +820,7 @@ function planWith(state: GameState, player: PlayerId, parsed: ParsedCost, pool: 
   // Every available mana: the pool first (source -1; with strings attached, before plain mana), then each source's output.
   const units: (ManaUnit & { src: number; at?: number })[] = [];
   tied.forEach((t, at) => { if (maySpend(t.only)) units.push({ colors: [t.c], src: -1, at, ...(t.kinds ? { kinds: t.kinds } : {}), ...(t.rider ? { rider: [{ colors: [t.c], r: t.rider }] } : {}) }); });
-  for (const c of pool) units.push({ colors: [c], src: -1 });
+  for (const c of spendOrder(state, player, pool)) units.push({ colors: [c], src: -1 });
   sources.forEach((src, i) => { for (const u of wayOf(src)) units.push({ ...u, src: i }); });
   if (units.length < parsed.pips.length + parsed.generic) return null;
 

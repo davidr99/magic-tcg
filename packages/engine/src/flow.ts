@@ -39,6 +39,8 @@ export function shouldAutoPass(state: GameState, p: PlayerId): boolean {
 function shouldAutoPassNow(state: GameState, p: PlayerId): boolean {
   if (state.phase !== 'play' || state.priority !== p) return false;
   const isActive = p === state.activePlayer;
+  // Mana tapped for by hand would be lost with the step.
+  if (state.floated?.length) return false;
   const instants = hasInstantActions(state, p);
 
   // The active player always chooses when to leave a main phase with an empty stack.

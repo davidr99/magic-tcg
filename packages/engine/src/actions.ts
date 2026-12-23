@@ -18,6 +18,7 @@ import {
 } from './effects.js';
 import { acting, changeCounters, putCounters } from './amounts.js';
 import { noteHelp } from './r2-mechanics.js';
+import { manaActions, tapForMana, untapMana } from './mana-tap.js';
 import { collectTriggers, triggerWard } from './triggers.js';
 import { mustDeclareBlocks } from './blocking.js';
 import { graveyardOf } from './replace.js';
@@ -596,6 +597,8 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
     return;
   }
 
+  const stackBefore = state.stack.length;
+  if (action.type !== 'tapForMana' && action.type !== 'untapMana') delete state.floated;
   switch (action.type) {
     case 'keepHand':
     case 'mulligan':
@@ -814,6 +817,19 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       settle(state, events);
       return;
     }
+    case 'tapForMana':
+    case 'untapMana': {
+      if (state.priority !== player) throw new ActionError('You do not have priority');
+      if (action.type === 'untapMana') {
+        if (!untapMana(state, player, action.permanent)) throw new ActionError('That can no longer be taken back');
+        return;
+      }
+      if (!tapForMana(state, player, action.permanent, action.mana, events)) throw new ActionError('It cannot be tapped for that mana now');
+      settle(state, events);
+      // Once something else came of it, such as a trigger, it stays tapped.
+      if (events.some((e) => e.type !== 'tapped') || state.stack.length > stackBefore) state.floated!.at(-1)!.fixed = true;
+      return;
+    }
     case 'special': {
       if (state.priority !== player) throw new ActionError('You do not have priority');
       if (!doSpecial(state, player, action, events)) return;
@@ -949,7 +965,7 @@ function getLegalActionsNow(state: GameState, player: PlayerId): Action[] {
       }
     }
   }
-  out.push(...specialActions(state, player));
+  out.push(...specialActions(state, player), ...manaActions(state, player));
   for (const id of abilitySources(state, player)) {
     const def = defOf(state, id);
     if (!def.activated?.length) continue;

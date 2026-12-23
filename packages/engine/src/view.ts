@@ -1,7 +1,7 @@
 // Player views and event redaction. Everything sent to a client goes through here.
 import { HIDDEN_CARD } from './castways.js';
 import type {
-  AsideKind, CardDef, CardRef, Color, GameEvent, GameState, Keyword, PendingChoice, PlayerId, Step,
+  AsideKind, CardDef, CardRef, Color, GameEvent, GameState, Keyword, PendingChoice, PlayerId, Step, TiedMana,
 } from './types.js';
 import {
   canAttackNow, canBlockNow, defOf, effectivePower, effectiveToughness, keywordsOf, opponentOf,
@@ -188,6 +188,9 @@ function blockLimits(state: GameState): { blockLimits?: Record<string, number> }
   return many.length ? { blockLimits: Object.fromEntries(many) } : {};
 }
 
+/** Mana that only remembers where it came from (a Treasure, a snow land) is spent like any other. */
+const isPlain = (m: TiedMana): boolean => !m.only && !m.rider && !m.keep;
+
 export function getPlayerView(state: GameState, viewer: PlayerId | null): PlayerView {
   const changed: Record<string, CardDef> = {};
   const sideFor = (p: PlayerId): PlayerSideView => {
@@ -222,9 +225,9 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
       ...(ps.emblems?.length ? { emblems: ps.emblems.map((x) => ({ id: x.id, cardId: state.cardOf[x.id] ?? '', text: defOf(state, x.id).oracleText })) } : {}),
       ...(ps.phased?.length ? { phased: ps.phased.map((x) => cardRef(state, x.id)) } : {}),
       landsPlayedThisTurn: ps.landsPlayedThisTurn,
-      ...(ps.mana?.length ? { mana: [...ps.mana] } : {}), ...(ps.poison ? { poison: ps.poison } : {}), ...(ps.energy ? { energy: ps.energy } : {}),
+      ...(ps.mana?.length || ps.tiedMana?.some(isPlain) ? { mana: [...(ps.mana ?? []), ...(ps.tiedMana ?? []).filter(isPlain).map((m) => m.c)] } : {}), ...(ps.poison ? { poison: ps.poison } : {}), ...(ps.energy ? { energy: ps.energy } : {}),
       ...(ps.experience ? { experience: ps.experience } : {}),
-      ...(ps.tiedMana?.length ? { tiedMana: ps.tiedMana.map((m) => m.c) } : {}), ...(ps.speed ? { speed: ps.speed } : {}), ...(ps.ring ? { ring: ps.ring } : {}),
+      ...(ps.tiedMana?.some((m) => !isPlain(m)) ? { tiedMana: ps.tiedMana.filter((m) => !isPlain(m)).map((m) => m.c) } : {}), ...(ps.speed ? { speed: ps.speed } : {}), ...(ps.ring ? { ring: ps.ring } : {}),
       ...(state.monarch === p ? { monarch: true } : {}), ...(ps.playable?.length ? { playable: ps.playable.map((x) => x.id).filter((id) => state.players.p1.exile.includes(id) || state.players.p2.exile.includes(id)) } : {}),
       ...(topVisible(state, p, viewer) ? { top: cardRef(state, ps.library[0]!) } : {}),
       ...(ps.dungeon ? { dungeon: { name: ps.dungeon.id, room: DUNGEONS[ps.dungeon.id]?.[ps.dungeon.room]?.name ?? '' } } : {}), ...(state.initiative === p ? { initiative: true } : {}),

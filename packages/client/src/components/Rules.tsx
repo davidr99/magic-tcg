@@ -35,7 +35,7 @@ export function Rules() {
       <section>
         <h3>Mana</h3>
         <p>
-          Lands and mana creatures tap for mana. The game <b>pays mana costs automatically</b> when you cast a spell or activate an ability — it prefers lands over creatures and uses matching colours for coloured pips.
+          Lands and mana creatures tap for mana. <b>Click one to tap it</b>; if it can give different mana you choose which. The mana waits beside your life total, is spent first, and is lost when the step ends. Click the permanent again to take it back while you have done nothing else. The game <b>pays the rest automatically</b> when you cast a spell or activate an ability — it prefers lands over creatures and uses matching colours for coloured pips.
           {' '}
           <span class="aspect-legend inline">
             {['W', 'U', 'B', 'R', 'G', 'C'].map((s) => <span key={s}><ManaSymbol sym={s} size={17} /> {({ W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colourless' } as Record<string, string>)[s]}</span>)}

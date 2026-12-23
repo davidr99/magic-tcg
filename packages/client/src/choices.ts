@@ -1,16 +1,17 @@
 // Turning the flat list of legal actions for one card into steps: first how to use it, then each target.
 import type { Action, CardDef } from '@magic-tcg/engine';
 
-export type CardAction = Extract<Action, { type: 'playLand' | 'castSpell' | 'activateAbility' | 'special' }>;
+export type CardAction = Extract<Action, { type: 'playLand' | 'castSpell' | 'activateAbility' | 'special' | 'tapForMana' }>;
 
 /** Everything the player may do with one card or permanent, wherever it is. */
 export function actionsFor(legal: Action[], id: string): CardAction[] {
-  return legal.filter((a): a is CardAction => (a.type === 'playLand' || a.type === 'castSpell' || a.type === 'special') ? a.card === id : a.type === 'activateAbility' && a.permanent === id);
+  return legal.filter((a): a is CardAction => (a.type === 'playLand' || a.type === 'castSpell' || a.type === 'special') ? a.card === id : (a.type === 'activateAbility' || a.type === 'tapForMana') && a.permanent === id);
 }
 
 /** Identifies a way to use the card, ignoring targets. */
 export function wayKey(a: CardAction): string {
   if (a.type === 'playLand') return `land${a.face ? ` #${a.face}` : ''}`;
+  if (a.type === 'tapForMana') return `mana ${a.mana}`;
   if (a.type === 'activateAbility') return `ability ${a.ability} ${a.x ?? ''}`;
   if (a.type === 'special') return `special ${a.how} ${a.x ?? ''} ${a.alt ? 'a' : ''}`;
   return `cast ${a.modes?.join(',') ?? ''} ${a.x ?? ''} ${a.kicked ? 'k' : ''} ${a.flashback ? 'f' : ''}${a.face ? ` #${a.face}` : ''} ${a.way ?? ''} ${a.extra?.join(',') ?? ''}`;
@@ -26,7 +27,7 @@ export function waysOf(actions: CardAction[]): { key: string; actions: CardActio
   return [...ways].map(([key, list]) => ({ key, actions: list }));
 }
 
-const targetsOf = (a: CardAction): string[] => (a.type === 'playLand' || a.type === 'special' ? [] : a.targets ?? []);
+const targetsOf = (a: CardAction): string[] => (a.type === 'playLand' || a.type === 'special' || a.type === 'tapForMana' ? [] : a.targets ?? []);
 
 /** Actions whose targets start with the ones picked so far ('' = left empty). */
 export function matching(actions: CardAction[], picked: string[]): CardAction[] {
@@ -118,10 +119,16 @@ function namedWayLabel(a: Extract<CardAction, { type: 'castSpell' }>, c: CardDef
   if (!way && a.extra?.length) return `Cast with ${parts.join(' and ')}`;
   return parts.join(' with ');
 }
+const MANA_NAMES: Record<string, string> = { W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green', C: 'colorless' };
+/** "GG" as "2 green", "WU" as "white and blue". */
+export function manaText(mana: string): string {
+  return [...new Set(mana)].map((c) => { const n = mana.split(c).length - 1; return `${n > 1 ? `${n} ` : ''}${MANA_NAMES[c] ?? c}`; }).join(' and ');
+}
 const SPECIAL_NAMES = { suspend: 'Suspend', foretell: 'Foretell: exile it face down', plot: 'Plot: exile it, to cast free on a later turn', faceUp: 'Turn face up' } as const;
 /** Button text for a way to use the card. */
 export function wayLabel(a: CardAction, def: CardDef | undefined): string {
   if (a.type === 'playLand') return def?.faces?.some((f) => f.castFrom === 'hand') ? `Play ${partOf(def, a.face)!.name}` : 'Play land';
+  if (a.type === 'tapForMana') return `Tap for ${manaText(a.mana)}`;
   const x = a.x !== undefined ? ` (X = ${a.x})` : '';
   if (a.type === 'activateAbility') {
     const ability = def?.activated?.[a.ability];

@@ -1884,6 +1884,8 @@ export interface CardRef {
 }
 
 export interface GameState {
+  /** Permanents tapped for mana by hand since the last other action. `fixed`: something came of it, so it cannot be taken back. */
+  floated?: { perm: string; mana: Color2[]; tied: TiedMana[]; fixed?: boolean }[];
   version: string;
   seed: number;
   rng: number;
@@ -1978,6 +1980,10 @@ export type Action =
   | { type: 'castSpell'; card: string; targets?: string[]; x?: number; modes?: number[]; kicked?: boolean; flashback?: boolean; face?: number; pay?: string[]; /** Way of casting and optional costs, by name; `split`: how `pay` divides over several costs. */ way?: string; extra?: string[]; split?: number[] }
   | { type: 'activateAbility'; permanent: string; ability: number; targets?: string[]; x?: number; pay?: string[]; split?: number[] }
   /** Actions that do not use the stack. `alt` turns a manifested card face up for its mana cost. */
+  /** Tap a permanent for mana that stays in the pool. `mana`: one letter for each mana it gives, as listed by the legal actions. */
+  | { type: 'tapForMana'; permanent: string; mana: string }
+  /** Take back tapping it, while nothing else has happened since. */
+  | { type: 'untapMana'; permanent: string }
   | { type: 'special'; card: string; how: 'suspend' | 'foretell' | 'plot' | 'faceUp'; x?: number; alt?: boolean; pay?: string[]; split?: number[] }
   /** `targets` sends attackers at a planeswalker; the others attack the player. */
   | { type: 'declareAttackers'; attackers: string[]; targets?: Record<string, string> }

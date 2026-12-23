@@ -301,6 +301,17 @@ select { padding: 8px 10px; }
 .life-label { font-size: 0.6rem; letter-spacing: 0.14em; color: var(--muted); font-weight: 800; }
 .life-total b { font-family: var(--display); font-size: 1.35rem; color: #ffe6a8; line-height: 1.15; }
 .life-total b.low { color: #ff7f75; }
+.mana-pool { display: inline-flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+.mana-orb { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; padding: 0 5px; border-radius: 999px; font-weight: 800; font-size: 0.9rem; line-height: 1; border: 1px solid #ffffff66; box-shadow: inset 0 -4px 7px #0005, inset 0 3px 5px #fff5, 0 1px 4px #000a; animation: orb-pop 0.22s ease-out; }
+.mana-orb.orb-w { background: #f4ecc9; color: #2b2410; }
+.mana-orb.orb-u { background: #2f7fd6; color: #fff; }
+.mana-orb.orb-b { background: #33203f; color: #f0e2ff; border-color: #9a7db4; }
+.mana-orb.orb-r { background: #cf3b2c; color: #fff; }
+.mana-orb.orb-g { background: #2c8a4a; color: #fff; }
+.mana-orb.orb-c { background: #a9a9b0; color: #1c1c22; }
+.mana-orb.special { outline: 2px dashed var(--gold2); outline-offset: 1px; }
+@keyframes orb-pop { from { transform: scale(0.6); } 60% { transform: scale(1.15); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .mana-orb { animation: none; } }
 .counts { display: flex; gap: 12px; margin-left: auto; font-size: 0.85rem; color: var(--muted); align-items: center; flex-wrap: wrap; }
 .counts b { color: var(--text); }
 .counts .count.link { color: var(--gold2); font-size: 0.85rem; }

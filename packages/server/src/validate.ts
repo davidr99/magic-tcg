@@ -92,6 +92,13 @@ export function validateAction(a: unknown): Action {
       need(isInt(a.ability, 0, 50), 'activateAbility.ability');
       need(optTargets(a.targets), 'activateAbility.targets');
       return { type: 'activateAbility', permanent: a.permanent, ability: a.ability as number, ...abilityHow(a), ...(a.targets ? { targets: a.targets as string[] } : {}) };
+    case 'tapForMana':
+      need(isStr(a.permanent), 'tapForMana.permanent');
+      need(typeof a.mana === 'string' && /^[WUBRGC]{1,500}$/.test(a.mana), 'tapForMana.mana');
+      return { type: 'tapForMana', permanent: a.permanent, mana: a.mana as string };
+    case 'untapMana':
+      need(isStr(a.permanent), 'untapMana.permanent');
+      return { type: 'untapMana', permanent: a.permanent };
     case 'special':
       need(isStr(a.card), 'special.card');
       need(a.how === 'suspend' || a.how === 'foretell' || a.how === 'plot' || a.how === 'faceUp', 'special.how');

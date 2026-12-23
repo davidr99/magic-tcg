@@ -23,6 +23,21 @@ const KW_SHORT: Record<string, string> = {
   proW: 'Pro W', proU: 'Pro U', proB: 'Pro B', proR: 'Pro R', proG: 'Pro G',
 };
 
+const MANA_ORDER = ['W', 'U', 'B', 'R', 'G', 'C'];
+const MANA_NAMES: Record<string, string> = { W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green', C: 'colorless' };
+
+/** A player's unspent mana: one orb for each colour they have, with how much. */
+function ManaPool({ side }: { side: PlayerSideView }) {
+  const orbs = (list: readonly string[] | undefined, special: boolean) => MANA_ORDER.map((c) => {
+    const n = (list ?? []).filter((m) => m === c).length;
+    if (!n) return null;
+    const text = `${n} ${MANA_NAMES[c]} mana${special ? ' with a restriction, a bonus or a longer life' : ''}`;
+    // Keyed by the amount too, so that it pops when the number changes.
+    return <span key={`${c}${special ? '*' : ''}${n}`} class={`mana-orb orb-${c.toLowerCase()} ${special ? 'special' : ''}`} role="img" title={text} aria-label={text}>{n}</span>;
+  });
+  return <span class="mana-pool" aria-live="polite">{orbs(side.mana, false)}{orbs(side.tiedMana, true)}</span>;
+}
+
 function PlayerBar({ side, playerId, name, mine, active, away, targetable, onClick, onPile }: {
   side: PlayerSideView; playerId: PlayerId; name: string; mine: boolean; active: boolean; away?: number | null;
   targetable?: boolean; onClick?: () => void; onPile: (zone: 'graveyard' | 'exile') => void;
@@ -34,6 +49,7 @@ function PlayerBar({ side, playerId, name, mine, active, away, targetable, onCli
         <span class="life-label">LIFE</span>
         <b class={side.life <= 5 ? 'low' : ''}>{side.life}</b>
       </span>
+      <ManaPool side={side} />
       <span class="counts">
         {!!side.poison && <span class="count" title="Poison counters: ten lose the game">Poison <b class="low">{side.poison}/10</b></span>}
         {!!side.energy && <span class="count" title="Energy counters">Energy <b>{side.energy}</b></span>}
@@ -43,8 +59,6 @@ function PlayerBar({ side, playerId, name, mine, active, away, targetable, onCli
         {!!side.phased?.length && <span class="count" title={side.phased.map((c) => cardName(c.cardId)).join(', ')}>Phased out <b>{side.phased.length}</b></span>}
         {side.initiative && <span class="count" title="Ventures into the Undercity each upkeep">Initiative</span>}
         {side.dungeon && <span class="count" title={side.dungeon.name}>Dungeon: {side.dungeon.room}</span>}
-        {!!side.mana?.length && <span class="count" title="Unspent mana">Mana <ManaCost cost={side.mana.map((m) => `{${m}}`).join('')} size={14} /></span>}
-        {!!side.tiedMana?.length && <span class="count" title="Unspent mana with a restriction, a bonus or a longer life">Special mana <ManaCost cost={side.tiedMana.map((m) => `{${m}}`).join('')} size={14} /></span>}
         {!!side.speed && <span class="count" title="Speed: goes up once on each of your turns when an opponent loses life; 4 is max speed">Speed <b>{side.speed}</b></span>}
         {!!side.ring && <span class="count" title="Times the Ring has tempted this player">Ring <b>{side.ring}</b></span>}
         <span class="count" title="Cards in library">Library <b>{side.libraryCount}</b></span>
@@ -262,6 +276,19 @@ export function Game({ s }: { s: AppState }) {
     else if (left.length > 1) setSel({ ...sel, picked });
   };
 
+  /** Taps a permanent for mana, asks which mana, or takes the tap back. False when it has no mana to give. */
+  const clickForMana = (perm: PermanentView): boolean => {
+    if (!myPriority) return false;
+    const undo = legal.find((a) => a.type === 'untapMana' && a.permanent === perm.id);
+    if (undo) { act(undo); return true; }
+    const acts = cardActions(perm.id);
+    const mana = acts.filter((a) => a.type === 'tapForMana');
+    if (mana.length === 0) return false;
+    if (acts.length === 1) perform(mana[0]!);
+    else { setSelPerm(null); setSelCard(selCard === perm.id ? null : perm.id); }
+    return true;
+  };
+
   const clickPermanent = (perm: PermanentView, owner: PlayerId) => {
     if (pending) return;
     // Targeting with the selected spell/ability from hand.
@@ -272,6 +299,7 @@ export function Game({ s }: { s: AppState }) {
     // Attackers: click own creatures to toggle.
     if (canDeclareAttackers && owner === me) {
       if (!perm.canAttack) {
+        if (clickForMana(perm)) return;
         update({ inspect: { cardId: perm.cardId, pinned: true } });
         return;
       }
@@ -281,6 +309,7 @@ export function Game({ s }: { s: AppState }) {
     // Blockers: click own creature to select a blocker, then click an attacking creature to pair them.
     if (canDeclareBlockers) {
       if (owner === me) {
+        if (!combat?.canBlock?.[perm.id] && clickForMana(perm)) return;
         if (!perm.canBlock || perm.tapped) {
           update({ inspect: { cardId: perm.cardId, pinned: true } });
           return;
@@ -304,6 +333,7 @@ export function Game({ s }: { s: AppState }) {
       update({ inspect: { cardId: perm.cardId, pinned: true } });
       return;
     }
+    if (owner === me && clickForMana(perm)) return;
     // Normal board click.
     if (owner === me && !selCard) {
       setSelPerm(perm.id);
@@ -328,6 +358,7 @@ export function Game({ s }: { s: AppState }) {
     if (canDeclareAttackers) return selectedAttackers.length ? `${selectedAttackers.length} attacker${selectedAttackers.length === 1 ? '' : 's'} selected — click creatures to toggle, then attack` : 'Your turn — choose which creatures attack (click them), or skip combat';
     if (canDeclareBlockers) return selBlocker ? 'Now click an attacking creature to block with the selected creature' : 'Declare blockers: click one of your creatures, then an attacking creature (or take no blocks)';
     if (myPriority) {
+      if (legal.some((a) => a.type === 'untapMana')) return 'Mana ready: spend it before this step ends';
       if (v.stack.length > 0) return v.stack[v.stack.length - 1]!.controller === me ? 'Your spell is on the stack — pass priority to let it resolve (or respond with another instant)' : `${meta.opponentName} cast ${v.stack[v.stack.length - 1]!.name} — you may respond with an instant, or pass`;
       if (isActive && (v.step === 'main1' || v.step === 'main2')) return v.step === 'main1' ? 'Your turn — play a land, cast spells, then head to combat' : 'Your second main phase — cast more spells, then end your turn';
       if (isActive) return `Your turn — ${STEP_LABELS[v.step] ?? v.step}`;
@@ -566,7 +597,7 @@ export function Game({ s }: { s: AppState }) {
             {selectedCardDef?.oracleText && <div class="pop-rules">{selectedCardDef.oracleText}</div>}
             <OtherParts def={selectedCardDef} extraDefs={v.defs} textClass="pop-rules" />
             {!way && ways.map((w) => (
-              <button type="button" key={w.key} class="primary" disabled={s.busy} onClick={() => pickWay(sel.id, w.key)}>{wayLabel(w.actions[0]!, selectedCardDef)}</button>
+              <button type="button" key={w.key} class="primary" disabled={s.busy} onClick={() => pickWay(sel.id, w.key)}>{wayLabel(w.actions[0]!, selectedCardDef)}{w.actions[0]!.type === 'tapForMana' && <> <ManaCost cost={[...w.actions[0]!.mana].map((c) => `{${c}}`).join('')} size={16} /></>}</button>
             ))}
             {way && targetChoices.length === 0 && (
               <button type="button" class="primary" disabled={s.busy} onClick={() => perform(way.actions[0]!)}>
@@ -672,7 +703,7 @@ function PermanentPanel({ perm, defs, legal, v, busy, onClose, onInspect, onWay 
             ))}
           </section>
         )}
-        {def?.mana && <p class="muted small">Mana ability: taps for {def.mana.colors.map((c) => (c === 'any' ? 'any colour' : c === 'C' ? 'colourless' : c)).join(' or ')}. Mana is paid automatically when you cast spells or activate abilities.</p>}
+        {def?.mana && <p class="muted small">Mana ability: taps for {def.mana.colors.map((c) => (c === 'any' ? 'any colour' : c === 'C' ? 'colourless' : c)).join(' or ')}. Click it on the battlefield to tap it for mana yourself; whatever your mana does not cover is paid automatically when you cast spells or activate abilities.</p>}
       </div>
     </Modal>
   );
