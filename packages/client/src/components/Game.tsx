@@ -3,150 +3,18 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Action, PermanentView, PlayerId, PlayerSideView, PlayerView } from '@magic-tcg/engine';
 import type { ServerMessage } from '@magic-tcg/protocol';
 import { STEP_LABELS, cardName, cardImageUrl, getDef } from '../cards';
-import { keywordLabel, keywordShort } from '../keywords';
 import { actionsFor, matching, nextTargets, waysOf, wayLabel, type CardAction } from '../choices';
-import { act, markChatRead, send, update, type AppState } from '../store';
+import { act, update, type AppState } from '../store';
 import { CardBack, ManaCost, MiniCard, OtherParts } from './CardView';
-import { Chat } from './Chat';
 import { Modal } from './Modal';
 import { ChoicePrompt, EndSummary, SetupPanel } from './Prompts';
+import { BattlefieldCard } from './game/BattlefieldCard';
+import { PermanentPanel } from './game/PermanentPanel';
+import { PlayerBar } from './game/PlayerBar';
+import { SidePanel } from './game/SidePanel';
+import { asideLabel, targetName } from './game/names';
 
 const other = (p: PlayerId): PlayerId => (p === 'p1' ? 'p2' : 'p1');
-const KW_SHORT: Record<string, string> = {
-  flying: 'Fly', reach: 'Reach', vigilance: 'Vig', haste: 'Haste', trample: 'Trmp', firstStrike: 'FS', doubleStrike: 'DS',
-  deathtouch: 'DT', lifelink: 'LL', hexproof: 'Hex', shroud: 'Shroud', defender: 'Def', menace: 'Men', flash: 'Flash',
-  indestructible: 'Ind', prowess: 'Prow', unblockable: 'Unblk', cantBlock: "Can't block",
-  cantAttack: "Can't attack", mustAttack: 'Must attack', doesntUntap: "Won't untap", blocksOnlyFlying: 'Blocks fliers', uncounterable: 'Uncounterable', unharmed: 'Protected', harmless: 'Harmless',
-  fear: 'Fear', intimidate: 'Intim', shadow: 'Shadow', horsemanship: 'Horse', skulk: 'Skulk', changeling: 'Changeling', infect: 'Infect', wither: 'Wither',
-  noCombatDamage: 'No combat dmg', mustBlock: 'Must block', mustBeBlocked: 'Must be blocked', lure: 'Lure', flanking: 'Flank',
-  cantAttackAlone: 'No lone attack', cantBlockAlone: 'No lone block',
-  proW: 'Pro W', proU: 'Pro U', proB: 'Pro B', proR: 'Pro R', proG: 'Pro G',
-};
-
-const MANA_ORDER = ['W', 'U', 'B', 'R', 'G', 'C'];
-const MANA_NAMES: Record<string, string> = { W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green', C: 'colorless' };
-
-/** A player's unspent mana: one orb for each colour they have, with how much. */
-function ManaPool({ side }: { side: PlayerSideView }) {
-  const orbs = (list: readonly string[] | undefined, special: boolean) => MANA_ORDER.map((c) => {
-    const n = (list ?? []).filter((m) => m === c).length;
-    if (!n) return null;
-    const text = `${n} ${MANA_NAMES[c]} mana${special ? ' with a restriction, a bonus or a longer life' : ''}`;
-    // Keyed by the amount too, so that it pops when the number changes.
-    return <span key={`${c}${special ? '*' : ''}${n}`} class={`mana-orb orb-${c.toLowerCase()} ${special ? 'special' : ''}`} role="img" title={text} aria-label={text}>{n}</span>;
-  });
-  return <span class="mana-pool" aria-live="polite">{orbs(side.mana, false)}{orbs(side.tiedMana, true)}</span>;
-}
-
-function PlayerBar({ side, playerId, name, mine, active, away, targetable, onClick, onPile }: {
-  side: PlayerSideView; playerId: PlayerId; name: string; mine: boolean; active: boolean; away?: number | null;
-  targetable?: boolean; onClick?: () => void; onPile: (zone: 'graveyard' | 'exile') => void;
-}) {
-  return (
-    <div class={`player-bar ${mine ? 'mine' : 'theirs'} ${active ? 'active' : ''} ${targetable ? 'targetable' : ''}`} onClick={targetable ? onClick : undefined} role={targetable ? 'button' : undefined} title={targetable ? `Target ${name}` : undefined}>
-      <span class="pname">{active && <span class="turn-dot" aria-label="Active player">●</span>} {name}{away != null && <span class="away"> · disconnected ({away}s)</span>}</span>
-      <span class="life-total" title={`${name} life total`}>
-        <span class="life-label">LIFE</span>
-        <b class={side.life <= 5 ? 'low' : ''}>{side.life}</b>
-      </span>
-      <ManaPool side={side} />
-      <span class="counts">
-        {!!side.poison && <span class="count" title="Poison counters: ten lose the game">Poison <b class="low">{side.poison}/10</b></span>}
-        {!!side.energy && <span class="count" title="Energy counters">Energy <b>{side.energy}</b></span>}
-        {!!side.experience && <span class="count" title="Experience counters">Experience <b>{side.experience}</b></span>}
-        {side.monarch && <span class="count" title="The monarch draws an extra card each turn">♛ Monarch</span>}
-        {(side.emblems ?? []).map((x) => <span key={x.id} class="count emblem" title={x.text}>✦ Emblem</span>)}
-        {!!side.phased?.length && <span class="count" title={side.phased.map((c) => cardName(c.cardId)).join(', ')}>Phased out <b>{side.phased.length}</b></span>}
-        {side.initiative && <span class="count" title="Ventures into the Undercity each upkeep">Initiative</span>}
-        {side.dungeon && <span class="count" title={side.dungeon.name}>Dungeon: {side.dungeon.room}</span>}
-        {!!side.speed && <span class="count" title="Speed: goes up once on each of your turns when an opponent loses life; 4 is max speed">Speed <b>{side.speed}</b></span>}
-        {!!side.ring && <span class="count" title="Times the Ring has tempted this player">Ring <b>{side.ring}</b></span>}
-        <span class="count" title="Cards in library">Library <b>{side.libraryCount}</b></span>
-        {!mine && <span class="count" title={side.hand?.map((c) => cardName(c.cardId)).join(', ') || 'Cards in hand'}>Hand <b>{side.handCount}</b>{side.hand?.length ? `: ${side.hand.map((c) => cardName(c.cardId)).join(', ')}` : ''}</span>}
-        {!mine && side.top && <span class="count" title="Top card of the library">Top: {cardName(side.top.cardId)}</span>}
-        <button type="button" class="count link" onClick={(e) => { e.stopPropagation(); onPile('graveyard'); }} title="Browse graveyard">Graveyard <b>{side.graveyard.length}</b></button>
-        <button type="button" class="count link" onClick={(e) => { e.stopPropagation(); onPile('exile'); }} title="Browse exile">Exile <b>{side.exile.length}</b></button>
-        {mine && <span class="count" title="Lands played this turn">Lands played <b>{side.landsPlayedThisTurn}</b></span>}
-      </span>
-    </div>
-  );
-}
-
-/** Class level, solved, prepared. */
-function markLabels(perm: PermanentView): string[] {
-  const m = perm.marks ?? {};
-  return [...(m.classLevel ? [`Level ${m.classLevel}`] : []), ...(m.solved ? ['Solved'] : []), ...(m.prepared ? ['Prepared'] : []), ...(perm.saddled ? ['Saddled'] : []), ...(perm.bearer ? ['Ring-bearer'] : [])];
-}
-
-function BattlefieldCard({ perm, defs, fx, selected, targetable, attackPickable, blockerPickable, attacking, blocking, selectedAsBlocker, onClick, small }: {
-  perm: PermanentView; defs: Record<string, import('@magic-tcg/engine').CardDef>; fx: AppState['fx'];
-  selected?: boolean; targetable?: boolean; attackPickable?: boolean; blockerPickable?: boolean;
-  attacking?: boolean; blocking?: boolean; selectedAsBlocker?: boolean; onClick: () => void; small?: boolean;
-}) {
-  const def = getDef(perm.cardId, defs);
-  const isCreature = !!def?.cardTypes.includes('creature');
-  const isLand = !!def?.cardTypes.includes('land');
-  const kws = perm.keywords.filter((k) => k !== 'cantBlock' || true);
-  const shortKws = kws.slice(0, 3).map((k) => KW_SHORT[k] ?? keywordShort(k));
-  const secret = perm.trueCard ? getDef(perm.trueCard, defs) : undefined;
-  const cls = [
-    'perm', isLand ? 'perm-land' : isCreature ? 'perm-creature' : 'perm-other',
-    perm.tapped ? 'tapped' : '', selected ? 'selected' : '', targetable ? 'targetable' : '',
-    attackPickable ? 'attack-pickable' : '', blockerPickable ? 'blocker-pickable' : '',
-    attacking ? 'attacking' : '', blocking ? 'blocking' : '', selectedAsBlocker ? 'selected-blocker' : '',
-    perm.summoningSick && isCreature && !perm.keywords.includes('haste') ? 'sick' : '', perm.attachedTo ? 'is-aura' : '',
-  ].filter(Boolean).join(' ');
-  return (
-    <div class={cls} data-perm={perm.id} onClick={onClick} role="button" tabIndex={0} title={`${def?.name ?? 'Permanent'}${secret ? `: ${secret.name}` : ''}${perm.tapped ? ' (tapped)' : ''}`}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } }}>
-      <MiniCard cardId={perm.cardId} extraDefs={defs} class={small ? 'land-card' : ''} playable={targetable || attackPickable || blockerPickable} selected={selected || selectedAsBlocker} dim={perm.tapped} label={secret?.name} />
-      {perm.tapped && <span class="tap-badge" aria-label="Tapped">⟳ TAPPED</span>}
-      {isCreature && (
-        <span class={`pt-badge ${perm.damage > 0 ? 'hurt' : ''}`} title={`Power / toughness: ${perm.power}/${perm.toughness}${perm.damage ? `, ${perm.damage} damage marked` : ''}`}>
-          {perm.power}/{perm.toughness}
-        </span>
-      )}
-      {perm.loyalty !== undefined && <span class={`loyalty-badge ${isCreature ? 'above-pt' : ''}`} title={`Loyalty: ${perm.loyalty}`} aria-label={`Loyalty ${perm.loyalty}`}>{perm.loyalty}</span>}
-      {perm.damage > 0 && <span class="damage-badge" title={`${perm.damage} damage marked`}>{perm.damage}</span>}
-      {perm.plus1Counters > 0 && <span class="counter-badge" title={`${perm.plus1Counters} +1/+1 counter${perm.plus1Counters === 1 ? '' : 's'}`}>+{perm.plus1Counters}</span>}
-      {perm.plus1Counters < 0 && <span class="counter-badge" title={`${-perm.plus1Counters} -1/-1 counters`}>{perm.plus1Counters}</span>}
-      {!perm.plus1Counters && perm.counters && Object.entries(perm.counters).filter(([name, n]) => n > 0 && !(name === 'loyalty' && perm.loyalty !== undefined)).slice(0, 1).map(([name, n]) => <span key={name} class="counter-badge" title={`${n} ${name} counter${n === 1 ? '' : 's'}`}>{n} {name}</span>)}
-      {!perm.plus1Counters && !Object.values(perm.counters ?? {}).some((n) => n > 0) && markLabels(perm).slice(0, 1).map((x) => <span key={x} class="counter-badge" title={x}>{x}</span>)}
-      {perm.summoningSick && isCreature && !isLand && !perm.keywords.includes('haste') && <span class="sick-badge" title="Summoning sickness: cannot attack or use tap abilities yet">zZ</span>}
-      {perm.chosen && <span class="chosen-badge" title={`Chosen: ${perm.chosen.join(', ')}`}>{perm.chosen.join(', ')}</span>}
-      {shortKws.length > 0 && <span class="kw-badges">{shortKws.map((k) => <span key={k} class="kw-chip" title={k}>{k}</span>)}</span>}
-      {attacking && <span class="combat-badge attack">ATTACKING</span>}
-      {blocking && <span class="combat-badge block">BLOCKING</span>}
-      {perm.attachedTo && <span class="aura-badge" title="Attached to a permanent">{def?.subtypes.includes('Equipment') ? 'EQUIPPED' : 'AURA'}</span>}
-      {perm.isToken && <span class="token-badge">TOKEN</span>}
-      {fx.some((f) => f.target === perm.id) && (
-        <span class="fx-layer" aria-live="polite">
-          {fx.filter((f) => f.target === perm.id).map((f) => <span key={f.id} class={`fx fx-${f.kind}`}>{f.text}</span>)}
-        </span>
-      )}
-    </div>
-  );
-}
-
-function targetName(v: PlayerView, me: PlayerId, opp: PlayerId, names: Record<PlayerId, string>, id: string): string {
-  if (id === '') return 'no target';
-  if (id === 'p1' || id === 'p2') return id === me ? 'yourself' : names[id];
-  const stack = v.stack.find((s) => s.id === id);
-  if (stack) return stack.name;
-  for (const p of ['p1', 'p2'] as const) {
-    const b = v.players[p].battlefield.find((x) => x.id === id);
-    if (b) return `${getDef(b.cardId, v.defs)?.name ?? cardName(b.cardId, v.defs)}${b.controller === me ? '' : ` (${names[opp]})`}`;
-    const c = [...v.players[p].graveyard, ...v.players[p].exile, ...(v.players[p].hand ?? [])].find((x) => x.instanceId === id);
-    if (c) return cardName(c.cardId, v.defs);
-  }
-  return 'target';
-}
-
-/** How an exiled card is set aside: "Foretold", "Suspended: 2". */
-function asideLabel(side: PlayerSideView, id: string): string {
-  const a = side.aside?.[id];
-  return a ? `${a.how[0]!.toUpperCase()}${a.how.slice(1)}${a.time !== undefined ? `: ${a.time}` : ''}` : 'Exile';
-}
 
 export function Game({ s }: { s: AppState }) {
   const meta = s.meta!;
@@ -173,10 +41,8 @@ export function Game({ s }: { s: AppState }) {
   const [blocks, setBlocks] = useState<Record<string, string>>({});
   const [confirmConcede, setConfirmConcede] = useState(false);
   const [choiceHidden, setChoiceHidden] = useState(false);
-  const [sideTab, setSideTab] = useState<'log' | 'chat'>('log');
   const [sideOpen, setSideOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
-  const logRef = useRef<HTMLDivElement>(null);
 
   /** The attack or block being picked; what was picked so far stays while it is the same one, such as after tapping a land. */
   const picking = useRef('');
@@ -201,15 +67,10 @@ export function Game({ s }: { s: AppState }) {
   }, [game.seq]);
   useEffect(() => { setChoiceHidden(false); }, [pending?.id]);
   useEffect(() => {
-    const el = logRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [s.log.length, sideTab, sideOpen]);
-  useEffect(() => {
     if (!s.opponentAway) return;
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [s.opponentAway]);
-  useEffect(() => { if (sideTab === 'chat') markChatRead(); }, [sideTab, s.chat.length]);
 
   const myPriority = v.phase === 'play' && !pending && v.priority === me;
   const isActive = v.activePlayer === me;
@@ -659,23 +520,7 @@ export function Game({ s }: { s: AppState }) {
         {s.banner && <div class="turn-banner" key={s.banner.id}>{s.banner.text}</div>}
       </div>
 
-      <aside class={`side ${sideOpen ? 'open' : ''}`}>
-        <div class="side-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={sideTab === 'log'} class={sideTab === 'log' ? 'on' : ''} onClick={() => setSideTab('log')}>Log</button>
-          <button type="button" role="tab" aria-selected={sideTab === 'chat'} class={sideTab === 'chat' ? 'on' : ''} onClick={() => setSideTab('chat')}>
-            Chat{s.unreadChat > 0 && sideTab !== 'chat' ? ` (${s.unreadChat})` : ''}
-          </button>
-          <button type="button" class="ghost" onClick={() => update({ showRules: true })}>Rules</button>
-          <button type="button" class="ghost only-narrow" onClick={() => setSideOpen(false)} aria-label="Close panel">✕</button>
-        </div>
-        {sideTab === 'log' ? (
-          <div class="log" ref={logRef} aria-live="polite">
-            {s.log.map((l) => <div key={l.id} class={`log-line ${l.kind}`}>{l.text}</div>)}
-          </div>
-        ) : (
-          <Chat s={s} />
-        )}
-      </aside>
+      <SidePanel s={s} open={sideOpen} onClose={() => setSideOpen(false)} />
 
       {inSetup && !pending && <div class="overlay-center"><SetupPanel view={v} me={me} legal={legal} busy={s.busy} opponentName={meta.opponentName} /></div>}
       {inSetup && pending && !myChoice && <div class="overlay-center"><div class="setup-wait panel"><h2>Waiting for {meta.opponentName}…</h2><p class="muted">{pending.player === opp ? 'They are putting cards on the bottom of their library.' : ''}</p><div class="spinner" aria-hidden="true" /></div></div>}
@@ -697,51 +542,6 @@ export function Game({ s }: { s: AppState }) {
       )}
       {s.ended && !s.summaryDismissed && <EndSummary room={s.room} view={v} me={me} ended={s.ended} profile={s.profile} />}
     </div>
-  );
-}
-
-function PermanentPanel({ perm, defs, legal, v, busy, onClose, onInspect, onWay }: {
-  perm: PermanentView; defs: Record<string, import('@magic-tcg/engine').CardDef>; legal: Action[]; v: PlayerView;
-  busy: boolean; onClose: () => void; onInspect: () => void; onWay: (key: string) => void;
-}) {
-  const def = getDef(perm.cardId, defs);
-  const secret = perm.trueCard ? getDef(perm.trueCard, defs) : undefined;
-  const ways = waysOf(actionsFor(legal, perm.id));
-  const keywords = perm.keywords.filter((k) => k !== 'cantBlock');
-  return (
-    <Modal title={`${def?.name ?? 'Permanent'}${perm.isToken ? ' (token)' : ''}`} onClose={onClose}
-      footer={<><button type="button" class="ghost" onClick={onInspect}>Read full card</button><button type="button" class="primary" onClick={onClose}>Close</button></>}>
-      <div class="perm-panel">
-        <div class="pp-stats">
-          {def?.cardTypes.includes('creature') && <span><b>{perm.power}</b> / <b>{perm.toughness}</b> power / toughness</span>}
-          {perm.loyalty !== undefined && <span>Loyalty: <b>{perm.loyalty}</b></span>}
-          {perm.damage > 0 && <span class="bad">Damage marked: <b>{perm.damage}</b></span>}
-          {perm.plus1Counters !== 0 && <span>{perm.plus1Counters > 0 ? '+1/+1' : '-1/-1'} counters: <b>{Math.abs(perm.plus1Counters)}</b></span>}
-          {Object.entries(perm.counters ?? {}).filter(([name, n]) => n > 0 && !(name === 'loyalty' && perm.loyalty !== undefined)).map(([name, n]) => <span key={name}>{name} counters: <b>{n}</b></span>)}
-          {markLabels(perm).map((x) => <span key={x}><b>{x}</b></span>)}
-          {perm.chosen && <span>Chosen: <b>{perm.chosen.join(', ')}</b></span>}
-          <span>Status: <b>{perm.tapped ? 'Tapped' : 'Untapped'}</b>{perm.summoningSick && def?.cardTypes.includes('creature') ? ' · summoning sick' : ''}</span>
-          <span class="muted small">{def?.typeLine}</span>
-          {perm.attachedTo && <span class="muted small">Attached to: {perm.attachedTo === 'p1' || perm.attachedTo === 'p2' ? v.players[perm.attachedTo] === v.players[perm.controller] ? 'the player who controls it' : 'the opponent of the player who controls it' : getDef(v.players.p1.battlefield.concat(v.players.p2.battlefield).find((x) => x.id === perm.attachedTo)?.cardId ?? '', defs)?.name ?? 'a permanent'}</span>}
-        </div>
-        {def?.oracleText && <p class="pp-rules">{def.oracleText}</p>}
-        <OtherParts def={def} extraDefs={defs} textClass="pp-rules" />
-        {secret && <p class="pp-rules"><b>{secret.name}</b> (only you can see this)<br />{secret.typeLine}<br />{secret.oracleText}</p>}
-        {keywords.length > 0 && <div class="pp-keywords">{keywords.map((k) => <span class="kw-chip" key={k}>{keywordLabel(k)}</span>)}</div>}
-        {((def?.activated && def.activated.length > 0) || ways.length > 0 || perm.trueCard) && (
-          <section>
-            <h3>Abilities</h3>
-            {ways.length === 0 && <p class="muted small">{perm.loyalty !== undefined ? 'Use one loyalty ability each turn, in your own main phase.' : perm.tapped ? 'This permanent is tapped.' : 'No ability can be activated right now.'}</p>}
-            {ways.map((w) => (
-              <button type="button" key={w.key} class="primary ability-btn" disabled={busy} onClick={() => onWay(w.key)}>
-                {wayLabel(w.actions[0]!, secret ?? def)}{nextTargets(w.actions, []).length > 0 ? ' → choose target' : ''}
-              </button>
-            ))}
-          </section>
-        )}
-        {def?.mana && <p class="muted small">Mana ability: taps for {def.mana.colors.map((c) => (c === 'any' ? 'any colour' : c === 'C' ? 'colourless' : c)).join(' or ')}. Click it on the battlefield to tap it for mana yourself; whatever your mana does not cover is paid automatically when you cast spells or activate abilities.</p>}
-      </div>
-    </Modal>
   );
 }
 
