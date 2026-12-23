@@ -59,7 +59,8 @@ function choiceFields(a: Obj): { choiceId: string; selected?: string[]; yes?: bo
   need(isStr(a.choiceId), 'choiceId');
   need(optStrList(a.selected), 'selected');
   need(a.yes === undefined || typeof a.yes === 'boolean', 'yes');
-  need(a.option === undefined || isInt(a.option, 0, 50), 'option');
+  // A list of every creature type has hundreds of options.
+  need(a.option === undefined || isInt(a.option), 'option');
   const out: { choiceId: string; selected?: string[]; yes?: boolean; option?: number } = { choiceId: a.choiceId };
   if (a.selected !== undefined) out.selected = a.selected as string[];
   if (a.yes !== undefined) out.yes = a.yes as boolean;
