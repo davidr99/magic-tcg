@@ -51,7 +51,7 @@ export function Rules() {
       <section>
         <h3>Combat</h3>
         <ul>
-          <li><b>Attackers</b>: on your turn, click your creatures to select them, then press <b>Attack</b>. Tapped creatures, creatures with summoning sickness and creatures with defender cannot attack.</li>
+          <li><b>Attackers</b>: on your turn, click your creatures to select them, then press <b>Attack</b>. A creature with abilities opens a menu where you choose between attacking and using them; the same goes for blocking. Tapped creatures, creatures with summoning sickness and creatures with defender cannot attack.</li>
           <li><b>Planeswalkers</b>: use one loyalty ability of each of your planeswalkers per turn, in your main phase. When your opponent has a planeswalker, choose for each attacker whether it attacks them or the planeswalker. Damage removes loyalty, and at 0 loyalty the planeswalker is gone.</li>
           <li><b>Blockers</b>: the defending player clicks one of their creatures and then the attacking creature it blocks. A creature can block only one attacker; several creatures may gang-block one attacker.</li>
           <li><b>Flying</b> attackers can only be blocked by creatures with flying or reach. <b>Menace</b> attackers need two or more blockers. <b>Unblockable</b> attackers cannot be blocked at all.</li>

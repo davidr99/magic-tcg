@@ -178,10 +178,22 @@ export function Game({ s }: { s: AppState }) {
   const [now, setNow] = useState(Date.now());
   const logRef = useRef<HTMLDivElement>(null);
 
+  /** The attack or block being picked; what was picked so far stays while it is the same one, such as after tapping a land. */
+  const picking = useRef('');
   useEffect(() => {
     setSelCard(null);
     setSelPerm(null);
     setConfirmConcede(false);
+    const now = canDeclareAttackers || canDeclareBlockers ? `${v.turn} ${v.step}` : '';
+    const same = now !== '' && picking.current === now;
+    picking.current = now;
+    if (same) {
+      setSelectedAttackers((cur) => cur.filter((id) => mine.battlefield.some((p) => p.id === id && p.canAttack)));
+      const canStillBlock = (key: string) => !!combat?.canBlock?.[key.split('+')[0]!];
+      setSelBlocker((cur) => (cur && canStillBlock(cur) ? cur : null));
+      setBlocks((cur) => Object.fromEntries(Object.entries(cur).filter(([key, a]) => canStillBlock(key) && !!combat?.attackers.includes(a))));
+      return;
+    }
     setSelectedAttackers(canDeclareAttackers ? mine.battlefield.filter((p) => p.canAttack && p.keywords.includes('mustAttack')).map((p) => p.id) : []);
     setAttackTargets({});
     setSelBlocker(null);
@@ -213,7 +225,9 @@ export function Game({ s }: { s: AppState }) {
   // Hand card actions.
   const cardActions = (id: string) => actionsFor(legal, id);
   const ways = sel ? waysOf(cardActions(sel.id)) : [];
-  const way = ways.length === 1 ? ways[0] : ways.find((w) => w.key === sel?.way);
+  // A permanent always shows its menu first; a card with only one way to use it goes straight to that.
+  const selOnField = sel ? mine.battlefield.find((b) => b.id === sel.id) : undefined;
+  const way = ways.length === 1 && !selOnField ? ways[0] : ways.find((w) => w.key === sel?.way);
   const targetChoices = sel && way ? nextTargets(way.actions, sel.picked) : [];
   const onBoard = (id: string) => v.players.p1.battlefield.some((b) => b.id === id) || v.players.p2.battlefield.some((b) => b.id === id);
   const targetPlayerIds = new Set(targetChoices.filter((id) => id === 'p1' || id === 'p2'));
@@ -276,6 +290,11 @@ export function Game({ s }: { s: AppState }) {
     else if (left.length > 1) setSel({ ...sel, picked });
   };
 
+  const openMenu = (id: string) => { setSelPerm(null); setSelCard(selCard === id ? null : id); };
+  const toggleAttacker = (id: string) => setSelectedAttackers((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+  const toggleBlocker = (id: string) => setSelBlocker((cur) => (cur === id ? null : id));
+  /** Does a creature that may attack or block have anything else to offer, now or at another time? */
+  const hasAbilities = (perm: PermanentView) => cardActions(perm.id).length > 0 || !!getDef(perm.cardId, v.defs)?.activated?.some((a) => !a.zone);
   /** Taps a permanent for mana, asks which mana, or takes the tap back. False when it has no mana to give. */
   const clickForMana = (perm: PermanentView): boolean => {
     if (!myPriority) return false;
@@ -285,7 +304,7 @@ export function Game({ s }: { s: AppState }) {
     const mana = acts.filter((a) => a.type === 'tapForMana');
     if (mana.length === 0) return false;
     if (acts.length === 1) perform(mana[0]!);
-    else { setSelPerm(null); setSelCard(selCard === perm.id ? null : perm.id); }
+    else openMenu(perm.id);
     return true;
   };
 
@@ -303,7 +322,7 @@ export function Game({ s }: { s: AppState }) {
         update({ inspect: { cardId: perm.cardId, pinned: true } });
         return;
       }
-      setSelectedAttackers((cur) => (cur.includes(perm.id) ? cur.filter((x) => x !== perm.id) : [...cur, perm.id]));
+      if (hasAbilities(perm)) openMenu(perm.id); else toggleAttacker(perm.id);
       return;
     }
     // Blockers: click own creature to select a blocker, then click an attacking creature to pair them.
@@ -314,7 +333,7 @@ export function Game({ s }: { s: AppState }) {
           update({ inspect: { cardId: perm.cardId, pinned: true } });
           return;
         }
-        setSelBlocker((cur) => (cur === perm.id ? null : perm.id));
+        if (hasAbilities(perm)) openMenu(perm.id); else toggleBlocker(perm.id);
         return;
       }
       if (selBlocker && attackingIds.has(perm.id)) {
@@ -334,6 +353,7 @@ export function Game({ s }: { s: AppState }) {
       return;
     }
     if (owner === me && clickForMana(perm)) return;
+    if (owner === me && cardActions(perm.id).length > 0) { openMenu(perm.id); return; }
     // Normal board click.
     if (owner === me && !selCard) {
       setSelPerm(perm.id);
@@ -377,10 +397,12 @@ export function Game({ s }: { s: AppState }) {
 
   const declareAttackersNow = () => {
     if (selectedAttackers.length === 0) return;
+    picking.current = '';
     const targets = Object.fromEntries(Object.entries(attackTargets).filter(([id, at]) => selectedAttackers.includes(id) && theirWalkers.some((w) => w.id === at)));
     act({ type: 'declareAttackers', attackers: selectedAttackers, ...(Object.keys(targets).length ? { targets } : {}) });
   };
   const confirmBlocksNow = () => {
+    picking.current = '';
     act({ type: 'declareBlockers', blocks });
   };
 
@@ -389,6 +411,17 @@ export function Game({ s }: { s: AppState }) {
     ? [...(mine.hand ?? []), ...mine.graveyard, ...mine.exile].find((c) => c.instanceId === selCard)?.cardId ?? mine.battlefield.find((b) => b.id === selCard)?.cardId
     : undefined;
   const selectedCardDef = getDef(selectedCardId, v.defs);
+  /** What the open menu offers besides abilities: joining the attack or block being picked, or leaving it. */
+  const combatChoice = !selOnField ? null
+    : canDeclareAttackers && selOnField.canAttack ? { text: selectedAttackers.includes(selOnField.id) ? 'Remove from attackers' : 'Choose as attacker', pick: () => toggleAttacker(selOnField.id) }
+      : canDeclareBlockers && selOnField.canBlock && !selOnField.tapped ? { text: selBlocker === selOnField.id ? 'Do not block with this' : 'Choose as blocker', pick: () => toggleBlocker(selOnField.id) } : null;
+  /** Its abilities that cannot be used at the moment, and why. */
+  const idleAbilities = !selOnField ? [] : (selectedCardDef?.activated ?? []).flatMap((a, ability) => {
+    if (a.zone || cardActions(selOnField.id).some((x) => x.type === 'activateAbility' && x.ability === ability)) return [];
+    const mainPhase = isActive && (v.step === 'main1' || v.step === 'main2') && v.stack.length === 0;
+    const why = a.sorcery && !mainPhase ? 'only in your main phase' : a.cost.tap && selOnField.tapped ? 'already tapped' : 'not possible right now';
+    return [{ ability, label: wayLabel({ type: 'activateAbility', permanent: selOnField.id, ability }, selectedCardDef), why }];
+  });
   // Cards usable from the graveyard (flashback, unearth…) or exile sit next to the hand.
   const fromPiles = pending ? [] : [...mine.graveyard.map((c) => ({ ...c, from: 'Graveyard' })), ...[...mine.exile, ...v.players[me === 'p1' ? 'p2' : 'p1'].exile].map((c) => ({ ...c, from: asideLabel(mine, c.instanceId) })), ...(mine.top ? [{ ...mine.top, from: 'Top of library' }] : [])]
     .filter((c) => cardActions(c.instanceId).length > 0 || c.from === 'Top of library' || !!mine.aside?.[c.instanceId] || (c.from === 'Exile' && mine.playable?.includes(c.instanceId)));
@@ -590,15 +623,17 @@ export function Game({ s }: { s: AppState }) {
           {(mine.hand ?? []).length === 0 && <span class="muted">Your hand is empty.</span>}
         </div>
 
-        {sel && ways.length > 0 && selectedCardId && !pending && (
+        {sel && (ways.length > 0 || combatChoice) && selectedCardId && !pending && (
           <div class="action-pop" role="dialog" aria-label="Card actions">
             <div class="pop-title">{selectedCardDef?.name ?? cardName(selectedCardId, v.defs)} <ManaCost cost={selectedCardDef?.manaCost} size={14} /></div>
             {selectedCardDef?.cardTypes.includes('creature') && <div class="muted small">{selectedCardDef.power}/{selectedCardDef.toughness} · {selectedCardDef.typeLine}</div>}
             {selectedCardDef?.oracleText && <div class="pop-rules">{selectedCardDef.oracleText}</div>}
             <OtherParts def={selectedCardDef} extraDefs={v.defs} textClass="pop-rules" />
+            {!way && combatChoice && <button type="button" class="primary" disabled={s.busy} onClick={() => { combatChoice.pick(); setSel(null); }}>{combatChoice.text}</button>}
             {!way && ways.map((w) => (
               <button type="button" key={w.key} class="primary" disabled={s.busy} onClick={() => pickWay(sel.id, w.key)}>{wayLabel(w.actions[0]!, selectedCardDef)}{w.actions[0]!.type === 'tapForMana' && <> <ManaCost cost={[...w.actions[0]!.mana].map((c) => `{${c}}`).join('')} size={16} /></>}</button>
             ))}
+            {!way && idleAbilities.map((x) => <button type="button" key={`idle ${x.ability}`} disabled>{x.label} ({x.why})</button>)}
             {way && targetChoices.length === 0 && (
               <button type="button" class="primary" disabled={s.busy} onClick={() => perform(way.actions[0]!)}>
                 {way.actions[0]!.type === 'castSpell' && wayLabel(way.actions[0]!, selectedCardDef) === 'Cast' ? `Cast ${selectedCardDef?.name ?? 'spell'}` : wayLabel(way.actions[0]!, selectedCardDef)}
@@ -614,9 +649,10 @@ export function Game({ s }: { s: AppState }) {
                 ))}
               </>
             )}
-            {(sel.picked.length > 0 || (sel.way && ways.length > 1)) && (
+            {(sel.picked.length > 0 || (sel.way && (ways.length > 1 || selOnField))) && (
               <button type="button" class="ghost" onClick={() => setSel(sel.picked.length ? { ...sel, picked: sel.picked.slice(0, -1) } : { ...sel, way: null })}>Back</button>
             )}
+            {selOnField && !way && <button type="button" class="ghost" onClick={() => { setSelPerm(selOnField.id); setSelCard(null); }}>Details</button>}
             <button type="button" class="ghost" onClick={() => setSelCard(null)}>Cancel</button>
           </div>
         )}
