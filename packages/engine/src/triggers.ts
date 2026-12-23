@@ -204,7 +204,7 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
       const door: Occurrence = { on: 'unlocked', subject: e.permanentId, player: e.player, nth: e.door };
       return e.full ? [door, { ...door, nth: 3 }] : [door];
     }
-    case 'permanentAttached': return [{ on: 'keywordAction', what: 'attach', subject: e.permanentId, other: e.target, player: findPermanent(state, e.permanentId)?.perm.controller ?? 'p1' }];
+    case 'permanentAttached': return [{ on: 'keywordAction', what: 'attach', subject: e.permanentId, other: e.target, player: findPermanent(state, e.permanentId)?.perm.controller ?? 'p1' }, { on: 'attached', subject: e.target, other: e.permanentId, player: findPermanent(state, e.permanentId)?.perm.controller ?? 'p1' }];
     case 'explored': return [{ on: 'explored', subject: e.permanentId, player: e.player }];
     case 'keywordAction': return [{ on: 'keywordAction', what: e.name, player: e.player, ...(e.permanentId ? { subject: e.permanentId } : {}), ...(e.other ? { other: e.other } : {}), ...(e.amount !== undefined ? { amount: e.amount } : {}) }];
     case 'dungeonDone': return [{ on: 'dungeonDone', player: e.player }];
@@ -218,7 +218,6 @@ function occurrences(state: GameState, events: GameEvent[], i: number): Occurren
     case 'becameBlocked': return [{ on: 'becomesBlocked', subject: e.permanentId, player: e.player }];
     case 'tokenCreated': return [{ on: 'tokenMade', subject: e.permanentId, player: e.player, nth: countUp(state, `tokenMade:${e.player}`) }];
     case 'landPlayed': return [{ on: 'landPlayed', subject: e.permanentId, player: e.player, how: { exile: e.from === 'exile', graveyard: e.from === 'graveyard', library: e.from === 'library', notHand: !!e.from } }];
-    case 'permanentAttached': return [{ on: 'attached', subject: e.target, other: e.permanentId, player: findPermanent(state, e.permanentId)?.perm.controller ?? 'p1' }];
     case 'spellCountered': return cardsToGy(state, e.player, [e.card], 'stack');
     case 'turnedFaceUp': return [{ on: 'turnedUp', subject: e.permanentId, player: e.player }];
     default: return [];
