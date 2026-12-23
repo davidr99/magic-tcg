@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   effectivePower, effectiveToughness, getLegalActions, hasKeyword, validateDeck, type Action, type GameState, type Permanent, type PlayerId,
 } from '../src/index.js';
-import { boardCard, cardId, freshGame, handCard, play } from './scenario.js';
+import { CARDS_BY_ID } from '@magic-tcg/cards';
+import { addCustom, boardCard, cardId, freshGame, handCard, play } from './scenario.js';
 
 const many = (n: number, name: string): string[] => Array<string>(n).fill(name);
 const lands = [...many(6, 'Swamp'), ...many(6, 'Island'), ...many(6, 'Plains'), ...many(6, 'Mountain'), ...many(6, 'Forest')];
@@ -389,9 +390,13 @@ describe('more cards of each kind', () => {
     s = cast(s, 'Giant Growth', { at: boardCard(s, 'p1', 'Reflective Golem').id });
     expect(size(s, boardCard(s, 'p1', 'Reflective Golem'))).toBe('8/9');
   });
-  it('Dwarven Confluencer gives a Mana Confluence that costs a life', () => {
-    let s = freshGame({ ...board('Dwarven Confluencer'), p2Board: ['Forest'] });
-    s = use(s, 'Dwarven Confluencer', { at: boardCard(s, 'p2', 'Forest').id });
+  it('a token of a printed card: a Mana Confluence that costs a life', () => {
+    let s = freshGame({ ...board(), p2Board: ['Forest'] });
+    const source = addCustom(s, 'p1', { name: 'Confluencer', activated: [{
+      name: 'Destroy target nontoken land', cost: { tap: true }, targets: ['q:{"tok":false,"t":["land"]}'],
+      effects: [{ kind: 'destroy', target: 'chosen0' }, { kind: 'copyToken', printed: CARDS_BY_ID[cardId('Mana Confluence')]!, of: 'self', count: 1, forPlayer: 'controllerOf0' }],
+    }] });
+    s = act(s, 'activateAbility', source, { at: boardCard(s, 'p2', 'Forest').id });
     const made = tokens(s, 'p2')[0]!;
     expect([names(s, s.players.p2.graveyard), nameOf(s, made.id), def(s, made).cardTypes]).toEqual([['Forest'], 'Mana Confluence', ['land']]);
     s = goOn(s, (x) => x.activePlayer === 'p2' && x.step === 'main1');
