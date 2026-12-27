@@ -287,13 +287,14 @@ export function Game({ s }: { s: AppState }) {
     pickTarget(p);
   };
 
+  /** Which card something you can use is, wherever it lies: some cards let you play from the opponent's exile or the top of your library. */
+  const cardIdOf = (id: string): string | undefined => [...(mine.hand ?? []), ...mine.graveyard, ...mine.exile, ...theirs.exile, ...(mine.top ? [mine.top] : [])].find((c) => c.instanceId === id)?.cardId ?? mine.battlefield.find((b) => b.id === id)?.cardId;
   /** What to click while the wide board asks for a target. */
   const aimText = (() => {
     if (!aiming || !sel) return undefined;
     const what = [...(targetIds.size ? ['a highlighted card'] : []), ...(targetPlayerIds.size ? [targetIds.size ? 'life total' : "a player's life total"] : [])].join(' or ');
     const chosen = sel.picked.length ? ` Chosen: ${sel.picked.map((t) => targetName(v, me, opp, names, t)).join(', ')}.` : '';
-    const card = [...(mine.hand ?? []), ...mine.graveyard, ...mine.exile].find((c) => c.instanceId === sel.id)?.cardId ?? selOnField?.cardId;
-    return `${getDef(card, v.defs)?.name ?? 'Choose a target'}: click ${what}.${chosen}`;
+    return `${getDef(cardIdOf(sel.id), v.defs)?.name ?? 'Choose a target'}: click ${what}.${chosen}`;
   })();
 
   const status = (() => {
@@ -341,9 +342,7 @@ export function Game({ s }: { s: AppState }) {
   };
 
   const awaySecs = s.opponentAway ? Math.max(0, Math.round((s.opponentAway.until - now) / 1000)) : null;
-  const selectedCardId = selCard
-    ? [...(mine.hand ?? []), ...mine.graveyard, ...mine.exile].find((c) => c.instanceId === selCard)?.cardId ?? mine.battlefield.find((b) => b.id === selCard)?.cardId
-    : undefined;
+  const selectedCardId = selCard ? cardIdOf(selCard) : undefined;
   const selectedCardDef = getDef(selectedCardId, v.defs);
   /** What the open menu offers besides abilities: joining the attack or block being picked, or leaving it. */
   const combatChoice = !selOnField ? null
