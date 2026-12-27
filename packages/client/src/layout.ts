@@ -1,14 +1,22 @@
 // Where each card goes on the wide board, which cards share a pile, and how large all of it is drawn.
-import type { CardDef, CardRef, PermanentView, PlayerSideView } from '@magic-tcg/engine';
+import { CREATURE_TYPES, isManaAbility, type CardDef, type CardRef, type PermanentView, type PlayerSideView } from '@magic-tcg/engine';
 
 export type Zone = 'left' | 'top' | 'bottom' | 'right';
 export const ZONES: readonly Zone[] = ['left', 'top', 'bottom', 'right'];
 export const ZONE_NAMES: Record<Zone, string> = { left: 'Left', top: 'Top', bottom: 'Bottom', right: 'Right' };
 
+export interface Rule { match: string; zone: Zone }
+/** By the order of the rules, first subtype, colour, mana value, name, and what was there first. */
+export type Sort = 'type' | 'subtype' | 'color' | 'value' | 'name' | 'played';
+/** Matches artifacts that make mana, besides creatures and lands. */
+export const MANA_ROCK = 'mana rock';
+
 /** Top is the row nearest the middle of the table, for both players. */
 export interface BoardLayout {
-  /** The first rule that matches a card decides its zone. A rule names a card type or a way of waiting in exile. */
-  rules: readonly { match: string; zone: Zone }[];
+  /** The first rule that matches a card decides its zone. A rule names a card type, a subtype, MANA_ROCK or a way of waiting in exile. */
+  rules: readonly Rule[];
+  /** What cards in a zone are sorted by, the most important first. */
+  sorts: readonly Sort[];
   /** Where a player's emblems, poison and similar things are listed. */
   extras: Zone;
 }
@@ -26,8 +34,18 @@ export const DEFAULT_LAYOUT: BoardLayout = {
     { match: 'warped', zone: 'right' },
     { match: 'rebound', zone: 'right' },
   ],
+  sorts: ['type', 'subtype', 'color', 'value', 'name', 'played'],
   extras: 'right',
 };
+
+/** Does a rule for this type or subtype apply to a permanent? */
+export function fits(match: string, def: CardDef | undefined): boolean {
+  if (!def) return false;
+  if (match === MANA_ROCK) return def.cardTypes.includes('artifact') && !def.cardTypes.includes('creature') && !def.cardTypes.includes('land') && (!!def.mana || !!def.activated?.some(isManaAbility));
+  if (def.cardTypes.some((t) => t === match)) return true;
+  const want = match.toLowerCase();
+  return def.subtypes.some((x) => x.toLowerCase() === want) || (def.keywords.includes('changeling') && CREATURE_TYPES.some((x) => x.toLowerCase() === want));
+}
 
 /** One place on the board: a permanent with what is attached to it, a pile, or a card waiting in exile. */
 export interface BoardItem {
@@ -77,10 +95,11 @@ export function arrange(side: PlayerSideView, everyone: readonly PermanentView[]
     attached.set(host.id, [...(attached.get(host.id) ?? []), p]);
   }
   const out: Record<Zone, { item: BoardItem; order: (number | string)[] }[]> = { left: [], top: [], bottom: [], right: [] };
-  const put = (item: BoardItem, kinds: readonly string[], card: CardDef | undefined, ...last: number[]) => {
-    const found = layout.rules.findIndex((r) => kinds.includes(r.match));
-    const zone = layout.rules[found]?.zone ?? 'top';
-    out[zone].push({ item, order: [found < 0 ? layout.rules.length : found, card?.subtypes[0] ?? '~', colorOrder(card), card?.manaValue ?? 0, card?.name ?? '', ...last] });
+  /** `at`: when it came, compared with the others. `aside`: how a card in exile waits. */
+  const put = (item: BoardItem, card: CardDef | undefined, at: number[], aside?: string) => {
+    const found = layout.rules.findIndex((r) => (aside ? r.match === aside : fits(r.match, card)));
+    const by: Record<Sort, number | string> = { type: found < 0 ? layout.rules.length : found, subtype: card?.subtypes[0] ?? '~', color: colorOrder(card), value: card?.manaValue ?? 0, name: card?.name ?? '', played: at[0]! };
+    out[layout.rules[found]?.zone ?? 'top'].push({ item, order: [...layout.sorts.map((x) => by[x]), ...at] });
   };
   const groups = new Map<string, { perm: PermanentView; i: number }[]>();
   side.battlefield.forEach((perm, i) => {
@@ -91,7 +110,7 @@ export function arrange(side: PlayerSideView, everyone: readonly PermanentView[]
   for (const [key, group] of groups) {
     const card = def(group[0]!.perm.cardId);
     // Cards that left the pile stay next to it, and it keeps its place whichever of its cards is used.
-    const place = (item: BoardItem, order: number, i = 0) => put(item, card?.cardTypes ?? [], card, group[0]!.i, order, i);
+    const place = (item: BoardItem, order: number, i = 0) => put(item, card, [group[0]!.i, order, i]);
     for (const { perm, i } of group) if (use.out.has(perm.id)) place({ id: perm.id, cards: [perm], attached: attached.get(perm.id) ?? [] }, 99, i);
     const rest = group.map((x) => x.perm).filter((p) => !use.out.has(p.id));
     const tapped = rest.filter((p) => p.tapped);
@@ -113,7 +132,8 @@ export function arrange(side: PlayerSideView, everyone: readonly PermanentView[]
   }
   side.exile.forEach((ref, i) => {
     const how = side.aside?.[ref.instanceId]?.how;
-    if (how) put({ id: ref.instanceId, cards: [], attached: [], waiting: ref }, [how], def(ref.cardId), i);
+    // They count as newer than everything in play.
+    if (how) put({ id: ref.instanceId, cards: [], attached: [], waiting: ref }, def(ref.cardId), [side.battlefield.length + i], how);
   });
   const sorted = (zone: Zone) => out[zone].sort((a, b) => {
     for (let i = 0; i < Math.min(a.order.length, b.order.length); i++) {
@@ -202,8 +222,12 @@ const CHIP = 27;
 const between = 6;
 
 /** Divides one player's side between its open zones. Closed zones are null and take no space. */
-export function planField(items: Record<Zone, BoardItem[]>, open: ReadonlySet<Zone>, width: number, height: number, chips: number, chipZone: Zone, scale = 1): Record<Zone, ZonePlan | null> {
-  const chipSpace = (z: Zone) => (z === chipZone ? Math.min(chips * CHIP, Math.floor(height * 0.4)) : 0);
+export function planField(items: Record<Zone, BoardItem[]>, open: ReadonlySet<Zone>, width: number, height: number, chips: number, layout: BoardLayout = DEFAULT_LAYOUT, scale = 1): Record<Zone, ZonePlan | null> {
+  const chipZone = layout.extras;
+  const isCenter = (z: Zone) => z === 'top' || z === 'bottom';
+  // One below the other in a column, side by side in the center.
+  const chipLines = isCenter(chipZone) ? Math.ceil(chips / Math.max(1, Math.floor(width / 320))) : chips;
+  const chipSpace = (z: Zone, h = height) => (z === chipZone ? Math.min(chipLines * CHIP, Math.floor(h * 0.4)) : 0);
   const guess = Math.max(SMALLEST, Math.min(92 * scale, height / 3));
   const column = (z: Zone) => {
     if (!open.has(z)) return 0;
@@ -212,23 +236,31 @@ export function planField(items: Record<Zone, BoardItem[]>, open: ReadonlySet<Zo
     const widest = Math.max(PLACE_WIDTH, ...items[z].map((x) => placeSize(x).w));
     return Math.round(Math.max(112, Math.min(width * 0.25, columns * (guess * widest + GAP) + EDGE)));
   };
-  const left = column('left');
-  const right = column('right');
+  let left = column('left');
+  let right = column('right');
+  if (!open.has('top') && !open.has('bottom') && left + right > 0) {
+    // Nothing between them: they share the whole width.
+    const all = width - (left && right ? between : 0);
+    left = Math.round((all * left) / (left + right));
+    right = right && all - left;
+  }
   const center = width - (left ? left + between : 0) - (right ? right + between : 0);
   const both = open.has('top') && open.has('bottom');
-  const top = both ? Math.round((height - between) * 0.57) : height;
+  // The row with the creatures is the larger one.
+  const main = layout.rules.find((r) => r.match === 'creature')?.zone === 'bottom' ? 'bottom' : 'top';
+  const top = both ? Math.round((height - between) * (main === 'top' ? 0.57 : 0.43)) : height;
   const plan = (z: Zone, w: number, h: number, largest: number): ZonePlan | null => {
     if (!open.has(z)) return null;
-    const isCenter = z === 'top' || z === 'bottom';
+    const chipsHigh = chipSpace(z, h);
     // A pixel to spare: browsers round widths when they decide what still fits in a row.
-    const across = w - EDGE - (isCenter ? NAME : 0) - 1;
-    const down = h - EDGE - (isCenter ? 0 : NAME) - chipSpace(z);
-    return { width: w, height: h, chips: chipSpace(z), ...fitCards(items[z].map(placeSize), across, down, largest * scale) };
+    const across = w - EDGE - (isCenter(z) ? NAME : 0) - 1;
+    const down = h - EDGE - (isCenter(z) ? 0 : NAME) - chipsHigh;
+    return { width: w, height: h, chips: chipsHigh, ...fitCards(items[z].map(placeSize), across, down, largest * scale) };
   };
   return {
     left: plan('left', left, height, 92),
-    top: plan('top', center, top, 104),
-    bottom: plan('bottom', center, both ? height - between - top : height, 84),
+    top: plan('top', center, top, main === 'top' ? 104 : 84),
+    bottom: plan('bottom', center, both ? height - between - top : height, main === 'top' ? 84 : 104),
     right: plan('right', right, height, 92),
   };
 }

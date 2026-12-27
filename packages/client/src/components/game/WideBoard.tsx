@@ -3,7 +3,8 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { CardDef, CardRef, PermanentView, PlayerId, PlayerSideView } from '@magic-tcg/engine';
 import { getDef } from '../../cards';
-import { DEFAULT_LAYOUT, GAP, ZONES, ZONE_NAMES, arrange, attachedStep, beside, placeSize, planField, type BoardItem, type InUse, type Zone } from '../../layout';
+import { GAP, ZONES, ZONE_NAMES, arrange, attachedStep, beside, placeSize, planField, type BoardItem, type BoardLayout, type InUse, type Zone } from '../../layout';
+import type { LayoutSettings } from '../../layout-settings';
 import { update } from '../../store';
 import { CardBack, MiniCard } from '../CardView';
 import { extrasOf } from './extras';
@@ -88,20 +89,19 @@ function useGlide(field: { current: HTMLElement | null }, width: number, height:
 }
 
 /** One player's half: Left, Top, Bottom and Right. */
-function Field({ side, mine, turn, everyone, defs, use, onAll, renderPermanent, renderWaiting }: {
-  side: PlayerSideView; mine: boolean; turn: number; everyone: PermanentView[]; defs: Defs; use: InUse; onAll: (cards: PermanentView[]) => void;
+function Field({ side, mine, layout, turn, everyone, defs, use, onAll, renderPermanent, renderWaiting }: {
+  side: PlayerSideView; mine: boolean; layout: BoardLayout; turn: number; everyone: PermanentView[]; defs: Defs; use: InUse; onAll: (cards: PermanentView[]) => void;
   renderPermanent: RenderPermanent; renderWaiting: (card: CardRef, side: PlayerSideView) => ComponentChildren;
 }) {
   const [ref, { width, height }] = useSize<HTMLElement>();
-  const layout = DEFAULT_LAYOUT;
   const items = arrange(side, everyone, (id) => getDef(id, defs), layout, mine ? use : { out: use.out });
   useGlide(ref, width, height);
   const extras = extrasOf(side);
   // An emptied zone closes when the next turn starts, so nothing moves while someone is clicking.
-  const open = useRef<{ turn: number; zones: Set<Zone> }>({ turn, zones: new Set() });
-  if (open.current.turn !== turn) open.current = { turn, zones: new Set() };
+  const open = useRef<{ turn: number; layout: BoardLayout; zones: Set<Zone> }>({ turn, layout, zones: new Set() });
+  if (open.current.turn !== turn || open.current.layout !== layout) open.current = { turn, layout, zones: new Set() };
   for (const z of ZONES) if (items[z].length || (z === layout.extras && extras.length)) open.current.zones.add(z);
-  const plan = planField(items, open.current.zones, width, height, extras.length, layout.extras, Math.max(1, window.innerHeight / 990));
+  const plan = planField(items, open.current.zones, width, height, extras.length, layout, Math.max(1, window.innerHeight / 990));
 
   const inside = (item: BoardItem) => {
     if (item.waiting) return <div class="front">{renderWaiting(item.waiting, side)}</div>;
@@ -229,8 +229,8 @@ function OpponentHand({ side, defs, away }: { side: PlayerSideView; defs: Defs; 
   );
 }
 
-export function WideBoard({ mine, theirs, me, opp, names, turn, active, away, targets, targetHint, defs, hand, use, onAll, onPlayer, onPile, renderPermanent, renderWaiting, children, arrows }: {
-  mine: PlayerSideView; theirs: PlayerSideView; me: PlayerId; opp: PlayerId; names: Record<PlayerId, string>; turn: number; active: PlayerId | null; away: string | null;
+export function WideBoard({ mine, theirs, me, opp, layout, names, turn, active, away, targets, targetHint, defs, hand, use, onAll, onPlayer, onPile, renderPermanent, renderWaiting, children, arrows }: {
+  mine: PlayerSideView; theirs: PlayerSideView; me: PlayerId; opp: PlayerId; layout: LayoutSettings; names: Record<PlayerId, string>; turn: number; active: PlayerId | null; away: string | null;
   /** Players that can be clicked, and what that does: "Target", "Attack". */
   targets: ReadonlySet<string>; targetHint: string; defs: Defs; hand: FanCard[]; use: InUse; onAll: (cards: PermanentView[]) => void; onPlayer: (p: PlayerId) => void; onPile: (player: PlayerId, zone: 'graveyard' | 'exile') => void;
   renderPermanent: RenderPermanent; renderWaiting: (card: CardRef, side: PlayerSideView) => ComponentChildren;
@@ -247,9 +247,9 @@ export function WideBoard({ mine, theirs, me, opp, names, turn, active, away, ta
         <OpponentHand side={theirs} defs={defs} away={away} />
         <LifeCorner side={theirs} player={opp} hint={targetHint} name={names[opp]} mine={false} active={active === opp} targetable={targets.has(opp)} onClick={() => onPlayer(opp)} />
       </section>
-      <Field side={theirs} mine={false} {...field} />
+      <Field side={theirs} mine={false} layout={layout.theirs ?? layout.mine} {...field} />
       {children}
-      <Field side={mine} mine {...field} />
+      <Field side={mine} mine layout={layout.mine} {...field} />
       <section class="edge mine">
         <LifeCorner side={mine} player={me} hint={targetHint} name={names[me]} mine active={active === me} targetable={targets.has(me)} onClick={() => onPlayer(me)} />
         <Fan cards={hand} />

@@ -542,8 +542,12 @@ button.heap:hover .heap-card { border-color: var(--gold2); }
 .band > * { min-width: 0; max-height: 100%; }
 .band-left { display: flex; align-items: center; gap: 10px; height: 100%; }
 .band-items { flex: 1; min-width: 0; max-height: 100%; display: flex; align-items: safe center; gap: 14px; overflow: auto; }
-.band-tools { flex: none; display: grid; gap: 5px; }
-.band-tools button { position: relative; padding: 4px 10px; min-height: 32px; min-width: 80px; font-size: 14px; }
+.band-tools { flex: none; display: grid; grid-template-columns: 1fr auto; gap: 5px; }
+.band-tools button { position: relative; padding: 4px 10px; min-height: 32px; font-size: 14px; }
+.band-tools button:last-child:not(.layout-btn) { grid-column: 1 / -1; }
+.band-tools .layout-btn { padding: 4px 6px; }
+.layout-btn svg { display: block; width: 20px; height: 16px; fill: currentColor; }
+.layout-btn[aria-expanded="true"] { border-color: var(--gold); color: var(--gold2); }
 .unread { position: absolute; right: -7px; top: -8px; background: #ef6a5a; color: #1c0b06; font-weight: 800; font-size: 13px; line-height: 19px; min-width: 19px; border-radius: 99px; text-align: center; }
 .band .stack-empty { font-size: 14px; font-style: normal; color: var(--muted); }
 .stack-view { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -595,6 +599,38 @@ button.heap:hover .heap-card { border-color: var(--gold2); }
 .compass.nobody .dial svg { transform: rotate(90deg); opacity: 0.4; }
 .compass.me .dial { border-color: var(--gold); box-shadow: 0 0 16px #e8b44a88; }
 .compass:hover:not([aria-disabled="true"]) .dial { background: #3a2a78; box-shadow: 0 0 24px #e8b44acc; }
+
+/* Layout settings: beside the board, or over its right part when there is no room. */
+.layout-panel { position: absolute; right: 0; top: 0; bottom: 0; z-index: 38; box-sizing: border-box; width: 350px; padding: 12px 14px; overflow: auto; background: var(--panel); border-left: 1px solid var(--gold); box-shadow: -14px 0 34px #000b; }
+.layout-panel h2, .layout-panel h3, .layout-panel p { margin: 0; }
+.layout-panel h3 { margin-top: 16px; }
+.layout-panel p { margin: 3px 0 7px; font-size: 14px; line-height: 1.3; }
+.layout-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
+.same-side { display: flex; align-items: center; gap: 8px; margin-top: 12px; cursor: pointer; }
+.layout-panel select { min-height: 30px; padding: 2px 4px; font-size: 14px; }
+.order-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; user-select: none; }
+.order-list li, .extras-line { display: flex; align-items: center; gap: 4px; min-height: 38px; box-sizing: border-box; padding: 3px 4px 3px 8px; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
+.order-list li { cursor: grab; }
+.order-list li.held { border-color: var(--gold2); background: #3a2a78; box-shadow: 0 4px 14px #000a; }
+.order-list.dragging, .order-list.dragging * { cursor: grabbing; }
+.order-list li.faint .line-name { opacity: 0.5; }
+.grip { flex: none; padding: 4px 3px 4px 0; color: var(--muted); touch-action: none; }
+.line-name, .extras-line span { flex: 1; min-width: 0; line-height: 1.2; }
+.order-list button { flex: none; width: 27px; min-height: 30px; padding: 0; font-size: 13px; background: none; border: 0; box-shadow: none; color: var(--muted); }
+.order-list button:hover { color: var(--gold2); }
+.order-list button[aria-disabled="true"] { opacity: 0.3; cursor: default; }
+.new-rule { display: flex; flex-wrap: wrap; gap: 5px 6px; margin: 10px 0; }
+.new-rule label { flex: 1 0 100%; font-size: 14px; }
+.new-rule input { flex: 1; min-width: 0; padding: 4px 9px; font-size: 14px; }
+.new-rule button { padding: 4px 12px; font-size: 14px; }
+.new-rule p { flex: 1 0 100%; margin: 0; }
+.to-defaults { margin-top: 16px; font-size: 14px; }
+@media (min-width: 1120px) {
+  .game.with-panel { grid-template-columns: minmax(0, 1fr) 350px; }
+  .game.with-panel .layout-panel { position: relative; box-shadow: none; }
+}
+@media (max-width: 1700px) { .with-panel .turn-line { font-size: 17px; } }
+@media (max-width: 1350px) { .with-panel .turn-line { font-size: 16px; letter-spacing: -0.01em; } .with-panel .band { gap: 10px; } }
 
 .log-window { height: min(640px, 86vh); }
 .log-window .modal-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }

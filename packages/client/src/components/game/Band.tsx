@@ -74,12 +74,12 @@ function CompassButton({ compass, busy, onPress }: { compass: Compass; busy: boo
   );
 }
 
-export function Band({ v, me, opponent, tip, compass, busy, unread, stack, extra, confirmConcede, onPress, onLog, onConcede }: {
-  v: PlayerView; me: PlayerId; opponent: string; tip: Tip; compass: Compass; busy: boolean; unread: number; confirmConcede: boolean;
+export function Band({ v, me, opponent, tip, compass, busy, unread, stack, extra, confirmConcede, layoutOpen, onPress, onLog, onLayout, onConcede }: {
+  v: PlayerView; me: PlayerId; opponent: string; tip: Tip; compass: Compass; busy: boolean; unread: number; confirmConcede: boolean; layoutOpen: boolean;
   stack: ComponentChildren;
   /** Smaller buttons next to the compass, such as Clear and Cancel. */
   extra: ComponentChildren;
-  onPress: (does: NonNullable<Compass['does']>) => void; onLog: () => void; onConcede: () => void;
+  onPress: (does: NonNullable<Compass['does']>) => void; onLog: () => void; onLayout: () => void; onConcede: () => void;
 }) {
   return (
     <section class="band">
@@ -87,6 +87,9 @@ export function Band({ v, me, opponent, tip, compass, busy, unread, stack, extra
         <div class="band-items">{stack}</div>
         <div class="band-tools">
           <button type="button" onClick={onLog} title="Log and chat">Log{unread > 0 && <span class="unread" title={`${unread} unread`}>{unread}</span>}</button>
+          <button type="button" class="layout-btn" aria-expanded={layoutOpen} onClick={onLayout} title="Layout settings" aria-label="Layout settings">
+            <svg viewBox="0 0 20 16" aria-hidden="true"><path d="M1 1h4v14H1zM7 1h6v8H7zM7 11h6v4H7zM15 1h4v14h-4z" /></svg>
+          </button>
           {v.phase !== 'ended' && <button type="button" class={confirmConcede ? 'danger' : 'ghost'} onClick={onConcede} title={confirmConcede ? 'Click again to give up this game' : 'Give up this game'}>{confirmConcede ? 'Sure?' : 'Concede'}</button>}
         </div>
       </div>

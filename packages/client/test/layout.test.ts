@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CardDef, PermanentView, PlayerSideView } from '@magic-tcg/engine';
 import { ALL_CARDS } from '@magic-tcg/cards';
-import { DEFAULT_LAYOUT, GAP, PILE_WIDTH, SMALLEST, ZONES, arrange, beside, fitCards, placeSize, planField, rowsHeight, type BoardItem, type InUse, type Zone } from '../src/layout.js';
+import { DEFAULT_LAYOUT, GAP, MANA_ROCK, PILE_WIDTH, SMALLEST, ZONES, arrange, beside, fitCards, fits, placeSize, planField, rowsHeight, type BoardItem, type BoardLayout, type InUse, type Zone } from '../src/layout.js';
 
 const byName = new Map(ALL_CARDS.map((c) => [c.name, c]));
 const defs = new Map(ALL_CARDS.map((c) => [c.id, c]));
@@ -56,6 +56,56 @@ describe('zones of the wide board', () => {
   it('has a rule for every kind of permanent', () => {
     const matches = DEFAULT_LAYOUT.rules.map((r) => r.match);
     for (const type of ['creature', 'planeswalker', 'land', 'artifact', 'enchantment', 'suspended', 'foretold', 'plotted', 'warped', 'rebound']) expect(matches).toContain(type);
+  });
+});
+
+describe("the player's own rules", () => {
+  const own = (more: Partial<BoardLayout>): BoardLayout => ({ ...DEFAULT_LAYOUT, ...more });
+  const mixed = [perm('goblin', 'Raging Goblin'), perm('bear', 'Grizzly Bears'), perm('robot', 'Solemn Simulacrum'), perm('ring', 'Sol Ring'), perm('signet', 'Arcane Signet'), perm('boots', 'Lightning Greaves'), perm('forest', 'Forest')];
+  const zones = (layout: BoardLayout, cards = mixed) => { const z = arrange(side(cards), cards, def, layout); return Object.fromEntries(ZONES.map((k) => [k, ids(z[k])])); };
+
+  it('lets the first rule that matches win', () => {
+    expect(zones(DEFAULT_LAYOUT)).toMatchObject({ top: expect.arrayContaining(['robot']) });
+    expect(zones(own({ rules: [{ match: 'artifact', zone: 'left' }, ...DEFAULT_LAYOUT.rules] })).left).toContain('robot');
+    expect(zones(own({ rules: [{ match: 'Goblin', zone: 'right' }, ...DEFAULT_LAYOUT.rules] }))).toMatchObject({ right: ['goblin'], top: ['bear', 'robot'] });
+    // Below a rule that already took the card, it does nothing.
+    expect(zones(own({ rules: [...DEFAULT_LAYOUT.rules, { match: 'Goblin', zone: 'right' }] })).right).toEqual([]);
+  });
+
+  it('knows subtypes, changelings and mana rocks', () => {
+    const is = (name: string, match: string) => fits(match, byName.get(name));
+    expect(['Raging Goblin', 'Grizzly Bears'].map((x) => is(x, 'Goblin'))).toEqual([true, false]);
+    const shape = ALL_CARDS.find((c) => c.keywords.includes('changeling') && c.cardTypes.includes('creature'))!;
+    expect([fits('Goblin', shape), fits('Equipment', shape), fits('Forest', shape)]).toEqual([true, false, false]);
+    expect(['Sol Ring', 'Arcane Signet', 'Lightning Greaves', 'Forest', 'Llanowar Elves'].map((x) => is(x, MANA_ROCK))).toEqual([true, true, false, false, false]);
+    expect(zones(own({ rules: [{ match: MANA_ROCK, zone: 'bottom' }, ...DEFAULT_LAYOUT.rules] }))).toMatchObject({ bottom: expect.arrayContaining(['ring', 'signet', 'forest']), left: ['boots'] });
+  });
+
+  it('sorts by what the player put first', () => {
+    const cards = [perm('angel', 'Serra Angel'), perm('goblin', 'Raging Goblin'), perm('bear', 'Grizzly Bears'), perm('elf', 'Llanowar Elves'), perm('bear2', 'Grizzly Bears')];
+    const top = (...first: BoardLayout['sorts']) => zones(own({ sorts: [...first, ...DEFAULT_LAYOUT.sorts.filter((x) => !first.includes(x))] }), cards).top;
+    expect(top('played')).toEqual(['angel', 'goblin', 'bear+bear2', 'elf']);
+    expect(top('value', 'name')).toEqual(['elf', 'goblin', 'bear+bear2', 'angel']);
+    expect(top('name')).toEqual(['bear+bear2', 'elf', 'goblin', 'angel']);
+    expect(top('color')).toEqual(['angel', 'goblin', 'bear+bear2', 'elf']);
+  });
+
+  it('keeps cards that left a pile beside it, however the zone is sorted', () => {
+    const cards = ['G0', 'x', 'G1', 'G2'].map((id) => perm(id, id === 'x' ? 'Runeclaw Bear' : 'Grizzly Bears'));
+    for (const first of DEFAULT_LAYOUT.sorts) {
+      const layout = own({ sorts: [first, ...DEFAULT_LAYOUT.sorts.filter((x) => x !== first)] });
+      expect(ids(arrange(side(cards), cards, def, layout, { out: new Set(['G2']) }).top), first).toEqual(['G0+G1', 'G2', 'x']);
+    }
+  });
+
+  it('sends each kind of waiting card where the player wants it, whatever type it has', () => {
+    const goblin = byName.get('Raging Goblin')!.id;
+    const s = side([perm('forest', 'Forest')], { exile: ['later', 'told'].map((instanceId) => ({ instanceId, cardId: goblin })), aside: { later: { how: 'suspended', time: 2 }, told: { how: 'foretold' } } });
+    const rules = [{ match: 'Goblin', zone: 'left' as const }, ...DEFAULT_LAYOUT.rules.map((r) => (r.match === 'suspended' ? { ...r, zone: 'bottom' as const } : r))];
+    for (const first of ['type', 'played'] as const) {
+      const z = arrange(s, s.battlefield, def, own({ rules, sorts: [first, 'name', 'subtype', 'color', 'value'] }));
+      expect([ids(z.left), ids(z.bottom), ids(z.right)]).toEqual([[], ['forest', 'later'], ['told']]);
+    }
   });
 });
 
@@ -176,12 +226,37 @@ describe('sizes on the wide board', () => {
     for (let mask = 1; mask < 16; mask++) for (const [w, h] of [[640, 150], [960, 230], [1600, 360]] as const) {
       const open = new Set(all.filter((_, i) => mask & (1 << i)));
       const items = { ...none, ...Object.fromEntries([...open].map((z) => [z, plain(9)])) } as Record<Zone, BoardItem[]>;
-      const plan = planField(items, open, w, h, 2, 'right');
+      const plan = planField(items, open, w, h, 2);
       for (const z of all) expect(!!plan[z]).toBe(open.has(z));
       const columns = [plan.left, plan.top ?? plan.bottom, plan.right].filter((x) => !!x);
       expect(columns.reduce((a, p) => a + p.width, 0) + 6 * (columns.length - 1)).toBeLessThanOrEqual(w);
       if (plan.top && plan.bottom) expect(plan.top.height + plan.bottom.height + 6).toBe(h);
     }
+  });
+
+  it('puts emblems and the like in any zone, and still fits', () => {
+    const none = { left: [], top: [], bottom: [], right: [] };
+    for (const z of ZONES) for (const chips of [1, 4, 12]) for (const [w, h] of [[640, 150], [1400, 330]] as const) {
+      const where = `${chips} in ${z} at ${w}x${h}`;
+      const plan = planField({ ...none, [z]: plain(5) }, new Set([z, 'top']), w, h, chips, { ...DEFAULT_LAYOUT, extras: z })[z]!;
+      expect(plan.chips, where).toBeGreaterThan(20);
+      expect(plan.chips + rowsHeight(plain(5).map(placeSize), plan.rows, plan.card), where).toBeLessThanOrEqual(plan.height);
+    }
+  });
+
+  it('gives the row with the creatures more room', () => {
+    const items = { left: [], top: plain(3), bottom: plain(3), right: [] };
+    const sizes = (zone: Zone) => { const p = planField(items, new Set<Zone>(['top', 'bottom']), 1000, 300, 0, { ...DEFAULT_LAYOUT, rules: [{ match: 'creature', zone }, ...DEFAULT_LAYOUT.rules.slice(1)] }); return [p.top!.height, p.bottom!.height]; };
+    expect(sizes('top')).toEqual([168, 126]);
+    expect(sizes('bottom')).toEqual([126, 168]);
+    expect(sizes('left')).toEqual([168, 126]);
+  });
+
+  it('lets the columns share the board while nothing is between them', () => {
+    const none = { left: [], top: [], bottom: [], right: [] };
+    expect(planField({ ...none, right: plain(2) }, new Set<Zone>(['right']), 1000, 300, 0).right!.width).toBe(1000);
+    const both = planField({ ...none, left: plain(2), right: plain(2) }, new Set<Zone>(['left', 'right']), 1000, 300, 0);
+    expect(both.left!.width + both.right!.width + 6).toBe(1000);
   });
 
   it('keeps windows next to a card on the screen', () => {

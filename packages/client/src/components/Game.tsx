@@ -14,6 +14,7 @@ import { ChoicePrompt, EndSummary, SetupPanel } from './Prompts';
 import { ArrowList, Arrows } from './game/Arrows';
 import { Band, StackView } from './game/Band';
 import { BattlefieldCard } from './game/BattlefieldCard';
+import { LayoutPanel } from './game/LayoutPanel';
 import { PermanentPanel } from './game/PermanentPanel';
 import { PlayerBar } from './game/PlayerBar';
 import { LogWindow, SidePanel } from './game/SidePanel';
@@ -61,6 +62,7 @@ export function Game({ s }: { s: AppState }) {
   const [choiceHidden, setChoiceHidden] = useState(false);
   const [sideOpen, setSideOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
+  const [layoutOpen, setLayoutOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
   // Phones, small windows and the Android app keep the stacked board.
   const wide = useWide() && !s.native;
@@ -615,7 +617,7 @@ export function Game({ s }: { s: AppState }) {
 
   const wideBoard = wide && (
     <WideBoard
-      mine={mine} theirs={theirs} me={me} opp={opp} names={names} turn={v.turn} active={v.phase === 'play' ? v.activePlayer : null} defs={v.defs}
+      mine={mine} theirs={theirs} me={me} opp={opp} layout={s.layout} names={names} turn={v.turn} active={v.phase === 'play' ? v.activePlayer : null} defs={v.defs}
       away={awaySecs === null ? null : `Disconnected (${awaySecs}s)`} targets={canSend ? new Set([opp]) : targetPlayerIds} targetHint={canSend ? 'Attack' : 'Target'} onPlayer={clickPlayerTarget} onPile={(player, zone) => setPile({ player, zone })}
       use={inUse} onAll={(cards) => addAttackers(cards.map((p) => p.id))} arrows={<><Arrows arrows={arrows} loose={loose} /><ArrowList arrows={arrows} name={endName} /></>}
       renderPermanent={(cards) => renderPermanent(frontOf(cards), false, cards)}
@@ -631,7 +633,7 @@ export function Game({ s }: { s: AppState }) {
     >
       <Band
         v={v} me={me} opponent={meta.opponentName} tip={tipFor(v, me, meta.opponentName, picks)} compass={compassFor(v, me, meta.opponentName, picks)} busy={s.busy}
-        unread={s.unreadChat} confirmConcede={confirmConcede} onPress={pressCompass} onLog={() => setLogOpen(true)} onConcede={concede}
+        unread={s.unreadChat} confirmConcede={confirmConcede} onPress={pressCompass} onLog={() => setLogOpen(true)} layoutOpen={layoutOpen} onLayout={() => setLayoutOpen(!layoutOpen)} onConcede={concede}
         stack={<StackView v={v} me={me} names={names} defs={v.defs} />}
         extra={aiming && sel ? (
           <>
@@ -690,8 +692,9 @@ export function Game({ s }: { s: AppState }) {
   );
 
   return (
-    <div class={`game ${myPriority ? 'my-turn' : ''} ${wide ? 'wide' : ''}`}>
+    <div class={`game ${myPriority ? 'my-turn' : ''} ${wide ? 'wide' : ''} ${wide && layoutOpen ? 'with-panel' : ''}`}>
       {wide ? wideBoard : stackedBoard}
+      {wide && layoutOpen && <LayoutPanel settings={s.layout} opponent={meta.opponentName} onClose={() => setLayoutOpen(false)} />}
 
       {wide ? logOpen && <LogWindow s={s} onClose={() => setLogOpen(false)} /> : <SidePanel s={s} open={sideOpen} onClose={() => setSideOpen(false)} />}
 
