@@ -1,7 +1,7 @@
 // Cards in exile that go with a permanent: what the view says about them, and when that ends.
 import { describe, expect, it } from 'vitest';
 import { getLegalActions, getPlayerView, type GameState, type PlayerId } from '../src/index.js';
-import { boardCard, freshGame, handCard, play, resolveStack } from './scenario.js';
+import { boardCard, freshGame, handCard, passPriority, play, resolveStack } from './scenario.js';
 
 const LIBRARY = Array<string>(20).fill('Forest');
 const lands = (n: number, name: string) => Array<string>(n).fill(name);
@@ -18,13 +18,16 @@ function cast(s: GameState, card: string, target?: string): GameState {
   if (!a) throw new Error(`cannot cast ${name(s, card)}`);
   return settle(play(s, 'p1', a).state);
 }
+/** Picks an option by its number, or cards. */
+function answer(s: GameState, choice: number | string[]): GameState {
+  const { id, player } = s.pending!;
+  return play(s, player, { type: 'resolveChoice', choiceId: id, ...(typeof choice === 'number' ? { option: choice } : { selected: choice }) }).state;
+}
 function settle(state: GameState): GameState {
   let s = state;
   for (let i = 0; i < 20 && (s.pending || s.stack.length); i++) {
     if (!s.pending) { s = resolveStack(s); continue; }
-    const p = s.pending;
-    const pick = (p.candidates ?? []).slice(0, Math.max(1, p.min ?? 1)).map((c) => c.instanceId);
-    s = play(s, p.player, { type: 'resolveChoice', choice: pick } as never).state;
+    s = answer(s, s.pending.candidates!.slice(0, s.pending.min || 1).map((c) => c.instanceId));
   }
   return s;
 }
@@ -83,5 +86,80 @@ describe('cards held in exile', () => {
     s = cast(s, handCard(s, 'p1', 'Murder'), boardCard(s, 'p1', 'Hostage Taker').id);
     expect(s.players.p2.exile).toContain(bears);
     expect(s.players.p2.battlefield).toEqual([]);
+  });
+});
+
+describe('cards that come back from exile', () => {
+  /** p2 has a Banisher Priest for each of these cards of p1, and has exiled them. */
+  const exiled = (cards: string[], o: Parameters<typeof freshGame>[0] = {}): GameState => {
+    const s = game({ p1Hand: ['Murder', 'Day of Judgment'], p1Board: [...lands(4, 'Plains'), ...lands(3, 'Swamp'), ...(o.p1Board ?? [])], p2Board: [...cards.map(() => 'Banisher Priest'), ...(o.p2Board ?? [])], p1Exile: cards, ...(o.step ? { step: o.step } : {}) });
+    s.players.p2.battlefield.slice(0, cards.length).forEach((x, i) => { x.exiledUntilLeaves = [s.players.p1.exile[i]!]; });
+    return s;
+  };
+  const field = (s: GameState, p: PlayerId) => s.players[p].battlefield.map((x) => name(s, x.id)).filter((x) => x !== 'Plains' && x !== 'Swamp');
+  /** Casts a spell and stops as soon as somebody has to choose. */
+  const until = (s: GameState, card: string, target?: string): GameState => {
+    const a = getLegalActions(s, 'p1').find((x) => x.type === 'castSpell' && x.card === handCard(s, 'p1', card) && (!target || x.targets?.[0] === target))!;
+    let next = play(s, 'p1', a).state;
+    for (let i = 0; i < 10 && next.stack.length && !next.pending; i++) next = passPriority(next);
+    return next;
+  };
+  const kill = (s: GameState) => until(s, 'Murder', boardCard(s, 'p2', 'Banisher Priest').id);
+  const asked = (s: GameState) => s.pending && `${s.pending.player}: ${s.pending.prompt}`;
+
+  it('ask what they ask as they enter at once', () => {
+    let s = kill(exiled(['Diamond Mare']));
+    expect(asked(s)).toBe('p1: Diamond Mare: choose a colour.');
+    s = answer(s, 0);
+    expect(s.pending).toBeNull();
+    expect(boardCard(s, 'p1', 'Diamond Mare').chosen).toEqual({ color: 'W' });
+    expect(s.priority).toBe('p1');
+  });
+
+  it('are never nowhere: a Clone asks what to copy before anything else happens', () => {
+    const s = kill(exiled(['Clone'], { p1Board: ['Serra Angel'] }));
+    expect(asked(s)).toBe('p1: Clone may enter as a copy of one of these.');
+    const copy = answer(s, [boardCard(s, 'p1', 'Serra Angel').id]);
+    expect(field(copy, 'p1')).toEqual(['Serra Angel', 'Serra Angel']);
+    // A Clone that copies nothing is a 0/0 and dies.
+    const none = answer(s, []);
+    expect(field(none, 'p1')).toEqual(['Serra Angel']);
+    expect(none.players.p1.graveyard.map((id) => name(none, id))).toContain('Clone');
+  });
+
+  it('put an Aura on something, or into the graveyard when there is nothing to enchant', () => {
+    let s = kill(exiled(['Pacifism'], { p1Board: ['Serra Angel'], p2Board: ['Grizzly Bears'] }));
+    expect(asked(s)).toBe('p1: Choose what Pacifism enchants.');
+    const bears = boardCard(s, 'p2', 'Grizzly Bears').id;
+    s = answer(s, [bears]);
+    expect(boardCard(s, 'p1', 'Pacifism').attachedTo).toBe(bears);
+    s = kill(exiled(['Pacifism']));
+    expect(s.pending).toBeNull();
+    expect(s.players.p1.graveyard.map((id) => name(s, id))).toContain('Pacifism');
+  });
+
+  it('ask one after the other when several return together', () => {
+    let s = until(exiled(['Diamond Mare', 'Clone', 'Grizzly Bears']), 'Day of Judgment');
+    const questions: (string | null)[] = [];
+    for (let i = 0; i < 5 && s.pending; i++) {
+      questions.push(asked(s));
+      s = answer(s, s.pending.kind === 'cards' ? [boardCard(s, 'p1', 'Grizzly Bears').id] : 2);
+    }
+    expect(questions.sort()).toEqual(['p1: Clone may enter as a copy of one of these.', 'p1: Diamond Mare: choose a colour.']);
+    expect(field(s, 'p1').sort()).toEqual(['Diamond Mare', 'Grizzly Bears', 'Grizzly Bears']);
+    expect(field(s, 'p2')).toEqual([]);
+  });
+
+  it('ask between first-strike damage and the rest', () => {
+    let s = exiled(['Diamond Mare'], { p1Board: ['White Knight', 'Grizzly Bears'], step: 'declareAttackers' });
+    const [knight, bears] = ['White Knight', 'Grizzly Bears'].map((x) => boardCard(s, 'p1', x).id) as [string, string];
+    s = play(s, 'p1', { type: 'declareAttackers', attackers: [knight, bears] }).state;
+    for (let i = 0; i < 10 && s.step !== 'declareBlockers'; i++) s = passPriority(s);
+    s = play(s, 'p2', { type: 'declareBlockers', blocks: { [boardCard(s, 'p2', 'Banisher Priest').id]: knight } }).state;
+    for (let i = 0; i < 10 && !s.pending && s.step !== 'main2'; i++) s = passPriority(s);
+    expect(asked(s)).toBe('p1: Diamond Mare: choose a colour.');
+    expect(s.players.p2.life).toBe(20);
+    s = answer(s, 0);
+    expect(s.players.p2.life).toBe(18);
   });
 });
