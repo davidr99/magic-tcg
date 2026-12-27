@@ -83,6 +83,10 @@ describe('the tip', () => {
     expect(tip({ step: 'declareAttackers', combat }).text).toContain('Attackers are set');
     expect(tip({ step: 'declareBlockers', combat: { ...combat, blocksDeclared: true } }).text).toContain('Blockers are set');
   });
+  it('mentions planeswalkers only when there is one to attack', () => {
+    expect(tip({ step: 'declareAttackers' }, { attackers: 1 }).text).toContain('Click another creature');
+    expect(tip({ step: 'declareAttackers' }, { attackers: 1, otherTargets: true }).text).toContain('planeswalker');
+  });
   it('explains why a block cannot be confirmed yet', () => {
     expect(tip({ step: 'declareBlockers', activePlayer: 'p2' }, { blocks: { pairs: 1, blocker: false, allowed: false, required: false } }).text).toContain('menace');
   });

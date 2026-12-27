@@ -4,12 +4,14 @@ import type { Action, CardRef, PermanentView, PlayerId, PlayerSideView, PlayerVi
 import type { ServerMessage } from '@magic-tcg/protocol';
 import { STEP_LABELS, cardName, cardImageUrl, getDef } from '../cards';
 import { actionsFor, matching, nextTargets, wayKey, waysOf, wayLabel, type CardAction } from '../choices';
+import { arrowsFor } from '../arrows';
 import type { InUse } from '../layout';
 import { act, update, type AppState } from '../store';
 import { compassFor, tipFor, type Compass, type Picks } from '../turn';
 import { CardBack, ManaCost, MiniCard, OtherParts } from './CardView';
 import { Modal } from './Modal';
 import { ChoicePrompt, EndSummary, SetupPanel } from './Prompts';
+import { ArrowList, Arrows } from './game/Arrows';
 import { Band, StackView } from './game/Band';
 import { BattlefieldCard } from './game/BattlefieldCard';
 import { PermanentPanel } from './game/PermanentPanel';
@@ -19,6 +21,16 @@ import { CardMenu, WaitingCard, WideBoard, useDismiss, useWide } from './game/Wi
 import { asideLabel, targetName } from './game/names';
 
 const other = (p: PlayerId): PlayerId => (p === 'p1' ? 'p2' : 'p1');
+
+/** Takes one block back. A creature's first block has its id as the key and further ones "c5+2", so another one moves up. */
+function withoutBlock(blocks: Record<string, string>, key: string): Record<string, string> {
+  const { [key]: _, ...rest } = blocks;
+  const id = key.split('+')[0]!;
+  const more = Object.keys(rest).find((k) => k.startsWith(`${id}+`));
+  if (key !== id || !more) return rest;
+  const { [more]: moved, ...others } = rest;
+  return { ...others, [id]: moved! };
+}
 
 export function Game({ s }: { s: AppState }) {
   const meta = s.meta!;
@@ -41,13 +53,14 @@ export function Game({ s }: { s: AppState }) {
   const [selectedAttackers, setSelectedAttackers] = useState<string[]>([]);
   /** Attackers sent at a planeswalker instead of the player. */
   const [attackTargets, setAttackTargets] = useState<Record<string, string>>({});
+  /** The attackers picked last, which a click on something to attack sends there. The next pick after that starts anew. */
+  const latest = useRef<{ ids: string[]; sent: boolean }>({ ids: [], sent: false });
   const [selBlocker, setSelBlocker] = useState<string | null>(null);
   const [blocks, setBlocks] = useState<Record<string, string>>({});
   const [confirmConcede, setConfirmConcede] = useState(false);
   const [choiceHidden, setChoiceHidden] = useState(false);
   const [sideOpen, setSideOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
-  const [splitOpen, setSplitOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
   // Phones, small windows and the Android app keep the stacked board.
   const wide = useWide() && !s.native;
@@ -68,9 +81,10 @@ export function Game({ s }: { s: AppState }) {
       setBlocks((cur) => Object.fromEntries(Object.entries(cur).filter(([key, a]) => canStillBlock(key) && !!combat?.attackers.includes(a))));
       return;
     }
-    setSelectedAttackers(canDeclareAttackers ? mine.battlefield.filter((p) => p.canAttack && p.keywords.includes('mustAttack')).map((p) => p.id) : []);
+    const forced = canDeclareAttackers ? mine.battlefield.filter((p) => p.canAttack && p.keywords.includes('mustAttack')).map((p) => p.id) : [];
+    setSelectedAttackers(forced);
+    latest.current = { ids: forced, sent: false };
     setAttackTargets({});
-    setSplitOpen(false);
     setSelBlocker(null);
     setBlocks({});
   }, [game.seq]);
@@ -167,8 +181,30 @@ export function Game({ s }: { s: AppState }) {
   /** Takes back the last target, or the way to use the card. */
   const goBack = () => setSel((cur) => cur && (cur.picked.length ? { ...cur, picked: cur.picked.slice(0, -1) } : { ...cur, way: null }));
   const openMenu = (id: string) => { setSelPerm(null); setSelCard(selCard === id ? null : id); };
-  const toggleAttacker = (id: string) => setSelectedAttackers((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
-  const toggleBlocker = (id: string) => setSelBlocker((cur) => (cur === id ? null : id));
+  const addAttackers = (ids: string[]) => {
+    latest.current = { ids: [...(latest.current.sent ? [] : latest.current.ids), ...ids], sent: false };
+    setSelectedAttackers((cur) => [...new Set([...cur, ...ids])]);
+  };
+  const toggleAttacker = (id: string) => {
+    if (!selectedAttackers.includes(id)) { addAttackers([id]); return; }
+    latest.current.ids = latest.current.ids.filter((x) => x !== id);
+    setSelectedAttackers((cur) => cur.filter((x) => x !== id));
+    setAttackTargets(({ [id]: _, ...rest }) => rest);
+  };
+  /** On the wide board a click on a planeswalker or on the opponent's life sends the latest attackers there. */
+  const canSend = wide && canDeclareAttackers && !sel && theirWalkers.length > 0 && selectedAttackers.length > 0;
+  const sendAttackers = (to: string) => {
+    const picked = latest.current.ids.filter((id) => selectedAttackers.includes(id));
+    const ids = picked.length ? picked : selectedAttackers.slice(-1);
+    latest.current = { ids, sent: true };
+    setAttackTargets((cur) => ({ ...cur, ...Object.fromEntries(ids.map((id) => [id, to])) }));
+  };
+  const blocksOf = (id: string) => Object.keys(blocks).filter((key) => key.split('+')[0] === id);
+  const toggleBlocker = (id: string) => {
+    // On the wide board, a creature that cannot block any more is picked up again.
+    if (wide && selBlocker !== id && blocksOf(id).length >= (combat?.blockLimits?.[id] ?? 1)) setBlocks((cur) => Object.fromEntries(Object.entries(cur).filter(([key]) => key.split('+')[0] !== id)));
+    setSelBlocker((cur) => (cur === id ? null : id));
+  };
   /** Does a creature that may attack or block have anything else to offer, now or at another time? */
   const hasAbilities = (perm: PermanentView) => cardActions(perm.id).length > 0 || !!getDef(perm.cardId, v.defs)?.activated?.some((a) => !a.zone);
   /** Taps a permanent for mana, asks which mana, or takes the tap back. False when it has no mana to give. */
@@ -189,6 +225,10 @@ export function Game({ s }: { s: AppState }) {
     // Targeting with the selected spell/ability from hand.
     if (selCard && targetIds.has(perm.id)) {
       pickTarget(perm.id);
+      return;
+    }
+    if (canSend && owner === opp && perm.loyalty !== undefined) {
+      sendAttackers(perm.id);
       return;
     }
     // Attackers: click own creatures to toggle.
@@ -218,7 +258,8 @@ export function Game({ s }: { s: AppState }) {
           setBlocks((cur) => {
             const limit = combat.blockLimits?.[selBlocker] ?? 1;
             const keys = [selBlocker, ...Array.from({ length: Math.min(limit, 60) - 1 }, (_, i) => `${selBlocker}+${i + 2}`)];
-            if (keys.some((k) => cur[k] === perm.id)) return cur;
+            const same = keys.find((k) => cur[k] === perm.id);
+            if (same) return wide ? withoutBlock(cur, same) : cur;
             return { ...cur, [keys.find((k) => !cur[k]) ?? selBlocker]: perm.id };
           });
           setSelBlocker(null);
@@ -239,6 +280,7 @@ export function Game({ s }: { s: AppState }) {
   };
 
   const clickPlayerTarget = (p: PlayerId) => {
+    if (canSend && p === opp) { sendAttackers(opp); return; }
     if (!selCard || !targetPlayerIds.has(p)) return;
     pickTarget(p);
   };
@@ -304,7 +346,7 @@ export function Game({ s }: { s: AppState }) {
   /** What the open menu offers besides abilities: joining the attack or block being picked, or leaving it. */
   const combatChoice = !selOnField ? null
     : canDeclareAttackers && selOnField.canAttack ? { text: selectedAttackers.includes(selOnField.id) ? 'Remove from attackers' : 'Choose as attacker', pick: () => toggleAttacker(selOnField.id) }
-      : canDeclareBlockers && selOnField.canBlock && !selOnField.tapped ? { text: selBlocker === selOnField.id ? 'Do not block with this' : 'Choose as blocker', pick: () => toggleBlocker(selOnField.id) } : null;
+      : canDeclareBlockers && selOnField.canBlock && !selOnField.tapped ? { text: selBlocker === selOnField.id ? 'Do not block with this' : wide && blocksOf(selOnField.id).length >= (combat?.blockLimits?.[selOnField.id] ?? 1) ? 'Change its block' : 'Choose as blocker', pick: () => toggleBlocker(selOnField.id) } : null;
   /** Its abilities that cannot be used at the moment, and why. */
   const idleAbilities = !selOnField ? [] : (selectedCardDef?.activated ?? []).flatMap((a, ability) => {
     if (a.zone || cardActions(selOnField.id).some((x) => x.type === 'activateAbility' && x.ability === ability)) return [];
@@ -338,7 +380,7 @@ export function Game({ s }: { s: AppState }) {
   /** `pile`: the cards this one stands for. */
   const renderPermanent = (p: PermanentView, small = false, pile: PermanentView[] = [p]) => {
     const owner = p.controller;
-    const targetable = targetIds.has(p.id);
+    const targetable = targetIds.has(p.id) || (canSend && owner === opp && p.loyalty !== undefined);
     const attackPickable = canDeclareAttackers && owner === me && p.canAttack && !p.tapped;
     const blockerPickable = canDeclareAttackers && owner === me && p.canAttack && !p.tapped;
     const blockPick = canDeclareBlockers && owner === me && !!combat?.canBlock?.[p.id];
@@ -486,7 +528,7 @@ export function Game({ s }: { s: AppState }) {
         return (
           <span class="block-pair" key={b}>
             {getDef(bd?.cardId ?? '', v.defs)?.name ?? 'Blocker'} → {getDef(ad?.cardId ?? '', v.defs)?.name ?? 'Attacker'}
-            <button type="button" class="icon-btn" onClick={() => setBlocks((cur) => { const n = { ...cur }; delete n[b]; const id = b.split('+')[0]!; const more = Object.keys(n).find((k) => k.startsWith(`${id}+`)); if (b === id && more) { n[id] = n[more]!; delete n[more]; } return n; })} aria-label="Remove block">×</button>
+            <button type="button" class="icon-btn" onClick={() => setBlocks((cur) => withoutBlock(cur, b))} aria-label="Remove block">×</button>
           </span>
         );
       })}
@@ -548,7 +590,7 @@ export function Game({ s }: { s: AppState }) {
   // The band of the wide board.
   const picks: Picks = {
     aiming: aimText, choiceHidden, manaReady: legal.some((a) => a.type === 'untapMana'), canPlayLand: legal.some((a) => a.type === 'playLand'),
-    ...(canDeclareAttackers ? { attackers: selectedAttackers.length } : {}),
+    ...(canDeclareAttackers ? { attackers: selectedAttackers.length, otherTargets: theirWalkers.length > 0 } : {}),
     ...(canDeclareBlockers ? { blocks: { pairs: selectedBlockPairs.length, blocker: !!selBlocker, allowed: menaceOk, required: !!mustBlock } } : {}),
   };
   const pressCompass = (does: NonNullable<Compass['does']>) => {
@@ -558,17 +600,24 @@ export function Game({ s }: { s: AppState }) {
     else if (does === 'openChoice') setChoiceHidden(false);
     else if (mustBlock) { setBlocks(mustBlock); setSelBlocker(null); }
   };
-  /** Who attacks and blocks is listed next to the stack for now. */
-  const attackShown = !!combat?.attackers.length || splitAttack;
-  const attackSummary = [{ id: opp as string, name: meta.opponentName }, ...theirWalkers.map((w) => ({ id: w.id, name: permLabel(w.id) }))]
-    .map((x) => ({ ...x, count: selectedAttackers.filter((id) => (attackTargets[id] ?? opp) === x.id).length }))
-    .filter((x) => x.count > 0).map((x) => (x.count === selectedAttackers.length ? x.name : `${x.name} (${x.count})`)).join(', ');
+  /** One end of an arrow, for people who cannot see it. */
+  const endName = (id: string) => {
+    const [place, what] = id.split(':');
+    if (what === 'p1' || what === 'p2') return `a card in ${what === me ? 'your' : `${meta.opponentName}'s`} ${place}`;
+    return id === me ? 'you' : targetName(v, me, opp, names, what ?? id);
+  };
+  const arrows = wide ? arrowsFor(v, {
+    ...(canDeclareAttackers ? { attackers: selectedAttackers, attackTargets } : {}),
+    ...(canDeclareBlockers ? { blocks } : {}),
+    ...(sel ? { using: sel } : {}),
+  }) : [];
+  const loose = aiming && sel ? { from: sel.id, kind: 'target' as const } : selBlocker ? { from: selBlocker, kind: 'block' as const } : undefined;
 
   const wideBoard = wide && (
     <WideBoard
       mine={mine} theirs={theirs} me={me} opp={opp} names={names} turn={v.turn} active={v.phase === 'play' ? v.activePlayer : null} defs={v.defs}
-      away={awaySecs === null ? null : `Disconnected (${awaySecs}s)`} targets={targetPlayerIds} onPlayer={clickPlayerTarget} onPile={(player, zone) => setPile({ player, zone })}
-      use={inUse} onAll={(cards) => setSelectedAttackers((cur) => [...new Set([...cur, ...cards.map((p) => p.id)])])}
+      away={awaySecs === null ? null : `Disconnected (${awaySecs}s)`} targets={canSend ? new Set([opp]) : targetPlayerIds} targetHint={canSend ? 'Attack' : 'Target'} onPlayer={clickPlayerTarget} onPile={(player, zone) => setPile({ player, zone })}
+      use={inUse} onAll={(cards) => addAttackers(cards.map((p) => p.id))} arrows={<><Arrows arrows={arrows} loose={loose} /><ArrowList arrows={arrows} name={endName} /></>}
       renderPermanent={(cards) => renderPermanent(frontOf(cards), false, cards)}
       renderWaiting={(c, side) => (
         <WaitingCard card={c} side={side} defs={v.defs} selected={selCard === c.instanceId} playable={!pending && myPriority && cardActions(c.instanceId).length > 0}
@@ -583,12 +632,7 @@ export function Game({ s }: { s: AppState }) {
       <Band
         v={v} me={me} opponent={meta.opponentName} tip={tipFor(v, me, meta.opponentName, picks)} compass={compassFor(v, me, meta.opponentName, picks)} busy={s.busy}
         unread={s.unreadChat} confirmConcede={confirmConcede} onPress={pressCompass} onLog={() => setLogOpen(true)} onConcede={concede}
-        left={<>
-          {(v.stack.length > 0 || !attackShown) && <StackView v={v} me={me} names={names} defs={v.defs} />}
-          {attackShown && !(canDeclareBlockers && (selBlocker || selectedBlockPairs.length > 0)) && combat && combat.attackers.length > 0 && combatZone}
-          {blockPlanner}
-          {splitAttack && <button type="button" class="attack-split" onClick={() => setSplitOpen(true)} title="Choose what each creature attacks">Attacking {attackSummary}</button>}
-        </>}
+        stack={<StackView v={v} me={me} names={names} defs={v.defs} />}
         extra={aiming && sel ? (
           <>
             {(sel.picked.length > 0 || ways.length > 1 || selOnField) && <button type="button" class="ghost" onClick={goBack}>Back</button>}
@@ -596,17 +640,12 @@ export function Game({ s }: { s: AppState }) {
           </>
         ) : (
           <>
-            {canDeclareAttackers && selectedAttackers.length > 0 && <button type="button" onClick={() => setSelectedAttackers([])}>Clear</button>}
+            {canDeclareAttackers && selectedAttackers.length > 0 && <button type="button" onClick={() => { setSelectedAttackers([]); setAttackTargets({}); }}>Clear</button>}
             {canDeclareBlockers && (selectedBlockPairs.length > 0 || selBlocker) && <button type="button" onClick={() => { setBlocks({}); setSelBlocker(null); }}>Clear</button>}
           </>
         )}
       />
       {menu && sel && <CardMenu cardId={sel.id}>{menu}</CardMenu>}
-      {splitAttack && splitOpen && (
-        <Modal title="What each creature attacks" onClose={() => setSplitOpen(false)} footer={<button type="button" class="primary" onClick={() => setSplitOpen(false)}>Done</button>}>
-          <div class="split-rows">{attackRows}</div>
-        </Modal>
-      )}
       {banner}
     </WideBoard>
   );

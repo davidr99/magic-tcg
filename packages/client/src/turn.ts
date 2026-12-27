@@ -45,6 +45,8 @@ export interface Picks {
   aiming?: string;
   /** Choosing attackers, and how many so far. */
   attackers?: number;
+  /** There is a planeswalker they could attack instead of the player. */
+  otherTargets?: boolean;
   /** Choosing blockers: pairs so far, a creature waiting for its attacker, whether they are allowed, and whether some are required. */
   blocks?: { pairs: number; blocker: boolean; allowed: boolean; required: boolean };
   /** The player put away a choice that is still open. */
@@ -68,7 +70,7 @@ export function tipFor(v: PlayerView, me: PlayerId, opponent: string, picks: Pic
   if (v.phase === 'setup') return { text: 'Both players choose their opening hand.', go: false };
   if (picks.aiming) return { text: picks.aiming, go: true };
   const go = mayAct(v, me);
-  if (picks.attackers) return { text: 'Click another creature to add it, or press the compass to attack.', go };
+  if (picks.attackers) return { text: picks.otherTargets ? 'Click what they attack: a planeswalker or the life total.' : 'Click another creature to add it, or press the compass to attack.', go };
   if (picks.blocks && (picks.blocks.pairs || picks.blocks.blocker)) {
     const { blocker, allowed } = picks.blocks;
     return { text: blocker ? 'Now click the attacker it should block.' : allowed ? 'Click another creature to add a block, or press the compass.' : 'An attacker with menace needs two blockers, or none.', go };

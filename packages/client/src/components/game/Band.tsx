@@ -19,7 +19,7 @@ export function StackView({ v, me, names, defs }: { v: PlayerView; me: PlayerId;
     <div class="stack-view" aria-label={`The stack: ${items.length}`}>
       <div class="stack-cards">
         {items.slice(0, 5).map((x) => (
-          <div key={x.id} class="stack-place" title={`${who(x.controller)}: ${x.name}`}>
+          <div key={x.id} data-end={`stack:${x.id}`} class="stack-place" title={`${who(x.controller)}: ${x.name}`}>
             <MiniCard cardId={x.cardId} extraDefs={defs} onClick={() => update({ inspect: { cardId: x.cardId, pinned: true } })} />
           </div>
         ))}
@@ -74,10 +74,9 @@ function CompassButton({ compass, busy, onPress }: { compass: Compass; busy: boo
   );
 }
 
-export function Band({ v, me, opponent, tip, compass, busy, unread, left, extra, confirmConcede, onPress, onLog, onConcede }: {
+export function Band({ v, me, opponent, tip, compass, busy, unread, stack, extra, confirmConcede, onPress, onLog, onConcede }: {
   v: PlayerView; me: PlayerId; opponent: string; tip: Tip; compass: Compass; busy: boolean; unread: number; confirmConcede: boolean;
-  /** The stack, or the attack while nothing is on it. */
-  left: ComponentChildren;
+  stack: ComponentChildren;
   /** Smaller buttons next to the compass, such as Clear and Cancel. */
   extra: ComponentChildren;
   onPress: (does: NonNullable<Compass['does']>) => void; onLog: () => void; onConcede: () => void;
@@ -85,7 +84,7 @@ export function Band({ v, me, opponent, tip, compass, busy, unread, left, extra,
   return (
     <section class="band">
       <div class="band-left">
-        <div class="band-items">{left}</div>
+        <div class="band-items">{stack}</div>
         <div class="band-tools">
           <button type="button" onClick={onLog} title="Log and chat">Log{unread > 0 && <span class="unread" title={`${unread} unread`}>{unread}</span>}</button>
           {v.phase !== 'ended' && <button type="button" class={confirmConcede ? 'danger' : 'ghost'} onClick={onConcede} title={confirmConcede ? 'Click again to give up this game' : 'Give up this game'}>{confirmConcede ? 'Sure?' : 'Concede'}</button>}

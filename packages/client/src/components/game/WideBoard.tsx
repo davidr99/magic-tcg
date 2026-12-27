@@ -159,13 +159,13 @@ function Field({ side, mine, turn, everyone, defs, use, onAll, renderPermanent, 
 }
 
 /** Life in the corner, with the unspent mana along its curve. */
-function LifeCorner({ side, name, mine, active, targetable, onClick }: { side: PlayerSideView; name: string; mine: boolean; active: boolean; targetable: boolean; onClick: () => void }) {
+function LifeCorner({ side, player, name, mine, active, targetable, hint, onClick }: { side: PlayerSideView; player: PlayerId; name: string; hint: string; mine: boolean; active: boolean; targetable: boolean; onClick: () => void }) {
   const orbs = orbsOf(side);
   const step = Math.min(15, 75 / Math.max(1, orbs.length - 1));
   const label = <small class="corner-name">{active && <span class="turn-dot" aria-label="Active player">●</span>} {name}</small>;
   return (
-    <div class={`corner ${mine ? 'mine' : 'theirs'} ${active ? 'active' : ''} ${targetable ? 'targetable' : ''}`} onClick={targetable ? onClick : undefined} role={targetable ? 'button' : undefined} tabIndex={targetable ? 0 : undefined}
-      onKeyDown={targetable ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } } : undefined} title={targetable ? `Target ${name}` : `${name}: ${side.life} life`}>
+    <div data-end={player} class={`corner ${mine ? 'mine' : 'theirs'} ${active ? 'active' : ''} ${targetable ? 'targetable' : ''}`} onClick={targetable ? onClick : undefined} role={targetable ? 'button' : undefined} tabIndex={targetable ? 0 : undefined}
+      onKeyDown={targetable ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } } : undefined} title={targetable ? `${hint} ${name}` : `${name}: ${side.life} life`}>
       <div class="corner-text">{!mine && label}<b class={side.life <= 5 ? 'low' : ''} aria-label={`${side.life} life`}>{side.life}</b>{mine && label}</div>
       <div aria-live="polite">
         {orbs.map((o, i) => {
@@ -179,7 +179,7 @@ function LifeCorner({ side, name, mine, active, targetable, onClick }: { side: P
   );
 }
 
-function Heaps({ side, mine, defs, onPile }: { side: PlayerSideView; mine: boolean; defs: Defs; onPile: (zone: 'graveyard' | 'exile') => void }) {
+function Heaps({ side, player, mine, defs, onPile }: { side: PlayerSideView; player: PlayerId; mine: boolean; defs: Defs; onPile: (zone: 'graveyard' | 'exile') => void }) {
   const whose = mine ? 'your' : "opponent's";
   const top = side.top;
   const heaps = [
@@ -190,8 +190,8 @@ function Heaps({ side, mine, defs, onPile }: { side: PlayerSideView; mine: boole
       </div>
       <span>Library</span>
     </div>,
-    <button type="button" class="heap" key="graveyard" title={`Browse ${whose} graveyard`} onClick={() => onPile('graveyard')}><div class="heap-card tombstone"><b>{side.graveyard.length}</b></div><span>Graveyard</span></button>,
-    <button type="button" class="heap" key="exile" title={`Browse ${whose} exile`} onClick={() => onPile('exile')}><div class="heap-card exiled"><b>{side.exile.length}</b></div><span>Exile</span></button>,
+    <button type="button" class="heap" key="graveyard" data-end={`graveyard:${player}`} title={`Browse ${whose} graveyard`} onClick={() => onPile('graveyard')}><div class="heap-card tombstone"><b>{side.graveyard.length}</b></div><span>Graveyard</span></button>,
+    <button type="button" class="heap" key="exile" data-end={`exile:${player}`} title={`Browse ${whose} exile`} onClick={() => onPile('exile')}><div class="heap-card exiled"><b>{side.exile.length}</b></div><span>Exile</span></button>,
   ];
   return <div class="heaps">{mine ? heaps.reverse() : heaps}</div>;
 }
@@ -229,30 +229,34 @@ function OpponentHand({ side, defs, away }: { side: PlayerSideView; defs: Defs; 
   );
 }
 
-export function WideBoard({ mine, theirs, me, opp, names, turn, active, away, targets, defs, hand, use, onAll, onPlayer, onPile, renderPermanent, renderWaiting, children }: {
+export function WideBoard({ mine, theirs, me, opp, names, turn, active, away, targets, targetHint, defs, hand, use, onAll, onPlayer, onPile, renderPermanent, renderWaiting, children, arrows }: {
   mine: PlayerSideView; theirs: PlayerSideView; me: PlayerId; opp: PlayerId; names: Record<PlayerId, string>; turn: number; active: PlayerId | null; away: string | null;
-  targets: ReadonlySet<string>; defs: Defs; hand: FanCard[]; use: InUse; onAll: (cards: PermanentView[]) => void; onPlayer: (p: PlayerId) => void; onPile: (player: PlayerId, zone: 'graveyard' | 'exile') => void;
+  /** Players that can be clicked, and what that does: "Target", "Attack". */
+  targets: ReadonlySet<string>; targetHint: string; defs: Defs; hand: FanCard[]; use: InUse; onAll: (cards: PermanentView[]) => void; onPlayer: (p: PlayerId) => void; onPile: (player: PlayerId, zone: 'graveyard' | 'exile') => void;
   renderPermanent: RenderPermanent; renderWaiting: (card: CardRef, side: PlayerSideView) => ComponentChildren;
   /** The band between the players, and whatever floats over the board. */
   children: ComponentChildren;
+  arrows: ComponentChildren;
 }) {
   const everyone = [...mine.battlefield, ...theirs.battlefield];
   const field = { turn, everyone, defs, use, onAll, renderPermanent, renderWaiting };
   return (
     <div class="board wide-board">
       <section class="edge theirs">
-        <Heaps side={theirs} mine={false} defs={defs} onPile={(z) => onPile(opp, z)} />
+        <Heaps side={theirs} player={opp} mine={false} defs={defs} onPile={(z) => onPile(opp, z)} />
         <OpponentHand side={theirs} defs={defs} away={away} />
-        <LifeCorner side={theirs} name={names[opp]} mine={false} active={active === opp} targetable={targets.has(opp)} onClick={() => onPlayer(opp)} />
+        <LifeCorner side={theirs} player={opp} hint={targetHint} name={names[opp]} mine={false} active={active === opp} targetable={targets.has(opp)} onClick={() => onPlayer(opp)} />
       </section>
       <Field side={theirs} mine={false} {...field} />
       {children}
       <Field side={mine} mine {...field} />
       <section class="edge mine">
-        <LifeCorner side={mine} name={names[me]} mine active={active === me} targetable={targets.has(me)} onClick={() => onPlayer(me)} />
+        <LifeCorner side={mine} player={me} hint={targetHint} name={names[me]} mine active={active === me} targetable={targets.has(me)} onClick={() => onPlayer(me)} />
         <Fan cards={hand} />
-        <Heaps side={mine} mine defs={defs} onPile={(z) => onPile(me, z)} />
+        <Heaps side={mine} player={me} mine defs={defs} onPile={(z) => onPile(me, z)} />
       </section>
+      {/* Last, so that everything is in its place when they are drawn. */}
+      {arrows}
     </div>
   );
 }
