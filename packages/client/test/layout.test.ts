@@ -2,14 +2,15 @@
 import { describe, expect, it } from 'vitest';
 import type { CardDef, PermanentView, PlayerSideView } from '@magic-tcg/engine';
 import { ALL_CARDS } from '@magic-tcg/cards';
-import { DEFAULT_LAYOUT, GAP, PLACE_WIDTH, SMALLEST, ZONES, arrange, beside, fitCards, placeHeight, planField, rowsHeight, type BoardItem, type Zone } from '../src/layout.js';
+import { DEFAULT_LAYOUT, GAP, PILE_WIDTH, SMALLEST, ZONES, arrange, beside, fitCards, placeSize, planField, rowsHeight, type BoardItem, type InUse, type Zone } from '../src/layout.js';
 
 const byName = new Map(ALL_CARDS.map((c) => [c.name, c]));
 const defs = new Map(ALL_CARDS.map((c) => [c.id, c]));
 const def = (id: string): CardDef | undefined => defs.get(id);
-const perm = (id: string, name: string, attachedTo?: string) => ({ id, cardId: byName.get(name)!.id, attachments: [], ...(attachedTo ? { attachedTo } : {}) }) as unknown as PermanentView;
+const perm = (id: string, name: string, attachedTo?: string, more: Partial<PermanentView> = {}) => ({ id, cardId: byName.get(name)!.id, attachments: [], keywords: [], tapped: false, summoningSick: false, enteredTurn: 1, canAttack: true, canBlock: true, ...(attachedTo ? { attachedTo } : {}), ...more }) as unknown as PermanentView;
 const side = (battlefield: PermanentView[], more: Partial<PlayerSideView> = {}) => ({ battlefield, exile: [], graveyard: [], ...more }) as unknown as PlayerSideView;
-const ids = (items: BoardItem[]) => items.map((x) => x.id);
+/** The cards of each place, such as "a+b" for a pile. */
+const ids = (items: BoardItem[]) => items.map((x) => x.waiting?.instanceId ?? x.cards.map((p) => p.id).join('+'));
 
 describe('zones of the wide board', () => {
   it('sends each card type to its default zone', () => {
@@ -30,10 +31,10 @@ describe('zones of the wide board', () => {
     const all = [...mine, ...theirs];
     const a = arrange(side(mine), all, def);
     const b = arrange(side(theirs), all, def);
-    expect(a.top.map((x) => [x.id, x.attached.map((p) => p.id)])).toEqual([['elf', ['boots', 'nested']]]);
+    expect(a.top.map((x) => [x.cards[0]!.id, x.attached.map((p) => p.id)])).toEqual([['elf', ['boots', 'nested']]]);
     expect(ids(a.left)).toEqual(['loose']);
-    expect(b.top.map((x) => [x.id, x.attached.map((p) => p.id)])).toEqual([['theirs', ['pacifism']]]);
-    expect(ZONES.flatMap((z) => [...a[z], ...b[z]]).flatMap((x) => [x.id, ...x.attached.map((p) => p.id)]).sort()).toEqual(all.map((p) => p.id).sort());
+    expect(b.top.map((x) => [x.cards[0]!.id, x.attached.map((p) => p.id)])).toEqual([['theirs', ['pacifism']]]);
+    expect(ZONES.flatMap((z) => [...a[z], ...b[z]]).flatMap((x) => [...x.cards.map((p) => p.id), ...x.attached.map((p) => p.id)]).sort()).toEqual(all.map((p) => p.id).sort());
   });
 
   it('shows an Aura on a player as a card of its own', () => {
@@ -52,40 +53,121 @@ describe('zones of the wide board', () => {
     expect(z.right[1]!.waiting?.instanceId).toBe('later');
   });
 
-  it('puts equal cards next to each other', () => {
-    const names = ['Forest', 'Mountain', 'Forest', 'Island', 'Mountain'];
-    const s = side(names.map((n, i) => perm(`${n}${i}`, n)));
-    expect(ids(arrange(s, s.battlefield, def).bottom).map((x) => x.replace(/\d/, ''))).toEqual(['Forest', 'Forest', 'Island', 'Mountain', 'Mountain']);
-  });
-
   it('has a rule for every kind of permanent', () => {
     const matches = DEFAULT_LAYOUT.rules.map((r) => r.match);
     for (const type of ['creature', 'planeswalker', 'land', 'artifact', 'enchantment', 'suspended', 'foretold', 'plotted', 'warped', 'rebound']) expect(matches).toContain(type);
   });
 });
 
+describe('piles', () => {
+  const many = (name: string, n: number, more: Partial<PermanentView> = {}, from = 0) => Array.from({ length: n }, (_, i) => perm(`${name[0]}${i + from}`, name, undefined, more));
+  const top = (cards: PermanentView[], use?: InUse) => arrange(side(cards), cards, def, DEFAULT_LAYOUT, use).top;
+  const nothing = { out: new Set<string>() };
+
+  it('groups equal cards, and keeps different ones next to each other', () => {
+    const names = ['Forest', 'Mountain', 'Forest', 'Island', 'Mountain'];
+    const s = side(names.map((n, i) => perm(`${n[0]}${i}`, n)));
+    expect(ids(arrange(s, s.battlefield, def).bottom)).toEqual(['F0+F2', 'I3', 'M1+M4']);
+  });
+
+  it('keeps tapped cards in the pile, behind the others', () => {
+    expect(ids(top([perm('a', 'Grizzly Bears', undefined, { tapped: true, canAttack: false, canBlock: false }), ...many('Grizzly Bears', 2)]))).toEqual(['G0+G1+a']);
+    expect(ids(top(many('Grizzly Bears', 3, { tapped: true })))).toEqual(['G0+G1+G2']);
+  });
+
+  it('separates cards that differ in anything that matters', () => {
+    const different: Partial<PermanentView>[] = [
+      { damage: 1 }, { plus1Counters: 1 }, { counters: { shield: 1 } }, { power: 5 }, { keywords: ['flying'] }, { summoningSick: true }, { owner: 'p2' }, { isToken: true },
+      { chosen: ['Elf'] }, { marks: { solved: 1 } }, { traits: 'x' }, { canBlock: false }, { faceDown: true }, { saddled: true },
+      // Something the view may only learn about later.
+      { somethingNew: true } as Partial<PermanentView>,
+    ];
+    for (const more of different) expect(ids(top([...many('Grizzly Bears', 2), perm('x', 'Grizzly Bears', undefined, more)])), JSON.stringify(more)).toEqual(['G0+G1', 'x']);
+  });
+
+  it('ignores what makes no difference', () => {
+    const same: Partial<PermanentView>[] = [{ enteredTurn: 9 }, { traits: undefined }];
+    for (const more of same) expect(top([...many('Grizzly Bears', 2), perm('x', 'Grizzly Bears', undefined, more)])).toHaveLength(1);
+    // Only creatures wait a turn, and not those with haste.
+    const lands = [perm('a', 'Forest'), perm('b', 'Forest', undefined, { summoningSick: true })];
+    expect(ids(arrange(side(lands), lands, def).bottom)).toEqual(['a+b']);
+    expect(ids(top([perm('a', 'Raging Goblin', undefined, { keywords: ['haste'] }), perm('b', 'Raging Goblin', undefined, { keywords: ['haste'], summoningSick: true })]))).toEqual(['a+b']);
+    expect(ids(top([perm('a', 'Serra Angel', undefined, { keywords: ['flying', 'vigilance'] }), perm('b', 'Serra Angel', undefined, { keywords: ['vigilance', 'flying'] })]))).toEqual(['a+b']);
+  });
+
+  it('never puts face-down cards or cards with something attached in a pile', () => {
+    expect(ids(top(many('Grizzly Bears', 2, { faceDown: true })))).toEqual(['G0', 'G1']);
+    const cards = [...many('Grizzly Bears', 3), perm('aura', 'Pacifism', 'G1')];
+    cards[1]!.attachments.push('aura');
+    expect(ids(top(cards))).toEqual(['G0+G2', 'G1']);
+  });
+
+  it('takes a card out while it is used, and puts it back after', () => {
+    const cards = [...many('Grizzly Bears', 4), perm('z', 'Runeclaw Bear')];
+    expect(ids(top(cards, { out: new Set(['G0', 'G2']) }))).toEqual(['G1+G3', 'G0', 'G2', 'z']);
+    expect(ids(top(cards, { out: new Set(['G0', 'G1', 'G2', 'G3']) }))).toEqual(['G0', 'G1', 'G2', 'G3', 'z']);
+    expect(ids(top(cards, nothing))).toEqual(['G0+G1+G2+G3', 'z']);
+  });
+
+  it('separates cards that can be used differently now, such as one that used its ability', () => {
+    expect(ids(top(many('Grizzly Bears', 3), { ...nothing, offers: (id) => (id === 'G1' ? '' : 'ability 0') }))).toEqual(['G0+G2', 'G1']);
+  });
+
+  it('has a place for the attackers of a pile that stays while they are picked', () => {
+    const cards = [...many('Grizzly Bears', 3), perm('t', 'Grizzly Bears', undefined, { tapped: true, canAttack: false }), perm('lone', 'Runeclaw Bear')];
+    const at = (...picked: string[]) => top(cards, { ...nothing, attackers: new Set(picked) });
+    expect(ids(at())).toEqual(['G0+G1+G2+t', '', 'lone']);
+    expect(ids(at('G1', 'lone'))).toEqual(['G0+G2+t', 'G1', 'lone']);
+    expect(ids(at('G0', 'G1', 'G2'))).toEqual(['t', 'G0+G1+G2', 'lone']);
+    for (const x of [at('G1'), at('G0', 'G1', 'G2')]) {
+      expect(x.map((y) => y.id)).toEqual(at().map((y) => y.id));
+      expect(x.map((y) => placeSize(y).w)).toEqual(at().map((y) => placeSize(y).w));
+    }
+  });
+
+  it('loses no card, whatever is in use', () => {
+    const cards = [...many('Grizzly Bears', 6), ...many('Grizzly Bears', 3, { tapped: true, canAttack: false }, 6), ...many('Raging Goblin', 4, { summoningSick: true })];
+    for (let mask = 0; mask < 64; mask++) for (const attack of [false, true]) {
+      const picked = new Set(cards.filter((_, i) => mask & (1 << i)).map((p) => p.id));
+      const items = top(cards, attack ? { ...nothing, attackers: picked } : { out: picked });
+      expect(items.flatMap((x) => x.cards.map((p) => p.id)).sort()).toEqual(cards.map((p) => p.id).sort());
+      expect(new Set(items.map((x) => x.id)).size).toBe(items.length);
+    }
+  });
+});
+
 describe('sizes on the wide board', () => {
-  const plain = (n: number, attached = 0): BoardItem[] => Array.from({ length: n }, (_, i) => ({ id: `${i}`, attached: Array.from({ length: attached }, (_, k) => perm(`${i}-${k}`, 'Pacifism')) }));
+  const plain = (n: number, attached = 0): BoardItem[] => Array.from({ length: n }, (_, i) => ({ id: `${i}`, cards: [], attached: Array.from({ length: attached }, (_, k) => perm(`${i}-${k}`, 'Pacifism')) }));
 
   it('fits any number of cards into any space', () => {
-    // 'mixed': only every fourth card has something attached.
+    const pile = (x: BoardItem): BoardItem => ({ ...x, part: 'pile' });
+    // 'mixed': some places are piles, and only every fourth card has something attached.
     for (const n of [1, 2, 3, 7, 12, 25, 60]) for (const attached of [0, 1, 5, 'mixed'] as const) for (const w of [90, 200, 480, 700, 1500]) for (const h of [60, 90, 150, 300, 500]) {
-      const items = attached === 'mixed' ? plain(n).map((x, i) => (i % 4 === 1 ? plain(2, 1)[1]! : x)) : plain(n, attached);
-      const { card, overlap } = fitCards(items.map(placeHeight), w, h, 104);
-      const step = card * PLACE_WIDTH + GAP - overlap;
-      const where = `${n} cards (${attached}) in ${w}x${h}: card ${card}, overlap ${overlap}`;
+      const items = attached === 'mixed' ? plain(n).map((x, i) => (i % 4 === 1 ? plain(2, 1)[1]! : i % 3 === 0 ? pile(x) : x)) : plain(n, attached);
+      const sizes = items.map(placeSize);
+      const { card, show, rows } = fitCards(sizes, w, h, 104);
+      const where = `${n} cards (${attached}) in ${w}x${h}: card ${card}, show ${show}, rows ${rows}`;
       expect(card, where).toBeLessThanOrEqual(104);
-      // As the browser wraps them: a row takes places while they fit, each with its gap and overlap.
-      const perRow = Math.max(1, 1 + Math.floor((w - card * PLACE_WIDTH) / Math.max(0.01, step)));
-      expect(card * PLACE_WIDTH, where).toBeLessThanOrEqual(w);
-      expect(rowsHeight(items.map(placeHeight), perRow, card), where).toBeLessThanOrEqual(h + 0.01);
-      if (overlap) expect(card, where).toBeLessThanOrEqual(SMALLEST);
+      expect(rows.reduce((a, b) => a + b, 0), where).toBe(n);
+      expect(rowsHeight(sizes, rows, card), where).toBeLessThanOrEqual(h + 0.01);
+      let from = 0;
+      for (const count of rows) {
+        const row = sizes.slice(from, from + count);
+        const right = row.map((_, i) => row.slice(0, i).reduce((a, x) => a + (x.w * card + GAP) * show, 0) + row[i]!.w * card);
+        expect(Math.max(...right), where).toBeLessThanOrEqual(w + 0.01);
+        from += count;
+      }
+      if (show < 1) expect(card, where).toBeLessThanOrEqual(SMALLEST);
     }
   });
 
   it('does not give up a second row because one card has something attached', () => {
-    const heights = [...plain(20), ...plain(1, 1)].map(placeHeight);
-    expect(fitCards(heights, 900, 176, 104)).toEqual({ card: SMALLEST, overlap: 0 });
+    const sizes = [...plain(20), ...plain(1, 1)].map(placeSize);
+    expect(fitCards(sizes, 900, 176, 104)).toEqual({ card: SMALLEST, show: 1, rows: [13, 8] });
+  });
+
+  it('leaves room beside a pile for its tapped cards', () => {
+    expect(placeSize({ id: 'x', cards: [], attached: [], part: 'pile' }).w).toBe(PILE_WIDTH);
   });
 
   it('gives closed zones no space and never uses more than there is', () => {

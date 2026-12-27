@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Action, CardRef, PermanentView, PlayerId, PlayerSideView, PlayerView } from '@magic-tcg/engine';
 import type { ServerMessage } from '@magic-tcg/protocol';
 import { STEP_LABELS, cardName, cardImageUrl, getDef } from '../cards';
-import { actionsFor, matching, nextTargets, waysOf, wayLabel, type CardAction } from '../choices';
+import { actionsFor, matching, nextTargets, wayKey, waysOf, wayLabel, type CardAction } from '../choices';
+import type { InUse } from '../layout';
 import { act, update, type AppState } from '../store';
 import { compassFor, tipFor, type Compass, type Picks } from '../turn';
 import { CardBack, ManaCost, MiniCard, OtherParts } from './CardView';
@@ -315,7 +316,27 @@ export function Game({ s }: { s: AppState }) {
   const fromPiles = pending ? [] : [...mine.graveyard.map((c) => ({ ...c, from: 'Graveyard' })), ...[...mine.exile, ...v.players[me === 'p1' ? 'p2' : 'p1'].exile].map((c) => ({ ...c, from: asideLabel(mine, c.instanceId) })), ...(mine.top ? [{ ...mine.top, from: 'Top of library' }] : [])]
     .filter((c) => cardActions(c.instanceId).length > 0 || c.from === 'Top of library' || !!mine.aside?.[c.instanceId] || (c.from === 'Exile' && mine.playable?.includes(c.instanceId)));
   const selPermObj = selPerm ? mine.battlefield.find((b) => b.id === selPerm) : null;
-  const renderPermanent = (p: PermanentView, small = false) => {
+  // What each permanent can do now; equal cards that differ in it get piles of their own.
+  const uses = new Map<string, Set<string>>();
+  for (const a of legal) if (a.type === 'activateAbility' || a.type === 'tapForMana') uses.set(a.permanent, (uses.get(a.permanent) ?? new Set()).add(wayKey(a)));
+  const inUse: InUse = {
+    out: new Set([
+      ...attackingIds, ...blockingIds, ...selectedBlockPairs.map(([key]) => key.split('+')[0]!), ...(selBlocker ? [selBlocker] : []),
+      ...(sel?.picked ?? []), ...(aiming && sel ? [sel.id] : []), ...v.stack.flatMap((x) => [x.instanceId, ...(x.targets ?? [])]),
+    ]),
+    ...(canDeclareAttackers ? { attackers: new Set(selectedAttackers) } : {}),
+    offers: (id) => [...(uses.get(id) ?? []), ...(combat?.canBlock?.[id] ?? [])].sort().join(' '),
+  };
+  /** The card of a pile that a click on it uses. The last one, so that the pile keeps its place if this card changes. */
+  const frontOf = (cards: PermanentView[]): PermanentView => {
+    const last = (test: (p: PermanentView) => boolean) => cards.filter(test).at(-1);
+    return last((p) => targetIds.has(p.id)) ?? last((p) => p.id === sel?.id || p.id === selPerm)
+      ?? last((p) => legal.some((a) => a.type === 'untapMana' && a.permanent === p.id)) ?? last((p) => p.id === selectedAttackers.at(-1))
+      ?? last((p) => uses.has(p.id)) ?? cards.at(-1)!;
+  };
+
+  /** `pile`: the cards this one stands for. */
+  const renderPermanent = (p: PermanentView, small = false, pile: PermanentView[] = [p]) => {
     const owner = p.controller;
     const targetable = targetIds.has(p.id);
     const attackPickable = canDeclareAttackers && owner === me && p.canAttack && !p.tapped;
@@ -325,8 +346,8 @@ export function Game({ s }: { s: AppState }) {
     const validTargetForBlocker = canDeclareBlockers && owner === opp && !!selBlocker && !!combat?.canBlock?.[selBlocker]?.includes(p.id);
     return (
       <BattlefieldCard
-        key={p.id}
-        perm={p} defs={v.defs} fx={s.fx} small={small}
+        key={pile.length > 1 ? 'pile' : p.id}
+        perm={p} defs={v.defs} fx={pile.length > 1 ? s.fx.filter((f) => pile.some((x) => x.id === f.target)).map((f) => ({ ...f, target: p.id })) : s.fx} small={small}
         selected={selectedAttackers.includes(p.id) || targetable || validTargetForBlocker}
         targetable={targetable || validTargetForBlocker}
         attackPickable={attackPickable}
@@ -547,7 +568,8 @@ export function Game({ s }: { s: AppState }) {
     <WideBoard
       mine={mine} theirs={theirs} me={me} opp={opp} names={names} turn={v.turn} active={v.phase === 'play' ? v.activePlayer : null} defs={v.defs}
       away={awaySecs === null ? null : `Disconnected (${awaySecs}s)`} targets={targetPlayerIds} onPlayer={clickPlayerTarget} onPile={(player, zone) => setPile({ player, zone })}
-      renderPermanent={(p) => renderPermanent(p)}
+      use={inUse} onAll={(cards) => setSelectedAttackers((cur) => [...new Set([...cur, ...cards.map((p) => p.id)])])}
+      renderPermanent={(cards) => renderPermanent(frontOf(cards), false, cards)}
       renderWaiting={(c, side) => (
         <WaitingCard card={c} side={side} defs={v.defs} selected={selCard === c.instanceId} playable={!pending && myPriority && cardActions(c.instanceId).length > 0}
           onClick={() => (side === mine ? clickHand(c.instanceId, c.cardId) : update({ inspect: { cardId: c.cardId, pinned: true } }))} />

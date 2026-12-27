@@ -3,7 +3,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { CardDef, CardRef, PermanentView, PlayerId, PlayerSideView } from '@magic-tcg/engine';
 import { getDef } from '../../cards';
-import { DEFAULT_LAYOUT, PLACE_WIDTH, ZONES, ZONE_NAMES, arrange, attachedStep, beside, placeHeight, planField, type BoardItem, type Zone } from '../../layout';
+import { DEFAULT_LAYOUT, GAP, ZONES, ZONE_NAMES, arrange, attachedStep, beside, placeSize, planField, type BoardItem, type InUse, type Zone } from '../../layout';
 import { update } from '../../store';
 import { CardBack, MiniCard } from '../CardView';
 import { extrasOf } from './extras';
@@ -11,7 +11,8 @@ import { orbsOf } from './mana';
 import { asideLabel } from './names';
 
 type Defs = Record<string, CardDef>;
-type RenderPermanent = (perm: PermanentView) => ComponentChildren;
+/** Draws a permanent, or the one of several equal ones that a click on them would use. */
+type RenderPermanent = (cards: PermanentView[]) => ComponentChildren;
 
 /** The size of an element, kept up to date. */
 function useSize<T extends HTMLElement>() {
@@ -61,14 +62,40 @@ export function useDismiss(active: boolean, onClose: () => void): void {
   }, [active]);
 }
 
+/** Cards glide to where they are now, such as out of a pile or back into it. */
+function useGlide(field: { current: HTMLElement | null }, width: number, height: number): void {
+  const last = useRef({ width: 0, height: 0, at: new Map<string, { x: number; y: number }>(), places: new Map<HTMLElement, { x: number; y: number }>() });
+  useLayoutEffect(() => {
+    const at = new Map<string, { x: number; y: number }>();
+    const places = new Map<HTMLElement, { x: number; y: number }>();
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const before = last.current;
+    // After a change of the window's size everything is simply elsewhere.
+    const moves = !calm && before.at.size > 0 && before.width === width && before.height === height;
+    for (const el of field.current?.querySelectorAll<HTMLElement>('.place[data-ids]') ?? []) {
+      const zone = el.offsetParent as HTMLElement | null;
+      const now = { x: el.offsetLeft + (zone?.offsetLeft ?? 0), y: el.offsetTop + (zone?.offsetTop ?? 0) };
+      const cards = el.dataset.ids!.split(' ').filter(Boolean);
+      for (const id of cards) at.set(id, now);
+      places.set(el, now);
+      if (!moves) continue;
+      const from = before.places.get(el) ?? cards.map((id) => before.at.get(id)).find((x) => !!x);
+      if (from && (Math.abs(from.x - now.x) > 2 || Math.abs(from.y - now.y) > 2)) el.animate([{ translate: `${from.x - now.x}px ${from.y - now.y}px` }, { translate: '0 0' }], { duration: 220, easing: 'ease-out' });
+      else if (!from && cards.length) el.animate([{ opacity: 0, scale: 0.75 }, { opacity: 1, scale: 1 }], { duration: 200 });
+    }
+    last.current = { width, height, at, places };
+  });
+}
+
 /** One player's half: Left, Top, Bottom and Right. */
-function Field({ side, mine, turn, everyone, defs, renderPermanent, renderWaiting }: {
-  side: PlayerSideView; mine: boolean; turn: number; everyone: PermanentView[]; defs: Defs;
+function Field({ side, mine, turn, everyone, defs, use, onAll, renderPermanent, renderWaiting }: {
+  side: PlayerSideView; mine: boolean; turn: number; everyone: PermanentView[]; defs: Defs; use: InUse; onAll: (cards: PermanentView[]) => void;
   renderPermanent: RenderPermanent; renderWaiting: (card: CardRef, side: PlayerSideView) => ComponentChildren;
 }) {
   const [ref, { width, height }] = useSize<HTMLElement>();
   const layout = DEFAULT_LAYOUT;
-  const items = arrange(side, everyone, (id) => getDef(id, defs), layout);
+  const items = arrange(side, everyone, (id) => getDef(id, defs), layout, mine ? use : { out: use.out });
+  useGlide(ref, width, height);
   const extras = extrasOf(side);
   // An emptied zone closes when the next turn starts, so nothing moves while someone is clicking.
   const open = useRef<{ turn: number; zones: Set<Zone> }>({ turn, zones: new Set() });
@@ -76,12 +103,34 @@ function Field({ side, mine, turn, everyone, defs, renderPermanent, renderWaitin
   for (const z of ZONES) if (items[z].length || (z === layout.extras && extras.length)) open.current.zones.add(z);
   const plan = planField(items, open.current.zones, width, height, extras.length, layout.extras, Math.max(1, window.innerHeight / 990));
 
-  const place = (item: BoardItem, overlap: number) => {
-    const n = item.attached.length;
+  const inside = (item: BoardItem) => {
+    if (item.waiting) return <div class="front">{renderWaiting(item.waiting, side)}</div>;
+    const ready = item.cards.filter((p) => !p.tapped);
+    const tapped = item.cards.filter((p) => p.tapped);
+    const front = ready.length ? ready : tapped;
+    if (item.part === 'sent' && !front.length) return <div class="front empty-place">Attackers</div>;
+    if (!front.length) return <div class="front empty-place" />;
+    const sendAll = mine && use.attackers && item.part === 'pile' && ready.length > 1 && ready[0]!.canAttack;
     return (
-      <div key={item.id} class={`place ${n ? 'hosting' : ''}`} style={{ width: `calc(var(--cw) * ${PLACE_WIDTH})`, height: `calc(var(--cw) * ${placeHeight(item)})`, marginRight: overlap ? `${-overlap}px` : undefined }}>
-        {item.attached.map((p, i) => <div key={p.id} class="tucked" style={{ bottom: `calc(var(--cw) * ${attachedStep(n) * (n - i)})` }}>{renderPermanent(p)}</div>)}
-        <div class="front">{item.perm ? renderPermanent(item.perm) : renderWaiting(item.waiting!, side)}</div>
+      <>
+        <div class={`front ${ready.length > 1 ? 'deep' : ''} ${ready.length > 2 ? 'deeper' : ''}`}>
+          {renderPermanent(front)}
+          {sendAll ? <button type="button" class="send-all" onClick={() => onAll(ready)}>All {ready.length}</button>
+            : front.length > 1 && <span class={`pile-count ${item.part === 'sent' ? 'sent' : ''}`}>×{front.length}</span>}
+        </div>
+        {ready.length > 0 && tapped.length > 0 && <div class="front behind">{renderPermanent(tapped)}</div>}
+        {ready.length > 0 && tapped.length > 0 && <span class="pile-count turned" title={`${tapped.length} tapped`}>⟳ {tapped.length}</span>}
+      </>
+    );
+  };
+  const place = (item: BoardItem, show: number, lastOfRow: boolean) => {
+    const n = item.attached.length;
+    const { w, h } = placeSize(item);
+    return (
+      <div key={item.id} data-ids={item.waiting ? item.id : item.cards.map((p) => p.id).join(' ')} class={`place ${n ? 'hosting' : ''} ${item.part ?? ''}`}
+        style={{ width: `calc(var(--cw) * ${w})`, height: `calc(var(--cw) * ${h})`, marginRight: show < 1 && !lastOfRow ? `calc((var(--cw) * ${w} + ${GAP}px) * ${show - 1})` : undefined }}>
+        {item.attached.map((p, i) => <div key={p.id} class="tucked" style={{ bottom: `calc(var(--cw) * ${attachedStep(n) * (n - i)})` }}>{renderPermanent([p])}</div>)}
+        {inside(item)}
       </div>
     );
   };
@@ -91,7 +140,10 @@ function Field({ side, mine, turn, everyone, defs, renderPermanent, renderWaitin
     return (
       <div key={z} class={`zone zone-${z}`} role="group" aria-label={`${mine ? 'Your' : "Opponent's"} ${ZONE_NAMES[z].toLowerCase()} zone`} style={{ width: `${p.width}px`, height: `${p.height}px`, '--cw': `${p.card}px` }}>
         <span class="zone-name" aria-hidden="true">{ZONE_NAMES[z]}</span>
-        <div class="zone-cards">{items[z].map((x) => place(x, p.overlap))}</div>
+        <div class="zone-cards">{p.rows.flatMap((n, row) => {
+          const from = p.rows.slice(0, row).reduce((a, b) => a + b, 0);
+          return [...(row ? [<i key={`row ${row}`} class="next-row" />] : []), ...items[z].slice(from, from + n).map((x, i) => place(x, p.show, i === n - 1))];
+        })}</div>
         {p.chips > 0 && <div class="zone-extras" style={{ height: `${p.chips}px` }}>{extras.map((x) => <span key={x.key} class="extra-chip" title={x.title}>{x.text}{x.value !== undefined && <> <b class={x.low ? 'low' : undefined}>{x.value}</b></>}</span>)}</div>}
       </div>
     );
@@ -177,15 +229,15 @@ function OpponentHand({ side, defs, away }: { side: PlayerSideView; defs: Defs; 
   );
 }
 
-export function WideBoard({ mine, theirs, me, opp, names, turn, active, away, targets, defs, hand, onPlayer, onPile, renderPermanent, renderWaiting, children }: {
+export function WideBoard({ mine, theirs, me, opp, names, turn, active, away, targets, defs, hand, use, onAll, onPlayer, onPile, renderPermanent, renderWaiting, children }: {
   mine: PlayerSideView; theirs: PlayerSideView; me: PlayerId; opp: PlayerId; names: Record<PlayerId, string>; turn: number; active: PlayerId | null; away: string | null;
-  targets: ReadonlySet<string>; defs: Defs; hand: FanCard[]; onPlayer: (p: PlayerId) => void; onPile: (player: PlayerId, zone: 'graveyard' | 'exile') => void;
+  targets: ReadonlySet<string>; defs: Defs; hand: FanCard[]; use: InUse; onAll: (cards: PermanentView[]) => void; onPlayer: (p: PlayerId) => void; onPile: (player: PlayerId, zone: 'graveyard' | 'exile') => void;
   renderPermanent: RenderPermanent; renderWaiting: (card: CardRef, side: PlayerSideView) => ComponentChildren;
   /** The band between the players, and whatever floats over the board. */
   children: ComponentChildren;
 }) {
   const everyone = [...mine.battlefield, ...theirs.battlefield];
-  const field = { turn, everyone, defs, renderPermanent, renderWaiting };
+  const field = { turn, everyone, defs, use, onAll, renderPermanent, renderWaiting };
   return (
     <div class="board wide-board">
       <section class="edge theirs">

@@ -1,7 +1,7 @@
 // Player views and event redaction. Everything sent to a client goes through here.
 import { HIDDEN_CARD } from './castways.js';
 import type {
-  AsideKind, CardDef, CardRef, Color, GameEvent, GameState, Keyword, PendingChoice, PlayerId, Step, TiedMana,
+  AsideKind, CardDef, CardRef, Color, GameEvent, GameState, Keyword, PendingChoice, Permanent, PlayerId, Step, TiedMana,
 } from './types.js';
 import {
   canAttackNow, canBlockNow, defOf, effectivePower, effectiveToughness, keywordsOf, opponentOf,
@@ -45,6 +45,8 @@ export interface PermanentView {
   faceDown?: boolean;
   /** What your own face-down permanent really is; never sent to the opponent. */
   trueCard?: string;
+  /** Stands for everything else that sets it apart, such as a regeneration shield. Otherwise equal permanents with the same traits are interchangeable. */
+  traits?: string;
 }
 
 export interface PlayerSideView {
@@ -134,6 +136,35 @@ export interface PlayerView {
   lifeTotals: Record<PlayerId, number>;
 }
 
+const shortHash = (text: string): string => {
+  let h = 0;
+  for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+};
+
+/** Left out of a permanent's traits: what the view shows anyway, the engine's own bookkeeping, and history that changes nothing about how it plays from now on. */
+const NO_TRAIT = new Set<keyof Permanent>([
+  'id', 'owner', 'controller', 'tapped', 'summoningSick', 'enteredTurn', 'damage', 'plus1Counters', 'counters', 'attachments', 'attachedTo', 'isToken', 'marks', 'chosen', 'faceDown', 'trueCard', 'bearer', 'saddled',
+  'stamp', 'animatedAt', 'deathtouchDamage', 'markedDestroyed', 'turned', 'seenBy', 'helpedBy',
+  'attackedTurn', 'lastAttack', 'fought', 'dealt', 'wasCast', 'spent', 'spentKinds', 'from',
+]);
+/** What sets a permanent apart besides what the view shows; undefined for an ordinary one. */
+function traitsOf(state: GameState, perm: Permanent): string | undefined {
+  // Any two face-down cards may be different ones, and nothing about them may leak.
+  if (perm.faceDown) return undefined;
+  const inExile = (id: string) => state.players.p1.exile.includes(id) || state.players.p2.exile.includes(id);
+  // What it holds, or is bound to, is its own.
+  if (perm.exiledUntilLeaves?.length || perm.handUntilLeaves?.length || perm.paired || perm.heldBy || state.linked?.[perm.id]?.some(inExile)) return `only ${perm.id}`;
+  const own = (Object.entries(perm) as [keyof Permanent, unknown][]).filter(([k, x]) => !NO_TRAIT.has(k) && x && !(Array.isArray(x) && x.length === 0)).sort(([a], [b]) => (a < b ? -1 : 1));
+  const about = [
+    ...(state.watched ?? []).filter((w) => w.ids.includes(perm.id)).map((w) => [w.ev, w.text]),
+    ...(state.delayed ?? []).filter((d) => d.subject === perm.id || d.targets.includes(perm.id) || d.mem?.includes(perm.id)).map((d) => [d.at, d.effects]),
+  ];
+  if (!own.length && !about.length) return undefined;
+  // Which spell caused a change, and when, makes no difference.
+  return shortHash(JSON.stringify([own, about], (k, x: unknown) => (k === 'stamp' || k === 'sourceId' ? undefined : x)));
+}
+
 const shown = new WeakMap<CardDef, CardDef>();
 /** A changed definition under an id of its own, so clients can tell it from the printed card. */
 function shownDef(state: GameState, id: string): CardDef {
@@ -145,9 +176,7 @@ function shownDef(state: GameState, id: string): CardDef {
     const text = JSON.stringify(def);
     if (text === JSON.stringify(base)) out = base;
     else {
-      let h = 0;
-      for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) >>> 0;
-      out = { ...def, id: `${def.id}^${h.toString(36)}`, art: def.art ?? def.id };
+      out = { ...def, id: `${def.id}^${shortHash(text)}`, art: def.art ?? def.id };
     }
     shown.set(def, out);
   }
@@ -207,6 +236,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
         const def = shownDef(state, perm.id);
         visibleDefs.add(def.id);
         if (!state.cardDefs[def.id]) changed[def.id] = def;
+        const traits = traitsOf(state, perm);
         return {
           id: perm.id, cardId: def.id, owner: perm.owner, controller: perm.controller,
           tapped: perm.tapped, summoningSick: perm.summoningSick, enteredTurn: perm.enteredTurn,
@@ -220,6 +250,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
           ...(perm.saddled === state.turn ? { saddled: true } : {}), ...(perm.bearer ? { bearer: true } : {}),
           ...(perm.chosen ? { chosen: Object.entries(perm.chosen).map(([c, v]) => describeChosen(c, v!)) } : {}),
           ...(perm.faceDown ? { faceDown: true } : {}), ...(perm.faceDown && perm.trueCard && viewer && seesFace(state, viewer, perm) ? { trueCard: perm.trueCard } : {}),
+          ...(traits ? { traits } : {}),
         };
       }),
       ...(ps.emblems?.length ? { emblems: ps.emblems.map((x) => ({ id: x.id, cardId: state.cardOf[x.id] ?? '', text: defOf(state, x.id).oracleText })) } : {}),

@@ -191,7 +191,7 @@ Auto-resolution: a discard with no cards in hand, a scry with an empty library, 
 
 `getPlayerView(state, viewer)` returns `{ viewer, phase, turn, turnLimit, activePlayer, firstPlayer, priority, step, stack, combat, players, pending, winner, endReason, defs, lifeTotals }`.
 
-- Each `PlayerSideView`: `life`, `hand?` (only the viewer's own hand), `handCount`, `libraryCount`, `graveyard`, `exile`, `battlefield` (with effective `power`/`toughness`, `keywords`, `canAttack`, `canBlock`, tapped/damage/counters/attachment state), `landsPlayedThisTurn`, `mulligans`, and when present `mana`, `poison`, `energy`, `monarch` and `playable` (exiled cards that may be played).
+- Each `PlayerSideView`: `life`, `hand?` (only the viewer's own hand), `handCount`, `libraryCount`, `graveyard`, `exile`, `battlefield` (with effective `power`/`toughness`, `keywords`, `canAttack`, `canBlock`, tapped/damage/counters/attachment state, and `traits`: present when something else sets the permanent apart, such as a regeneration shield, an ability already used this turn or a card it holds in exile; otherwise equal permanents with the same `traits` are interchangeable), `landsPlayedThisTurn`, `mulligans`, and when present `mana`, `poison`, `energy`, `monarch` and `playable` (exiled cards that may be played).
 - `stack`: visible spells/abilities with controller, card id, name and targets.
 - `combat`: `attackers`, `blocks`, `blocksDeclared`, `damageDone`, and while blockers are being declared `canBlock` (blocker id → attackers it may block).
 - `pending`: the `ChoiceView` without `resume`. If the pending choice is for the opponent and its zone is hidden (`hand` or `library`), `candidates` are omitted.
