@@ -5,13 +5,15 @@ import type { ServerMessage } from '@magic-tcg/protocol';
 import { STEP_LABELS, cardName, cardImageUrl, getDef } from '../cards';
 import { actionsFor, matching, nextTargets, waysOf, wayLabel, type CardAction } from '../choices';
 import { act, update, type AppState } from '../store';
+import { compassFor, tipFor, type Compass, type Picks } from '../turn';
 import { CardBack, ManaCost, MiniCard, OtherParts } from './CardView';
 import { Modal } from './Modal';
 import { ChoicePrompt, EndSummary, SetupPanel } from './Prompts';
+import { Band, StackView } from './game/Band';
 import { BattlefieldCard } from './game/BattlefieldCard';
 import { PermanentPanel } from './game/PermanentPanel';
 import { PlayerBar } from './game/PlayerBar';
-import { SidePanel } from './game/SidePanel';
+import { LogWindow, SidePanel } from './game/SidePanel';
 import { CardMenu, WaitingCard, WideBoard, useDismiss, useWide } from './game/WideBoard';
 import { asideLabel, targetName } from './game/names';
 
@@ -43,6 +45,8 @@ export function Game({ s }: { s: AppState }) {
   const [confirmConcede, setConfirmConcede] = useState(false);
   const [choiceHidden, setChoiceHidden] = useState(false);
   const [sideOpen, setSideOpen] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
+  const [splitOpen, setSplitOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
   // Phones, small windows and the Android app keep the stacked board.
   const wide = useWide() && !s.native;
@@ -65,6 +69,7 @@ export function Game({ s }: { s: AppState }) {
     }
     setSelectedAttackers(canDeclareAttackers ? mine.battlefield.filter((p) => p.canAttack && p.keywords.includes('mustAttack')).map((p) => p.id) : []);
     setAttackTargets({});
+    setSplitOpen(false);
     setSelBlocker(null);
     setBlocks({});
   }, [game.seq]);
@@ -237,13 +242,16 @@ export function Game({ s }: { s: AppState }) {
     pickTarget(p);
   };
 
+  /** What to click while the wide board asks for a target. */
+  const aimText = (() => {
+    if (!aiming || !sel) return undefined;
+    const what = [...(targetIds.size ? ['a highlighted card'] : []), ...(targetPlayerIds.size ? [targetIds.size ? 'life total' : "a player's life total"] : [])].join(' or ');
+    const chosen = sel.picked.length ? ` Chosen: ${sel.picked.map((t) => targetName(v, me, opp, names, t)).join(', ')}.` : '';
+    const card = [...(mine.hand ?? []), ...mine.graveyard, ...mine.exile].find((c) => c.instanceId === sel.id)?.cardId ?? selOnField?.cardId;
+    return `${getDef(card, v.defs)?.name ?? 'Choose a target'}: click ${what}.${chosen}`;
+  })();
+
   const status = (() => {
-    if (aiming && sel) {
-      const what = [...(targetIds.size ? ['a highlighted card'] : []), ...(targetPlayerIds.size ? [targetIds.size ? 'life total' : "a player's life total"] : [])].join(' or ');
-      const chosen = sel.picked.length ? ` Chosen: ${sel.picked.map((t) => targetName(v, me, opp, names, t)).join(', ')}.` : '';
-      const card = [...(mine.hand ?? []), ...mine.graveyard, ...mine.exile].find((c) => c.instanceId === sel.id)?.cardId ?? selOnField?.cardId;
-      return `${getDef(card, v.defs)?.name ?? 'Choose a target'}: click ${what}.${chosen}`;
-    }
     if (v.phase === 'setup') {
       if (pending) return pending.player === me ? `Your choice: ${pending.prompt}` : `Waiting for ${meta.opponentName} to choose…`;
       return mine.hand ? (legal.some((a) => a.type === 'keepHand') ? 'Choose your opening hand: keep or mulligan' : 'Hand kept — waiting for your opponent…') : '';
@@ -280,6 +288,11 @@ export function Game({ s }: { s: AppState }) {
   const confirmBlocksNow = () => {
     picking.current = '';
     act({ type: 'declareBlockers', blocks });
+  };
+
+  const concede = () => {
+    if (!confirmConcede) { setConfirmConcede(true); setTimeout(() => setConfirmConcede(false), 3500); }
+    else act({ type: 'concede' });
   };
 
   const awaySecs = s.opponentAway ? Math.max(0, Math.round((s.opponentAway.until - now) / 1000)) : null;
@@ -395,83 +408,69 @@ export function Game({ s }: { s: AppState }) {
     <div class="status-bar" role="status" aria-live="polite">
       <span class={`status-text ${myPriority || (myChoice && !choiceHidden) || inSetup ? 'go' : 'wait'}`}>{status}</span>
       <span class="status-actions">
-        {aiming && sel ? (
+        <button type="button" class="ghost only-narrow" onClick={() => setSideOpen(!sideOpen)} aria-expanded={sideOpen}>
+          Log &amp; chat{s.unreadChat > 0 ? ` (${s.unreadChat})` : ''}
+        </button>
+        {myChoice && choiceHidden && <button type="button" class="primary" onClick={() => setChoiceHidden(false)}>Make your choice</button>}
+        {canDeclareAttackers && (
           <>
-            {(sel.picked.length > 0 || ways.length > 1 || selOnField) && <button type="button" class="ghost" onClick={goBack}>Back</button>}
-            <button type="button" onClick={() => setSel(null)}>Cancel</button>
+            <button type="button" class="ghost" onClick={() => selectedAttackers.length ? setSelectedAttackers([]) : undefined} disabled={selectedAttackers.length === 0}>Clear</button>
+            <button type="button" class="primary" disabled={selectedAttackers.length === 0 || s.busy} onClick={declareAttackersNow}>Attack with {selectedAttackers.length || ''}</button>
+            <button type="button" onClick={() => act({ type: 'pass' })} disabled={s.busy}>Skip combat</button>
           </>
-        ) : (
+        )}
+        {canDeclareBlockers && (
           <>
-            <button type="button" class="ghost only-narrow" onClick={() => setSideOpen(!sideOpen)} aria-expanded={sideOpen}>
-              Log &amp; chat{s.unreadChat > 0 ? ` (${s.unreadChat})` : ''}
-            </button>
-            {myChoice && choiceHidden && <button type="button" class="primary" onClick={() => setChoiceHidden(false)}>Make your choice</button>}
-            {canDeclareAttackers && (
-              <>
-                <button type="button" class="ghost" onClick={() => selectedAttackers.length ? setSelectedAttackers([]) : undefined} disabled={selectedAttackers.length === 0}>Clear</button>
-                <button type="button" class="primary" disabled={selectedAttackers.length === 0 || s.busy} onClick={declareAttackersNow}>Attack with {selectedAttackers.length || ''}</button>
-                <button type="button" onClick={() => act({ type: 'pass' })} disabled={s.busy}>Skip combat</button>
-              </>
-            )}
-            {canDeclareBlockers && (
-              <>
-                <button type="button" class="ghost" onClick={() => { setBlocks({}); setSelBlocker(null); }} disabled={selectedBlockPairs.length === 0 && !selBlocker}>Clear</button>
-                <button type="button" class="primary" disabled={selectedBlockPairs.length === 0 || !menaceOk || s.busy} onClick={confirmBlocksNow} title={!menaceOk ? 'A creature with menace must be blocked by two or more creatures' : undefined}>Confirm blocks ({selectedBlockPairs.length})</button>
-                {mustBlock
-                  ? <button type="button" onClick={() => { setBlocks(mustBlock); setSelBlocker(null); }} disabled={s.busy} title="A creature has to block, or has to be blocked">Fill in required blocks</button>
-                  : <button type="button" onClick={() => act({ type: 'pass' })} disabled={s.busy}>No blocks</button>}
-              </>
-            )}
-            {!canDeclareAttackers && !canDeclareBlockers && v.phase === 'play' && v.priority === me && passAction && (
-              <button type="button" class="primary" disabled={s.busy} onClick={() => act({ type: 'pass' })} title={v.step === 'main1' || v.step === 'main2' ? 'Pass priority; if nothing else happens the phase ends' : 'Pass priority'}>
-                {passLabel}
-              </button>
-            )}
-            {v.phase !== 'ended' && (
-              <button type="button" class={confirmConcede ? 'danger' : 'ghost'} onClick={() => {
-                if (!confirmConcede) { setConfirmConcede(true); setTimeout(() => setConfirmConcede(false), 3500); }
-                else act({ type: 'concede' });
-              }}>{confirmConcede ? 'Really concede?' : 'Concede'}</button>
-            )}
+            <button type="button" class="ghost" onClick={() => { setBlocks({}); setSelBlocker(null); }} disabled={selectedBlockPairs.length === 0 && !selBlocker}>Clear</button>
+            <button type="button" class="primary" disabled={selectedBlockPairs.length === 0 || !menaceOk || s.busy} onClick={confirmBlocksNow} title={!menaceOk ? 'A creature with menace must be blocked by two or more creatures' : undefined}>Confirm blocks ({selectedBlockPairs.length})</button>
+            {mustBlock
+              ? <button type="button" onClick={() => { setBlocks(mustBlock); setSelBlocker(null); }} disabled={s.busy} title="A creature has to block, or has to be blocked">Fill in required blocks</button>
+              : <button type="button" onClick={() => act({ type: 'pass' })} disabled={s.busy}>No blocks</button>}
           </>
+        )}
+        {!canDeclareAttackers && !canDeclareBlockers && v.phase === 'play' && v.priority === me && passAction && (
+          <button type="button" class="primary" disabled={s.busy} onClick={() => act({ type: 'pass' })} title={v.step === 'main1' || v.step === 'main2' ? 'Pass priority; if nothing else happens the phase ends' : 'Pass priority'}>
+            {passLabel}
+          </button>
+        )}
+        {v.phase !== 'ended' && (
+          <button type="button" class={confirmConcede ? 'danger' : 'ghost'} onClick={concede}>{confirmConcede ? 'Really concede?' : 'Concede'}</button>
         )}
       </span>
     </div>
   );
-  const planners = (
-    <>
-      {canDeclareAttackers && theirWalkers.length > 0 && selectedAttackers.length > 0 && (
-        <div class="block-planner" role="group" aria-label="What each creature attacks">
-          <span class="muted small">Choose what each creature attacks:</span>
-          {selectedAttackers.map((id) => (
-            <label class="block-pair attack-pair" key={id}>
-              {permLabel(id)} →
-              <select value={attackTargets[id] ?? opp} onChange={(e) => { const at = (e.currentTarget as HTMLSelectElement).value; setAttackTargets((cur) => ({ ...cur, [id]: at })); }}>
-                <option value={opp}>{meta.opponentName}</option>
-                {theirWalkers.map((w) => <option key={w.id} value={w.id}>{permLabel(w.id)} (loyalty {w.loyalty})</option>)}
-              </select>
-            </label>
-          ))}
-        </div>
-      )}
-
-      {(canDeclareBlockers && (selectedBlockPairs.length > 0 || selBlocker)) && (
-        <div class="block-planner">
-          {selBlocker && <span class="muted small">Selected blocker: <b>{getDef(mine.battlefield.find((b) => b.id === selBlocker)?.cardId ?? '', v.defs)?.name}</b> — click an attacker</span>}
-          {selectedBlockPairs.map(([b, a]) => {
-            const bd = mine.battlefield.find((x) => x.id === b.split('+')[0]);
-            const ad = theirs.battlefield.find((x) => x.id === a);
-            return (
-              <span class="block-pair" key={b}>
-                {getDef(bd?.cardId ?? '', v.defs)?.name ?? 'Blocker'} → {getDef(ad?.cardId ?? '', v.defs)?.name ?? 'Attacker'}
-                <button type="button" class="icon-btn" onClick={() => setBlocks((cur) => { const n = { ...cur }; delete n[b]; const id = b.split('+')[0]!; const more = Object.keys(n).find((k) => k.startsWith(`${id}+`)); if (b === id && more) { n[id] = n[more]!; delete n[more]; } return n; })} aria-label="Remove block">×</button>
-              </span>
-            );
-          })}
-          {!menaceOk && <span class="warn-text small">Menace: a menacing attacker needs two blockers (or none).</span>}
-        </div>
-      )}
-    </>
+  /** With a planeswalker to attack, each attacker can be sent at it or at the player. */
+  const splitAttack = canDeclareAttackers && theirWalkers.length > 0 && selectedAttackers.length > 0;
+  const attackRows = selectedAttackers.map((id) => (
+    <label class="block-pair attack-pair" key={id}>
+      {permLabel(id)} →
+      <select value={attackTargets[id] ?? opp} onChange={(e) => { const at = (e.currentTarget as HTMLSelectElement).value; setAttackTargets((cur) => ({ ...cur, [id]: at })); }}>
+        <option value={opp}>{meta.opponentName}</option>
+        {theirWalkers.map((w) => <option key={w.id} value={w.id}>{permLabel(w.id)} (loyalty {w.loyalty})</option>)}
+      </select>
+    </label>
+  ));
+  const attackPlanner = splitAttack && (
+    <div class="block-planner" role="group" aria-label="What each creature attacks">
+      <span class="muted small">Choose what each creature attacks:</span>
+      {attackRows}
+    </div>
+  );
+  const blockPlanner = (canDeclareBlockers && (selectedBlockPairs.length > 0 || selBlocker)) && (
+    <div class="block-planner">
+      {selBlocker && <span class="muted small">Selected blocker: <b>{getDef(mine.battlefield.find((b) => b.id === selBlocker)?.cardId ?? '', v.defs)?.name}</b> — click an attacker</span>}
+      {selectedBlockPairs.map(([b, a]) => {
+        const bd = mine.battlefield.find((x) => x.id === b.split('+')[0]);
+        const ad = theirs.battlefield.find((x) => x.id === a);
+        return (
+          <span class="block-pair" key={b}>
+            {getDef(bd?.cardId ?? '', v.defs)?.name ?? 'Blocker'} → {getDef(ad?.cardId ?? '', v.defs)?.name ?? 'Attacker'}
+            <button type="button" class="icon-btn" onClick={() => setBlocks((cur) => { const n = { ...cur }; delete n[b]; const id = b.split('+')[0]!; const more = Object.keys(n).find((k) => k.startsWith(`${id}+`)); if (b === id && more) { n[id] = n[more]!; delete n[more]; } return n; })} aria-label="Remove block">×</button>
+          </span>
+        );
+      })}
+      {!menaceOk && <span class="warn-text small">Menace: a menacing attacker needs two blockers (or none).</span>}
+    </div>
   );
   const handCard = (c: CardRef) => {
     const acts = cardActions(c.instanceId);
@@ -525,6 +524,25 @@ export function Game({ s }: { s: AppState }) {
   ) : null;
   const banner = s.banner && <div class="turn-banner" key={s.banner.id}>{s.banner.text}</div>;
 
+  // The band of the wide board.
+  const picks: Picks = {
+    aiming: aimText, choiceHidden, manaReady: legal.some((a) => a.type === 'untapMana'), canPlayLand: legal.some((a) => a.type === 'playLand'),
+    ...(canDeclareAttackers ? { attackers: selectedAttackers.length } : {}),
+    ...(canDeclareBlockers ? { blocks: { pairs: selectedBlockPairs.length, blocker: !!selBlocker, allowed: menaceOk, required: !!mustBlock } } : {}),
+  };
+  const pressCompass = (does: NonNullable<Compass['does']>) => {
+    if (does === 'pass') act({ type: 'pass' });
+    else if (does === 'attack') declareAttackersNow();
+    else if (does === 'block') confirmBlocksNow();
+    else if (does === 'openChoice') setChoiceHidden(false);
+    else if (mustBlock) { setBlocks(mustBlock); setSelBlocker(null); }
+  };
+  /** Who attacks and blocks is listed next to the stack for now. */
+  const attackShown = !!combat?.attackers.length || splitAttack;
+  const attackSummary = [{ id: opp as string, name: meta.opponentName }, ...theirWalkers.map((w) => ({ id: w.id, name: permLabel(w.id) }))]
+    .map((x) => ({ ...x, count: selectedAttackers.filter((id) => (attackTargets[id] ?? opp) === x.id).length }))
+    .filter((x) => x.count > 0).map((x) => (x.count === selectedAttackers.length ? x.name : `${x.name} (${x.count})`)).join(', ');
+
   const wideBoard = wide && (
     <WideBoard
       mine={mine} theirs={theirs} me={me} opp={opp} names={names} turn={v.turn} active={v.phase === 'play' ? v.activePlayer : null} defs={v.defs}
@@ -540,12 +558,33 @@ export function Game({ s }: { s: AppState }) {
         ...fromPiles.filter((c) => !mine.aside?.[c.instanceId] && (c.from !== 'Top of library' || cardActions(c.instanceId).length > 0)).map((c) => ({ id: c.instanceId, node: pileCard(c), fromPile: true })),
       ]}
     >
-      <section class="band">
-        <div class="band-turn">{turnInfo}{isActive && v.phase === 'play' && <div class="muted small" title="Lands played this turn">Lands played: {mine.landsPlayedThisTurn}</div>}</div>
-        <div class="band-middle">{stackZone}{combat && combat.attackers.length > 0 && !(canDeclareBlockers && (selBlocker || selectedBlockPairs.length > 0)) && combatZone}{planners}</div>
-        {statusBar}
-      </section>
+      <Band
+        v={v} me={me} opponent={meta.opponentName} tip={tipFor(v, me, meta.opponentName, picks)} compass={compassFor(v, me, meta.opponentName, picks)} busy={s.busy}
+        unread={s.unreadChat} confirmConcede={confirmConcede} onPress={pressCompass} onLog={() => setLogOpen(true)} onConcede={concede}
+        left={<>
+          {(v.stack.length > 0 || !attackShown) && <StackView v={v} me={me} names={names} defs={v.defs} />}
+          {attackShown && !(canDeclareBlockers && (selBlocker || selectedBlockPairs.length > 0)) && combat && combat.attackers.length > 0 && combatZone}
+          {blockPlanner}
+          {splitAttack && <button type="button" class="attack-split" onClick={() => setSplitOpen(true)} title="Choose what each creature attacks">Attacking {attackSummary}</button>}
+        </>}
+        extra={aiming && sel ? (
+          <>
+            {(sel.picked.length > 0 || ways.length > 1 || selOnField) && <button type="button" class="ghost" onClick={goBack}>Back</button>}
+            <button type="button" onClick={() => setSel(null)}>Cancel</button>
+          </>
+        ) : (
+          <>
+            {canDeclareAttackers && selectedAttackers.length > 0 && <button type="button" onClick={() => setSelectedAttackers([])}>Clear</button>}
+            {canDeclareBlockers && (selectedBlockPairs.length > 0 || selBlocker) && <button type="button" onClick={() => { setBlocks({}); setSelBlocker(null); }}>Clear</button>}
+          </>
+        )}
+      />
       {menu && sel && <CardMenu cardId={sel.id}>{menu}</CardMenu>}
+      {splitAttack && splitOpen && (
+        <Modal title="What each creature attacks" onClose={() => setSplitOpen(false)} footer={<button type="button" class="primary" onClick={() => setSplitOpen(false)}>Done</button>}>
+          <div class="split-rows">{attackRows}</div>
+        </Modal>
+      )}
       {banner}
     </WideBoard>
   );
@@ -574,7 +613,8 @@ export function Game({ s }: { s: AppState }) {
       />
 
       {statusBar}
-      {planners}
+      {attackPlanner}
+      {blockPlanner}
 
       <div class="hand" aria-label="Your hand">
         <span class="hand-label">Your hand <b>{mine.handCount}</b></span>
@@ -592,7 +632,7 @@ export function Game({ s }: { s: AppState }) {
     <div class={`game ${myPriority ? 'my-turn' : ''} ${wide ? 'wide' : ''}`}>
       {wide ? wideBoard : stackedBoard}
 
-      <SidePanel s={s} open={sideOpen} onClose={() => setSideOpen(false)} />
+      {wide ? logOpen && <LogWindow s={s} onClose={() => setLogOpen(false)} /> : <SidePanel s={s} open={sideOpen} onClose={() => setSideOpen(false)} />}
 
       {inSetup && !pending && <div class="overlay-center"><SetupPanel view={v} me={me} legal={legal} busy={s.busy} opponentName={meta.opponentName} /></div>}
       {inSetup && pending && !myChoice && <div class="overlay-center"><div class="setup-wait panel"><h2>Waiting for {meta.opponentName}…</h2><p class="muted">{pending.player === opp ? 'They are putting cards on the bottom of their library.' : ''}</p><div class="spinner" aria-hidden="true" /></div></div>}

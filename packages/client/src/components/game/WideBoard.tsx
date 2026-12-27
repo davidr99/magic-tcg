@@ -31,7 +31,8 @@ function useSize<T extends HTMLElement>() {
 
 /** Is there room for the wide board? Phones and small windows keep the stacked one. */
 export function useWide(): boolean {
-  const query = '(min-width: 941px) and (min-height: 600px)';
+  // Lower than this and the cards get too small to recognise. With a mouse, narrower windows work too.
+  const query = '(min-width: 760px) and (min-height: 600px) and (hover: hover), (min-width: 941px) and (min-height: 600px)';
   const [wide, setWide] = useState(() => matchMedia(query).matches);
   useLayoutEffect(() => {
     const m = matchMedia(query);

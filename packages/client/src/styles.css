@@ -418,7 +418,9 @@ select { padding: 8px 10px; }
 .only-narrow { display: none; }
 
 /* ---------------------------------------------------------------- the wide board: zones, corners and a fanned hand */
-.game.wide { grid-template-rows: minmax(0, 1fr); }
+.game.wide { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.game.wide .overlay-center { inset: 0; }
+.game.wide ~ .inspector.floating:not(.beside-card) { right: 12px; }
 .wide-board { --mine: clamp(92px, 14vh, 170px); --theirs: clamp(74px, 11vh, 134px); display: grid; grid-template-rows: var(--theirs) minmax(0, 1fr) auto minmax(0, 1fr) var(--mine); gap: 0; padding: 0; overflow: hidden; }
 .edge { position: relative; display: flex; justify-content: space-between; min-width: 0; }
 .edge.mine { --e: var(--mine); z-index: 6; }
@@ -496,22 +498,79 @@ button.heap:hover .heap-card { border-color: var(--gold2); }
 .waiting .card.mini { border: 2px dashed #ffffffd0; opacity: 0.72; box-sizing: border-box; }
 .waiting .card.mini.playable, .waiting .card.mini.selected, .waiting .card.mini:hover { opacity: 1; }
 
-.band { display: grid; grid-template-columns: minmax(116px, auto) minmax(0, 1fr) minmax(300px, 1.1fr); gap: 16px; align-items: center; box-sizing: border-box; height: clamp(88px, 11.5vh, 124px); padding: 4px 14px; background: linear-gradient(90deg, #100a2b, #1b1142, #100a2b); border-top: 1px solid #e8b44a66; border-bottom: 1px solid #e8b44a66; }
+/* The band: the stack, the turn tracker and the compass. */
+.band { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(270px, 1.05fr) minmax(0, 1fr); gap: 16px; align-items: center; box-sizing: border-box; height: clamp(84px, 11.5vh, 124px); padding: 4px 12px; background: #0d0924; border-block: 1px solid #e8b44a66; }
 .band > * { min-width: 0; max-height: 100%; }
-.band-turn { text-align: center; }
-.band-middle { display: flex; align-items: center; gap: 18px; overflow: auto; }
-.band .stack-zone { min-width: 0; }
-.band .stack-item { flex-direction: row; text-align: left; }
-.band .stack-item .stack-meta { display: flex; flex-direction: column; align-items: flex-start; max-width: 170px; font-size: 0.75rem; text-align: left; white-space: normal; }
-.band .stack-item:has(.stack-ability) { flex-direction: column; align-items: flex-start; }
-.band .stack-ability { max-width: 190px; font-size: 0.75rem; line-height: 1.2; padding: 3px 8px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.band .status-bar { flex-direction: column; flex-wrap: nowrap; align-items: flex-end; gap: 6px; padding: 0; background: none; border: 0; text-align: right; }
-.band .status-text { font-size: 0.92rem; line-height: 1.25; }
-.band .status-actions { justify-content: flex-end; }
+.band-left { display: flex; align-items: center; gap: 10px; height: 100%; }
+.band-items { flex: 1; min-width: 0; max-height: 100%; display: flex; align-items: safe center; gap: 14px; overflow: auto; }
+.band-tools { flex: none; display: grid; gap: 5px; }
+.band-tools button { position: relative; padding: 4px 10px; min-height: 32px; min-width: 80px; font-size: 14px; }
+.unread { position: absolute; right: -7px; top: -8px; background: #ef6a5a; color: #1c0b06; font-weight: 800; font-size: 13px; line-height: 19px; min-width: 19px; border-radius: 99px; text-align: center; }
+.band .stack-empty { font-size: 14px; font-style: normal; color: var(--muted); }
+.stack-view { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.stack-cards { flex: none; display: flex; --cw: clamp(44px, 6.6vh, 66px); }
+.stack-place { position: relative; width: var(--cw); }
+.stack-place .card.mini { --cw: inherit; width: 100%; }
+.stack-place + .stack-place { margin-left: calc(var(--cw) * -0.72); }
+.stack-place:nth-child(1) { z-index: 5; } .stack-place:nth-child(2) { z-index: 4; } .stack-place:nth-child(3) { z-index: 3; } .stack-place:nth-child(4) { z-index: 2; }
+.stack-place:first-child .card.mini { box-shadow: 0 0 0 2px #e8b44a88, 0 4px 12px #000a; border-color: var(--gold); }
+.stack-text { min-width: 0; display: grid; font-size: 14px; line-height: 1.25; }
+.stack-text b { color: var(--gold2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.stack-text em { font-style: normal; color: #ffd58a; }
+.band .combat-zone { min-width: 0; }
+.band .block-planner { flex: 1; min-width: 0; gap: 4px 8px; padding: 4px 6px; }
+.band .block-pair { flex-wrap: wrap; border-radius: 12px; }
+.attack-split { min-width: 0; font-size: 14px; line-height: 1.25; padding: 4px 10px; min-height: 32px; border-color: #ef5a4c; }
+.split-rows { display: grid; gap: 8px; justify-items: start; }
+.split-rows .block-pair { font-size: 15px; gap: 8px; padding: 4px 6px 4px 12px; }
+
+.tracker { text-align: center; }
+.turn-line { font: 700 clamp(17px, 2.4vh, 23px)/1.15 var(--display); color: #fff; display: flex; justify-content: center; white-space: pre; }
+.turn-whose { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.day-note { color: var(--muted); font-weight: 400; }
+.meter { display: flex; gap: 4px; margin: 5px 0 4px; }
+.meter div { display: flex; height: clamp(12px, 1.7vh, 17px); background: #2a1f55; overflow: hidden; border: 1px solid #6b59a8; }
+.meter div:first-child { border-radius: 99px 0 0 99px; }
+.meter div:last-child { border-radius: 0 99px 99px 0; }
+.meter span { flex: 1; border-left: 2px dotted #a596d8; transition: background 0.25s; }
+.meter span:first-child { border-left: 0; }
+.meter .done { background: var(--gold); }
+.meter .now { background: #ffe3a0; box-shadow: inset 0 0 0 2px #fff; }
+@media (max-width: 1000px) { .turn-line { font-size: 16px; letter-spacing: -0.01em; } .band { gap: 10px; } }
+.opps .meter .done { background: #c4574a; }
+.opps .meter .now { background: #ffb9a6; }
+.tip { font-size: 14px; line-height: 1.25; min-height: 2.5em; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tip.go { color: var(--gold2); font-weight: 600; }
+
+.band-right { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.band-extra { display: grid; gap: 5px; }
+.band-extra button { padding: 4px 12px; min-height: 32px; font-size: 14px; }
+.compass { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 2px; background: none; border: 0; box-shadow: none; text-align: right; font-weight: 400; }
+.compass:hover:not(:disabled) { background: none; }
+.compass[aria-disabled="true"] { cursor: default; }
+.compass[aria-disabled="true"]:active { transform: none; }
+.compass-text { min-width: 0; }
+.compass strong { display: block; font: 700 clamp(17px, 2.3vh, 21px)/1.1 var(--display); color: var(--gold2); }
+.compass small { display: block; font-size: 13px; line-height: 1.25; color: var(--muted); }
+.compass[aria-disabled="true"] strong { color: var(--muted); }
+.dial { flex: none; box-sizing: border-box; width: clamp(60px, 8.6vh, 84px); aspect-ratio: 1; border-radius: 50%; border: 3px solid #6b59a8; background: #1d1440; position: relative; overflow: hidden; transition: border-color 0.2s, box-shadow 0.2s; }
+.dial svg { position: absolute; inset: 0; width: 100%; height: 100%; transition: transform 0.35s; }
+.dial::before, .dial::after { content: ''; position: absolute; left: 50%; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: var(--muted); }
+.dial::before { top: 3px; }
+.dial::after { bottom: 3px; }
+.compass.opponent .dial svg { transform: rotate(180deg); }
+.compass.nobody .dial svg { transform: rotate(90deg); opacity: 0.4; }
+.compass.me .dial { border-color: var(--gold); box-shadow: 0 0 16px #e8b44a88; }
+.compass:hover:not([aria-disabled="true"]) .dial { background: #3a2a78; box-shadow: 0 0 24px #e8b44acc; }
+
+.log-window { height: min(640px, 86vh); }
+.log-window .modal-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.log-window .log { font-size: 0.95rem; }
 
 .action-pop.beside-card { position: fixed; left: 0; top: 0; bottom: auto; transform: none; box-sizing: border-box; width: 300px; }
 .action-pop.beside-card > * { flex: none; }
 .inspector.floating.beside-card { right: auto; left: 0; top: 0; }
+@media (hover: hover) { .inspector.floating.beside-card { display: block; } }
 .inspector.beside-card .inspector-inner { flex-wrap: nowrap; }
 .inspector.beside-card .card.full { width: min(270px, 34vh); }
 .inspector.beside-card .inspector-extra { max-width: 230px; }
