@@ -47,6 +47,8 @@ export interface PermanentView {
   trueCard?: string;
   /** Stands for everything else that sets it apart, such as a regeneration shield. Otherwise equal permanents with the same traits are interchangeable. */
   traits?: string;
+  /** Cards in exile that go with it: exiled until it leaves, or "exiled with" it. Not those that wait there to be cast later (see `aside`). */
+  holds?: CardRef[];
 }
 
 export interface PlayerSideView {
@@ -187,6 +189,19 @@ function cardRef(state: GameState, id: string): CardRef {
   return { instanceId: id, cardId: state.cardOf[id] ?? '' };
 }
 
+/** A card in exile; one that lies face down is unknown to most. */
+function exiledRef(state: GameState, id: string, viewer: PlayerId | null): CardRef {
+  const owner: PlayerId = state.players.p1.exile.includes(id) ? 'p1' : 'p2';
+  const secret = (state.players[owner].aside?.[id]?.how === 'foretold' && viewer !== owner) || (state.veiled?.[id] && state.veiled[id] !== viewer) || (state.downExile?.[id] !== undefined && state.downExile[id] !== viewer);
+  return secret ? { instanceId: id, cardId: HIDDEN_CARD.id } : cardRef(state, id);
+}
+
+/** The cards in exile that go with a permanent. */
+function heldCards(state: GameState, perm: Permanent, viewer: PlayerId | null): CardRef[] {
+  const ids = new Set([...(perm.exiledUntilLeaves ?? []), ...(perm.handUntilLeaves ?? []), ...(state.linked?.[perm.id] ?? [])]);
+  return [...ids].filter((id) => (['p1', 'p2'] as const).some((p) => state.players[p].exile.includes(id) && !state.players[p].aside?.[id])).map((id) => exiledRef(state, id, viewer));
+}
+
 /** May `viewer` see the top card of this player's library? */
 function topVisible(state: GameState, p: PlayerId, viewer: PlayerId | null): boolean {
   if (state.players[p].library.length === 0) return false;
@@ -231,12 +246,13 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
       handCount: ps.hand.length,
       libraryCount: ps.library.length,
       graveyard: ps.graveyard.map((id) => cardRef(state, id)),
-      exile: ps.exile.map((id) => ((ps.aside?.[id]?.how === 'foretold' && viewer !== p) || (state.veiled?.[id] && state.veiled[id] !== viewer) || (state.downExile?.[id] !== undefined && state.downExile[id] !== viewer) ? { instanceId: id, cardId: HIDDEN_CARD.id } : cardRef(state, id))),
+      exile: ps.exile.map((id) => exiledRef(state, id, viewer)),
       battlefield: ps.battlefield.map((perm) => {
         const def = shownDef(state, perm.id);
         visibleDefs.add(def.id);
         if (!state.cardDefs[def.id]) changed[def.id] = def;
         const traits = traitsOf(state, perm);
+        const holds = heldCards(state, perm, viewer);
         return {
           id: perm.id, cardId: def.id, owner: perm.owner, controller: perm.controller,
           tapped: perm.tapped, summoningSick: perm.summoningSick, enteredTurn: perm.enteredTurn,
@@ -250,7 +266,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
           ...(perm.saddled === state.turn ? { saddled: true } : {}), ...(perm.bearer ? { bearer: true } : {}),
           ...(perm.chosen ? { chosen: Object.entries(perm.chosen).map(([c, v]) => describeChosen(c, v!)) } : {}),
           ...(perm.faceDown ? { faceDown: true } : {}), ...(perm.faceDown && perm.trueCard && viewer && seesFace(state, viewer, perm) ? { trueCard: perm.trueCard } : {}),
-          ...(traits ? { traits } : {}),
+          ...(traits ? { traits } : {}), ...(holds.length ? { holds } : {}),
         };
       }),
       ...(ps.emblems?.length ? { emblems: ps.emblems.map((x) => ({ id: x.id, cardId: state.cardOf[x.id] ?? '', text: defOf(state, x.id).oracleText })) } : {}),

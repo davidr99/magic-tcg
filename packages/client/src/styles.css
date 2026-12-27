@@ -484,6 +484,12 @@ button.heap:hover .heap-card { border-color: var(--gold2); }
 .place .perm-land .pt-badge { display: block; }
 .tucked .tap-badge, .front .tap-badge { display: none; }
 .tucked:hover { z-index: 1; }
+/* Cards in exile, under the permanent that holds them. */
+.tucked.held { animation: fade 0.25s ease-out; }
+.tucked.held .card.mini { width: 100%; box-sizing: border-box; border: 2px dashed #e9c46a; }
+.tucked.held .card-img, .tucked.held .card-face { filter: brightness(0.72) saturate(0.75); }
+.tucked.held:hover .card-img, .tucked.held:hover .card-face { filter: none; }
+.held-more { position: absolute; z-index: 7; right: -4px; top: -5px; padding: 0 6px; border-radius: 9px; background: #2b2350; color: #ffe39a; border: 1px solid #e9c46a; font-weight: 800; font-size: 11px; line-height: 1.45; cursor: help; }
 /* A tapped card lies on its side, inside the same place. Only its turn is animated: the centre stays where it was. */
 .front .perm { height: calc(var(--cw) * 88 / 63); }
 .front .perm .card.mini { position: absolute; left: 50%; top: 50%; width: var(--cw); translate: -50% -50%; transition: transform 0.12s, box-shadow 0.12s, rotate 0.18s, scale 0.18s; }

@@ -24,9 +24,10 @@ export interface ArrowPicks {
   using?: { id: string; picked: readonly string[] };
 }
 
-/** Where something is shown: cards that are not on the board by the pile they are in. */
+/** Where something is shown: cards that are not on the board by the pile they are in, unless a permanent holds them. */
 function placeOf(v: PlayerView, id: string): string {
   if (v.stack.some((x) => x.id === id)) return `stack:${id}`;
+  if ([...v.players.p1.battlefield, ...v.players.p2.battlefield].some((p) => p.holds?.some((c) => c.instanceId === id))) return id;
   for (const p of ['p1', 'p2'] as const) {
     if (v.players[p].graveyard.some((c) => c.instanceId === id)) return `graveyard:${p}`;
     if (v.players[p].exile.some((c) => c.instanceId === id) && !v.players[p].aside?.[id]) return `exile:${p}`;

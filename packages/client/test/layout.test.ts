@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CardDef, PermanentView, PlayerSideView } from '@magic-tcg/engine';
 import { ALL_CARDS } from '@magic-tcg/cards';
-import { DEFAULT_LAYOUT, GAP, MANA_ROCK, PILE_WIDTH, SMALLEST, ZONES, arrange, beside, fitCards, fits, placeSize, planField, rowsHeight, type BoardItem, type BoardLayout, type InUse, type Zone } from '../src/layout.js';
+import { DEFAULT_LAYOUT, GAP, HELD_SHOWN, MANA_ROCK, PILE_WIDTH, SMALLEST, ZONES, arrange, beside, fitCards, fits, placeSize, planField, rowsHeight, tucksOf, type BoardItem, type BoardLayout, type InUse, type Zone } from '../src/layout.js';
 
 const byName = new Map(ALL_CARDS.map((c) => [c.name, c]));
 const defs = new Map(ALL_CARDS.map((c) => [c.id, c]));
@@ -35,6 +35,29 @@ describe('zones of the wide board', () => {
     expect(ids(a.left)).toEqual(['loose']);
     expect(b.top.map((x) => [x.cards[0]!.id, x.attached.map((p) => p.id)])).toEqual([['theirs', ['pacifism']]]);
     expect(ZONES.flatMap((z) => [...a[z], ...b[z]]).flatMap((x) => [...x.cards.map((p) => p.id), ...x.attached.map((p) => p.id)]).sort()).toEqual(all.map((p) => p.id).sort());
+  });
+
+  it('keeps cards in exile with the permanent that holds them, also when that is attached to another', () => {
+    const cards = (...names: string[]) => names.map((n) => ({ instanceId: `x ${n}`, cardId: byName.get(n)!.id }));
+    const s = side([
+      perm('priest', 'Banisher Priest', undefined, { holds: cards('Serra Angel') }), perm('other', 'Banisher Priest'), perm('third', 'Banisher Priest'),
+      perm('elf', 'Llanowar Elves'), perm('binder', 'Spellbinder', 'elf', { holds: cards('Shock') }),
+    ], { exile: [{ instanceId: 'x Serra Angel', cardId: byName.get('Serra Angel')!.id }] });
+    const z = arrange(s, s.battlefield, def);
+    expect(ids(z.top).sort()).toEqual(['elf', 'other+third', 'priest']);
+    const held = Object.fromEntries(z.top.filter((x) => x.held).map((x) => [x.id, x.held!.map((c) => c.instanceId)]));
+    expect(held).toEqual({ priest: ['x Serra Angel'], elf: ['x Shock'] });
+    // The same while it attacks.
+    const out = arrange(s, s.battlefield, def, DEFAULT_LAYOUT, { out: new Set(['priest']) });
+    expect(out.top.find((x) => x.id === 'priest')?.held).toHaveLength(1);
+  });
+
+  it('makes room for the first few held cards only', () => {
+    const item = (held: number, attached = 0): BoardItem => ({ id: 'x', cards: [], attached: Array.from({ length: attached }, (_, i) => perm(`a${i}`, 'Pacifism')), held: Array.from({ length: held }, (_, i) => ({ instanceId: `${i}`, cardId: 'x' })) });
+    expect([0, 1, 3, 9].map((n) => tucksOf(item(n)))).toEqual([0, 1, HELD_SHOWN, HELD_SHOWN]);
+    expect(tucksOf(item(9, 2))).toBe(HELD_SHOWN + 2);
+    expect(placeSize(item(1))).toEqual(placeSize(item(0, 1)));
+    expect(placeSize(item(40)).h).toBe(placeSize(item(3)).h);
   });
 
   it('shows an Aura on a player as a card of its own', () => {

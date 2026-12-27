@@ -28,6 +28,7 @@ export function PermanentPanel({ perm, defs, legal, v, busy, onClose, onInspect,
           {markLabels(perm).map((x) => <span key={x}><b>{x}</b></span>)}
           {perm.chosen && <span>Chosen: <b>{perm.chosen.join(', ')}</b></span>}
           <span>Status: <b>{perm.tapped ? 'Tapped' : 'Untapped'}</b>{perm.summoningSick && def?.cardTypes.includes('creature') ? ' · summoning sick' : ''}</span>
+          {perm.holds && <span>Holds in exile: <b>{perm.holds.map((c) => getDef(c.cardId, defs)?.name ?? 'a card').join(', ')}</b></span>}
           <span class="muted small">{def?.typeLine}</span>
           {perm.attachedTo && <span class="muted small">Attached to: {perm.attachedTo === 'p1' || perm.attachedTo === 'p2' ? v.players[perm.attachedTo] === v.players[perm.controller] ? 'the player who controls it' : 'the opponent of the player who controls it' : getDef(v.players.p1.battlefield.concat(v.players.p2.battlefield).find((x) => x.id === perm.attachedTo)?.cardId ?? '', defs)?.name ?? 'a permanent'}</span>}
         </div>

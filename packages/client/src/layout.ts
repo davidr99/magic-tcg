@@ -53,6 +53,8 @@ export interface BoardItem {
   /** Every permanent here, without what is attached. More than one, or none while all of them were sent to attack, makes it a pile. */
   cards: PermanentView[];
   attached: PermanentView[];
+  /** Cards in exile that go with these permanents, such as what a Banisher Priest exiled. */
+  held?: CardRef[];
   waiting?: CardRef;
   /** While attackers are picked: beside a pile is a place for those of its cards that will attack. */
   part?: 'pile' | 'sent';
@@ -72,7 +74,7 @@ const IDLE: InUse = { out: new Set() };
 /** Equal for permanents that are the same in every way that matters. Whatever the view may add later counts as a difference. */
 export function sameKey(p: PermanentView, creature: boolean): string {
   const { id, tapped, enteredTurn, attachments, summoningSick, canAttack, canBlock, ...rest } = p;
-  if (attachments.length || p.faceDown) return `only ${id}`;
+  if (attachments.length || p.faceDown || p.holds?.length) return `only ${id}`;
   const waits = creature && summoningSick && !p.keywords.includes('haste');
   const plain = (x: unknown): unknown => (Array.isArray(x) ? [...x].sort() : x && typeof x === 'object' ? Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1)) : x);
   return JSON.stringify([waits, ...Object.entries(rest).filter(([, x]) => x !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, plain(x)])]);
@@ -94,6 +96,12 @@ export function arrange(side: PlayerSideView, everyone: readonly PermanentView[]
     hosted.add(p.id);
     attached.set(host.id, [...(attached.get(host.id) ?? []), p]);
   }
+  /** One permanent with everything that stays with it. */
+  const alone = (perm: PermanentView): BoardItem => {
+    const on = attached.get(perm.id) ?? [];
+    const held = [perm, ...on].flatMap((p) => p.holds ?? []);
+    return { id: perm.id, cards: [perm], attached: on, ...(held.length ? { held } : {}) };
+  };
   const out: Record<Zone, { item: BoardItem; order: (number | string)[] }[]> = { left: [], top: [], bottom: [], right: [] };
   /** `at`: when it came, compared with the others. `aside`: how a card in exile waits. */
   const put = (item: BoardItem, card: CardDef | undefined, at: number[], aside?: string) => {
@@ -111,7 +119,7 @@ export function arrange(side: PlayerSideView, everyone: readonly PermanentView[]
     const card = def(group[0]!.perm.cardId);
     // Cards that left the pile stay next to it, and it keeps its place whichever of its cards is used.
     const place = (item: BoardItem, order: number, i = 0) => put(item, card, [group[0]!.i, order, i]);
-    for (const { perm, i } of group) if (use.out.has(perm.id)) place({ id: perm.id, cards: [perm], attached: attached.get(perm.id) ?? [] }, 99, i);
+    for (const { perm, i } of group) if (use.out.has(perm.id)) place(alone(perm), 99, i);
     const rest = group.map((x) => x.perm).filter((p) => !use.out.has(p.id));
     const tapped = rest.filter((p) => p.tapped);
     const ready = new Map<string, PermanentView[]>();
@@ -126,7 +134,7 @@ export function arrange(side: PlayerSideView, everyone: readonly PermanentView[]
       if (use.attackers && pile.length > 1 && pile[0]!.canAttack) {
         place({ id, cards: all.filter((p) => !use.attackers!.has(p.id)), attached: [], part: 'pile' }, 2 * n);
         place({ id: `${id} sent`, cards: pile.filter((p) => use.attackers!.has(p.id)), attached: [], part: 'sent' }, 2 * n + 1);
-      } else if (all.length === 1) place({ id: all[0]!.id, cards: all, attached: attached.get(all[0]!.id) ?? [] }, 2 * n);
+      } else if (all.length === 1) place(alone(all[0]!), 2 * n);
       else place({ id, cards: all, attached: [], part: 'pile' }, 2 * n);
     });
   }
@@ -154,10 +162,14 @@ export const GAP = 5;
 /** Below this many pixels a card is hard to recognise, so cards overlap instead. */
 export const SMALLEST = 56;
 
-/** How much of each attached card shows above the one in front of it. */
+/** No more held cards than this are drawn; a number stands for the rest. */
+export const HELD_SHOWN = 3;
+/** How many cards show above the front one. */
+export const tucksOf = (item: BoardItem): number => item.attached.length + Math.min(HELD_SHOWN, item.held?.length ?? 0);
+/** How much of each of them shows above the one in front of it. */
 export const attachedStep = (count: number) => Math.min(0.24, 0.9 / Math.max(1, count));
 export interface Size { w: number; h: number }
-export const placeSize = (item: BoardItem): Size => ({ w: item.part === 'pile' ? PILE_WIDTH : PLACE_WIDTH, h: CARD_HEIGHT + item.attached.length * attachedStep(item.attached.length) });
+export const placeSize = (item: BoardItem): Size => ({ w: item.part === 'pile' ? PILE_WIDTH : PLACE_WIDTH, h: CARD_HEIGHT + tucksOf(item) * attachedStep(tucksOf(item)) });
 
 export interface Fit {
   /** The width of a card in pixels. */

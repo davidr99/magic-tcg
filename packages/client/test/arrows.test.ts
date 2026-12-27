@@ -45,6 +45,12 @@ describe('which arrows there are', () => {
       .toEqual(['target stack:s1>graveyard:p2~', 'target stack:s1>exile:p2~', 'target stack:s1>later~', 'target stack:s2>stack:s1']);
   });
 
+  it('points at a card in exile under the permanent that holds it', () => {
+    const p1 = { ...side('a'), battlefield: [{ id: 'a', keywords: [], holds: [{ instanceId: 'gone', cardId: 'x' }] }] };
+    const players = { p1, p2: { ...side('x'), exile: [{ instanceId: 'gone' }, { instanceId: 'loose' }] } };
+    expect(show({ players, stack: [item('s1', { targets: ['gone', 'loose'] })] })).toEqual(['target stack:s1>gone', 'target stack:s1>exile:p2']);
+  });
+
   it('leaves out missing targets, itself and repetitions', () => {
     expect(show({ stack: [item('s1', { kind: 'ability', instanceId: 'a', targets: ['', 'a', 'x', 'x'] })] })).toEqual(['target a>x']);
     // The same ability twice: as strong as the one on top.

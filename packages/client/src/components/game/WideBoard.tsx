@@ -3,7 +3,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { CardDef, CardRef, PermanentView, PlayerId, PlayerSideView } from '@magic-tcg/engine';
 import { getDef } from '../../cards';
-import { GAP, ZONES, ZONE_NAMES, arrange, attachedStep, beside, placeSize, planField, type BoardItem, type BoardLayout, type InUse, type Zone } from '../../layout';
+import { GAP, HELD_SHOWN, ZONES, ZONE_NAMES, arrange, attachedStep, beside, placeSize, planField, tucksOf, type BoardItem, type BoardLayout, type InUse, type Zone } from '../../layout';
 import type { LayoutSettings } from '../../layout-settings';
 import { update } from '../../store';
 import { CardBack, MiniCard } from '../CardView';
@@ -124,12 +124,24 @@ function Field({ side, mine, layout, turn, everyone, defs, use, onAll, renderPer
     );
   };
   const place = (item: BoardItem, show: number, lastOfRow: boolean) => {
-    const n = item.attached.length;
+    const n = tucksOf(item);
+    const held = item.held ?? [];
+    const shown = held.slice(0, HELD_SHOWN);
+    const more = held.slice(HELD_SHOWN);
+    const up = (i: number) => ({ bottom: `calc(var(--cw) * ${attachedStep(n) * (n - i)})` });
+    const nameOf = (cardId: string) => getDef(cardId, defs)?.name ?? 'a card';
+    const holder = (id: string) => nameOf([...item.cards, ...item.attached].find((p) => p.holds?.some((c) => c.instanceId === id))?.cardId ?? '');
     const { w, h } = placeSize(item);
     return (
       <div key={item.id} data-ids={item.waiting ? item.id : item.cards.map((p) => p.id).join(' ')} class={`place ${n ? 'hosting' : ''} ${item.part ?? ''}`}
         style={{ width: `calc(var(--cw) * ${w})`, height: `calc(var(--cw) * ${h})`, marginRight: show < 1 && !lastOfRow ? `calc((var(--cw) * ${w} + ${GAP}px) * ${show - 1})` : undefined }}>
-        {item.attached.map((p, i) => <div key={p.id} class="tucked" style={{ bottom: `calc(var(--cw) * ${attachedStep(n) * (n - i)})` }}>{renderPermanent([p])}</div>)}
+        {shown.map((c, i) => (
+          <div key={c.instanceId} class="tucked held" style={up(i)} data-held={[c, ...(i ? [] : more)].map((x) => x.instanceId).join(' ')}>
+            <MiniCard cardId={c.cardId} extraDefs={defs} title={`${nameOf(c.cardId)}: in exile, held by ${holder(c.instanceId)}`} onClick={() => update({ inspect: { cardId: c.cardId, pinned: true } })} />
+            {i === 0 && more.length > 0 && <span class="held-more" title={`Also held in exile: ${more.map((x) => nameOf(x.cardId)).join(', ')}`}>+{more.length}</span>}
+          </div>
+        ))}
+        {item.attached.map((p, i) => <div key={p.id} class="tucked" style={up(shown.length + i)}>{renderPermanent([p])}</div>)}
         {inside(item)}
       </div>
     );

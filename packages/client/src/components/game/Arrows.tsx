@@ -8,6 +8,8 @@ interface Drawn extends Shape { key: string; look: string; split?: number }
 function findEnd(board: Element, id: string): Element | null {
   const x = CSS.escape(id);
   return board.querySelector(`[data-end="${x}"], [data-perm="${x}"], [data-card="${x}"] .card`)
+    // A card in exile, under the permanent that holds it.
+    ?? board.querySelector(`[data-held~="${x}"] .card`)
     // A card inside a pile is shown by the one in front.
     ?? board.querySelector(`.place[data-ids~="${x}"] .front .perm`)
     // The stack shows only its first few cards.
