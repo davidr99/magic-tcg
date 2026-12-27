@@ -78,9 +78,10 @@ function useInspect(cardId: string | undefined) {
     if (!getState().inspect?.pinned) update({ inspect: null });
   };
   return {
-    onMouseEnter: () => {
+    onMouseEnter: (e: MouseEvent) => {
       cancelHover();
-      hoverTimer.current = setTimeout(() => update({ inspect: { cardId } }), 420);
+      const el = e.currentTarget as HTMLElement;
+      hoverTimer.current = setTimeout(() => update({ inspect: { cardId, ...(el.closest('.wide-board') ? { at: el } : {}) } }), 420);
     },
     onMouseLeave: close,
     onMouseDown: close,

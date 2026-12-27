@@ -199,6 +199,7 @@ The client is responsive and touch-friendly:
 
 - **Phone portrait:** the board fits the viewport; the hand scrolls horizontally, battle controls stay visible, and **Log & chat** opens as a side drawer. Card details open as modals with internally scrolling bodies and pinned action buttons.
 - **Phone landscape:** a compact board layout keeps both battlefields, the status bar, the End turn button and the hand on screen without scrolling.
+- **Desktop:** in windows of at least 941 × 600 pixels the battle screen uses the wide board. Creatures are nearest the middle, lands below them, artifacts and enchantments on the left, planeswalkers and cards waiting in exile on the right. A zone opens when it is first used. Smaller windows, phones and the Android app keep the stacked board.
 - **Tablet/desktop:** the Deck Builder shows the deck panel beside the card pool; on narrow screens the deck panel stacks above it. Collection grids reflow from 7 columns to 4–5.
 - Long-press (or right-click) opens the full-size card inspector on touch devices, including inside Collection, Shop and Deck Builder.
 

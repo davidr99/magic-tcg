@@ -1,5 +1,5 @@
-import { render } from 'preact';
-import { useEffect } from 'preact/hooks';
+import { render, type ComponentChildren } from 'preact';
+import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import './styles.css';
 import { CURATED_IDS } from '@magic-tcg/cards';
 import { catalogueSetName, getCatalogueEntry, getDef, rarityLabel } from './cards';
@@ -9,6 +9,7 @@ import { Game } from './components/Game';
 import { Home } from './components/Home';
 import { Lobby } from './components/Lobby';
 import { Progression } from './components/Progression';
+import { beside } from './layout';
 import { Rules } from './components/Rules';
 
 function Toasts({ s }: { s: AppState }) {
@@ -17,6 +18,19 @@ function Toasts({ s }: { s: AppState }) {
       {s.toasts.map((t) => <div key={t.id} class={`toast ${t.kind}`}>{t.text}</div>)}
     </div>
   );
+}
+
+/** The large card shown while the pointer rests on a small one: next to it on the wide board, otherwise in the corner. */
+function FloatingCard({ at, children }: { at?: HTMLElement; children: ComponentChildren }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !at) return;
+    const place = beside(at.getBoundingClientRect(), el.offsetWidth, el.offsetHeight, window.innerWidth, window.innerHeight, !!at.closest('.fan'));
+    el.style.left = `${place.left}px`;
+    el.style.top = `${place.top}px`;
+  }, [at]);
+  return <div class={`inspector floating ${at ? 'beside-card' : ''}`} aria-hidden="true" ref={ref}>{children}</div>;
 }
 
 function Inspector({ s }: { s: AppState }) {
@@ -44,8 +58,8 @@ function Inspector({ s }: { s: AppState }) {
             {def.oracleText && <div class="inspector-rules">{def.oracleText}</div>}
             {def.power !== undefined && <div><b>{def.power}</b> / {def.toughness}</div>}
             <OtherParts def={def} extraDefs={defs} textClass="inspector-rules" />
-            {!def.isToken && <div>Owned: <b>{owned}</b></div>}
-            {def.isToken ? <div class="muted">Token creature</div> : <div class="good">Playable in decks</div>}
+            {!def.isToken && !ins.at && <div>Owned: <b>{owned}</b></div>}
+            {def.isToken ? <div class="muted">Token creature</div> : !ins.at && <div class="good">Playable in decks</div>}
           </>
         ) : cat ? (
           <>
@@ -71,7 +85,7 @@ function Inspector({ s }: { s: AppState }) {
       </div>
     );
   }
-  return <div class="inspector floating" aria-hidden="true">{body}</div>;
+  return <FloatingCard key={ins.cardId} at={ins.at}>{body}</FloatingCard>;
 }
 
 function ConnectionBanner({ s }: { s: AppState }) {

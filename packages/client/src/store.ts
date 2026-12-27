@@ -54,7 +54,8 @@ export interface AppState {
   busy: boolean;
   showRules: boolean;
   inviteCode: string | null;
-  inspect: { cardId: string; pinned?: boolean } | null;
+  /** The card being read; `at` is the card on the wide board that it opens next to. */
+  inspect: { cardId: string; pinned?: boolean; at?: HTMLElement } | null;
   profile: TrainerProfile;
   progressTab: ProgressTab | null;
   localGame: boolean;
