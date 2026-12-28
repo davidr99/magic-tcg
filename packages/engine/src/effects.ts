@@ -1228,7 +1228,7 @@ export function requestChoice(
   state: GameState, events: GameEvent[],
   opts: {
     player: PlayerId; kind: PendingChoice['kind']; purpose: string; prompt: string; zone?: PendingChoice['zone'];
-    candidates?: CardRef[]; min?: number; max?: number; options?: string[]; resume: PendingChoice['resume'];
+    candidates?: CardRef[]; min?: number; max?: number; options?: string[]; aims?: PendingChoice['aims']; resume: PendingChoice['resume'];
   },
 ): void {
   const id = `c${state.nextChoiceId++}`;
@@ -1236,7 +1236,7 @@ export function requestChoice(
     id, player: opts.player, kind: opts.kind, purpose: opts.purpose, prompt: opts.prompt,
     ...(opts.zone ? { zone: opts.zone } : {}), ...(opts.candidates ? { candidates: opts.candidates } : {}),
     ...(opts.min !== undefined ? { min: opts.min } : {}), ...(opts.max !== undefined ? { max: opts.max } : {}),
-    ...(opts.options ? { options: opts.options } : {}), resume: opts.resume,
+    ...(opts.options ? { options: opts.options } : {}), ...(opts.aims ? { aims: opts.aims } : {}), resume: opts.resume,
   };
   state.pending = pending;
   emit(events, { type: 'choiceRequested', player: opts.player, choiceId: id, purpose: opts.purpose });

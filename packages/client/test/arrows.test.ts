@@ -1,7 +1,7 @@
 // The arrows of the wide board: which ones there are, and their shape.
 import { describe, expect, it } from 'vitest';
 import type { PlayerView } from '@magic-tcg/engine';
-import { arrowShape, arrowsFor, bundle, type Arrow, type ArrowPicks, type Box } from '../src/arrows.js';
+import { arrowShape, arrowsFor, bundle, startOf, type Arrow, type ArrowPicks, type Box } from '../src/arrows.js';
 
 const side = (...ids: string[]) => ({ battlefield: ids.map((id) => ({ id, keywords: id.startsWith('big') ? ['trample'] : [] })), graveyard: [] as { instanceId: string }[], exile: [] as { instanceId: string }[] });
 const view = (more: Record<string, unknown> = {}) => ({
@@ -11,6 +11,13 @@ const view = (more: Record<string, unknown> = {}) => ({
 const show = (more: Record<string, unknown>, picks: ArrowPicks = {}) => arrowsFor(view(more), picks).map((x) => `${x.kind} ${x.from}>${x.to}${x.draft ? '?' : ''}${x.faint ? '~' : ''}`);
 const combat = (more: Record<string, unknown> = {}) => ({ attackers: ['a', 'b'], blocks: {}, blocksDeclared: false, damageDone: false, ...more });
 const item = (id: string, more: Record<string, unknown> = {}) => ({ id, kind: 'spell', instanceId: `c${id}`, targets: [], ...more });
+
+describe('where something is that needs a target', () => {
+  it('is the permanent, its place on the stack, or the pile it lies in', () => {
+    const v = view({ stack: [item('s1'), item('s2', { kind: 'ability', instanceId: 'a' })] });
+    expect(['a', 'cs1', 's1', 's2', 'dead', 'gone'].map((id) => startOf(v, id))).toEqual(['a', 'stack:s1', 'stack:s1', 'stack:s2', 'graveyard:p2', 'exile:p2']);
+  });
+});
 
 describe('which arrows there are', () => {
   it('shows attackers while they are picked, each at the player or at what it was sent to', () => {

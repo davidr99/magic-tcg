@@ -66,7 +66,7 @@ const mayAct = (v: PlayerView, me: PlayerId) => v.phase === 'play' && !v.pending
 /** The line under the meter: what to do now, or what this step is for. */
 export function tipFor(v: PlayerView, me: PlayerId, opponent: string, picks: Picks): Tip {
   if (v.phase === 'ended') return { text: '', go: false };
-  if (v.pending) return v.pending.player === me ? { text: v.pending.prompt, go: true } : { text: `${opponent} is choosing.`, go: false };
+  if (v.pending) return v.pending.player === me ? { text: picks.aiming ?? v.pending.prompt, go: true } : { text: `${opponent} is choosing.`, go: false };
   if (v.phase === 'setup') return { text: 'Both players choose their opening hand.', go: false };
   if (picks.aiming) return { text: picks.aiming, go: true };
   const go = mayAct(v, me);
@@ -105,6 +105,7 @@ export function compassFor(v: PlayerView, me: PlayerId, opponent: string, picks:
   if (v.phase === 'ended') return { label: 'Game over', detail: '', toward: 'nobody' };
   if (v.pending) {
     if (v.pending.player !== me) return { label: 'Waiting', detail: `${opponent} is choosing`, toward: 'opponent' };
+    if (picks.choiceHidden && picks.aiming) return { label: 'Pick a target', detail: 'Or open the list', does: 'openChoice', toward: 'me' };
     return picks.choiceHidden ? { label: 'Your choice', detail: 'Open it again', does: 'openChoice', toward: 'me' } : { label: 'Your choice', detail: '', toward: 'me' };
   }
   if (v.phase === 'setup') return { label: 'Setup', detail: '', toward: 'nobody' };

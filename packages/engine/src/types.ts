@@ -1875,7 +1875,21 @@ export interface PendingChoice {
   min?: number;
   max?: number;
   options?: string[];
+  /** The options are targets. */
+  aims?: Aims;
   resume: PendingResume;
+}
+
+/** What a choice between targets is about, for a screen that lets players click them. */
+export interface Aims {
+  /** For each option the permanent, card, player or stack item; '' for no target. */
+  ids: string[];
+  /** What needs the target: a permanent or card, or an item on the stack. */
+  from: string;
+  /** The targets chosen before this one. */
+  picked?: string[];
+  /** The target it already has, which may stay: the first option. */
+  now?: string;
 }
 
 export interface CardRef {

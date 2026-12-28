@@ -35,6 +35,12 @@ function placeOf(v: PlayerView, id: string): string {
   return id;
 }
 
+/** Where something that needs a target is shown; a spell can also be named by its card. */
+export function startOf(v: PlayerView, id: string): string {
+  const spell = v.stack.find((x) => x.kind === 'spell' && x.instanceId === id);
+  return spell ? `stack:${spell.id}` : placeOf(v, id);
+}
+
 export function arrowsFor(v: PlayerView, picks: ArrowPicks = {}): Arrow[] {
   if (v.phase !== 'play') return [];
   const out = new Map<string, Arrow>();

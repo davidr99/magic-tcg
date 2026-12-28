@@ -1021,7 +1021,7 @@ function castNow(state: GameState, ctx: EffectCtx, e: Extract<Effect, { kind: 'c
   if (!ways.length) return give();
   const ask = (what: 'cast' | 'how' | 'target', ids: string[], options?: string[], prompt = ''): null => {
     requestChoice(state, events, {
-      player: me, kind: what === 'cast' ? 'yesNo' : 'option', purpose: what === 'cast' ? 'castNow' : 'castHow', prompt, ...(options ? { options } : {}),
+      player: me, kind: what === 'cast' ? 'yesNo' : 'option', purpose: what === 'cast' ? 'castNow' : 'castHow', prompt, ...(options ? { options } : {}), ...(what === 'target' ? { aims: { ids, from: id, ...(step.targets?.length ? { picked: [...step.targets] } : {}) } } : {}),
       resume: { effect: { kind: 'castNow', player: me, effect: { ...e, step }, ask: what, ids }, ctx, remaining, after },
     });
     return null;

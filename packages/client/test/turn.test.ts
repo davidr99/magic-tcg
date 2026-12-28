@@ -65,6 +65,9 @@ describe('the compass', () => {
     expect(compass({ priority: null, pending }, { choiceHidden: true }).does).toBe('openChoice');
     expect(compass({ priority: null, pending }).does).toBeUndefined();
     expect(compass({}, { aiming: 'Shock: click a target.' }).does).toBeUndefined();
+    // A target that the game asks for can also be picked from its list.
+    expect(compass({ priority: null, pending }, { choiceHidden: true, aiming: 'Exile target creature' })).toMatchObject({ label: 'Pick a target', does: 'openChoice' });
+    expect(compass({ priority: null, pending }, { aiming: 'Exile target creature' })).toMatchObject({ label: 'Your choice' });
   });
 });
 

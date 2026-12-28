@@ -519,12 +519,13 @@ export function flushTriggers(state: GameState, events: GameEvent[]): boolean {
         continue;
       }
       if (ids.length === 1 && !upTo) { t.chosen.push(ids[0]!); continue; }
-      const options = ids.slice(0, 50).map((id) => describeTarget(state, t.controller, id));
+      const all = upTo ? [...ids, ''] : ids;
       requestChoice(state, events, {
         player: t.controller, kind: 'option', purpose: 'triggerTarget', prompt: `${def.name}: ${t.text}`,
-        options: upTo ? [...options.slice(0, 49), 'No target'] : options,
+        options: all.map((id) => (id ? describeTarget(state, t.controller, id) : 'No target')),
+        aims: { ids: all, from: t.source, ...(t.chosen.length ? { picked: [...t.chosen] } : {}) },
         resume: {
-          effect: { kind: 'triggerTarget', player: t.controller, ids: upTo ? [...ids.slice(0, 49), ''] : ids.slice(0, 50) },
+          effect: { kind: 'triggerTarget', player: t.controller, ids: all },
           ctx: { controller: t.controller, targets: [] }, remaining: [], after: 'none',
         },
       });

@@ -295,7 +295,9 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
   });
 
   const pending: ChoiceView | null = state.pending ? (() => {
-    const { resume: _resume, ...rest } = state.pending;
+    const { resume: _resume, aims, ...shown } = state.pending;
+    // Only whoever chooses clicks the targets.
+    const rest = { ...shown, ...(aims && state.pending.player === viewer ? { aims } : {}) };
     const hideCandidates = isHiddenZone(state.pending.zone) && state.pending.player !== viewer;
     if (hideCandidates) {
       // The prompt can name the hidden cards too.

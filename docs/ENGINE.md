@@ -183,7 +183,9 @@ When an effect needs a decision, the interpreter stops and stores a `PendingChoi
 |---|---|---|
 | `cards` | `discard`, `cleanupDiscard`, `search`, `scry`, `mulliganBottom`, `payCost` (choosing none cancels), `sacrifice`, `dig`, `handPick` | `zone`, `candidates`, `min`, `max` |
 | `yesNo` | `counterUnlessPay`, `may` | `prompt` |
-| `option` | `triggerTarget`, `triggerMode` | `options` |
+| `option` | `triggerTarget`, `retarget`, `castHow`, `triggerMode` | `options`, `aims` |
+
+`aims` is there when the options are targets, so that a screen can let players click them: `ids` has the permanent, card, player or stack item of each option (`''` for no target), `from` what needs the target, `picked` the targets chosen before it, and `now` the target a copied spell already has. Only the player who chooses receives it.
 
 Auto-resolution: a discard with no cards in hand, a scry with an empty library, and a basic-land search with no basics in the library do nothing (a search with no basics still shuffles). Deck searches always ask the player. When a choice is resolved, the effect interpreter continues with the remaining effects of the interrupted list (for example Opt's scry is followed by drawing a card).
 

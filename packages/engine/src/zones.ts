@@ -325,11 +325,11 @@ function reveal(state: GameState, player: PlayerId, ids: readonly string[], from
 
 /** Run one effect. Returns effects to run next, or undefined. A choice may be pending afterwards. */
 export function runZoneEffect(state: GameState, ctx: EffectCtx, e: ZoneEffect, remaining: Effect[], after: AfterEffect, events: GameEvent[]): Effect[] | undefined {
-  const ask = (player: PlayerId, op: ZoneOp, opts: { kind: PendingChoice['kind']; purpose: string; prompt: string; zone?: Zone; ids?: string[]; min?: number; max?: number; options?: string[] }): undefined => {
+  const ask = (player: PlayerId, op: ZoneOp, opts: { kind: PendingChoice['kind']; purpose: string; prompt: string; zone?: Zone; ids?: string[]; min?: number; max?: number; options?: string[]; aims?: PendingChoice['aims'] }): undefined => {
     requestChoice(state, events, {
       player, kind: opts.kind, purpose: opts.purpose, prompt: opts.prompt, ...(opts.zone ? { zone: opts.zone } : {}),
       ...(opts.ids ? { candidates: refs(state, opts.ids) } : {}), ...(opts.min !== undefined ? { min: opts.min } : {}), ...(opts.max !== undefined ? { max: opts.max } : {}),
-      ...(opts.options ? { options: opts.options } : {}),
+      ...(opts.options ? { options: opts.options } : {}), ...(opts.aims ? { aims: opts.aims } : {}),
       resume: { effect: { kind: 'zone', player, e, op }, ctx, remaining, after },
     });
     return undefined;
@@ -538,10 +538,10 @@ export function runZoneEffect(state: GameState, ctx: EffectCtx, e: ZoneEffect, r
       const differ = isQuery(kind) && parseQuery(kind).diff;
       const ids = targetCandidates(state, item.controller, kind, item.kind === 'spell' ? undefined : item.card, def.colors).filter((id) => id !== now && id !== item.id && !(differ && item.targets.includes(id))).slice(0, 49);
       if (ids.length === 0) return [next];
-      if (e.must) return ask(by, { op: 'retarget', ids }, { kind: 'option', purpose: 'retarget', prompt: `Choose the new target for ${def.name}.`, options: ids.map((id) => describeObject(state, by, id)) });
+      if (e.must) return ask(by, { op: 'retarget', ids }, { kind: 'option', purpose: 'retarget', prompt: `Choose the new target for ${def.name}.`, options: ids.map((id) => describeObject(state, by, id)), aims: { ids, from: item.id } });
       return ask(by, { op: 'retarget', ids: [now, ...ids] }, {
         kind: 'option', purpose: 'retarget', prompt: `Choose target${item.targets.length > 1 ? ` ${e.slot + 1}` : ''} for ${e.by ? '' : 'the copy of '}${def.name}.`,
-        options: [`Keep ${describeObject(state, by, now)}`, ...ids.map((id) => describeObject(state, by, id))],
+        options: [`Keep ${describeObject(state, by, now)}`, ...ids.map((id) => describeObject(state, by, id))], aims: { ids: [now, ...ids], from: item.id, now },
       });
     }
     case 'returnSpell': {
@@ -724,9 +724,9 @@ function castNext(
 ): void {
   const player = ctx.controller;
   const def = defOf(state, card);
-  const ask = (op: ZoneOp, opts: { kind: PendingChoice['kind']; purpose: string; prompt: string; options?: string[]; ids?: string[]; n?: number; zone?: Zone }): void => {
+  const ask = (op: ZoneOp, opts: { kind: PendingChoice['kind']; purpose: string; prompt: string; options?: string[]; aims?: PendingChoice['aims']; ids?: string[]; n?: number; zone?: Zone }): void => {
     requestChoice(state, events, {
-      player, kind: opts.kind, purpose: opts.purpose, prompt: opts.prompt, ...(opts.options ? { options: opts.options } : {}), ...(opts.zone ? { zone: opts.zone } : {}),
+      player, kind: opts.kind, purpose: opts.purpose, prompt: opts.prompt, ...(opts.options ? { options: opts.options } : {}), ...(opts.aims ? { aims: opts.aims } : {}), ...(opts.zone ? { zone: opts.zone } : {}),
       ...(opts.ids ? { candidates: refs(state, opts.ids), min: opts.n ?? 1, max: opts.n ?? 1 } : {}),
       resume: { ...resume, effect: { kind: 'zone', player, e, op }, ctx },
     });
@@ -741,7 +741,7 @@ function castNext(
     if (ways.every((c) => c.length <= targets.length)) break;
     const ids = [...new Set(ways.map((c) => c[targets.length] ?? ''))].slice(0, 50);
     if (ids.length === 1) { targets.push(ids[0]!); continue; }
-    return ask({ op: 'castTarget', card, ...(modes ? { modes } : {}), targets, ids }, { kind: 'option', purpose: 'triggerTarget', prompt: `${def.name}: choose a target.`, options: ids.map((id) => describeObject(state, player, id)) });
+    return ask({ op: 'castTarget', card, ...(modes ? { modes } : {}), targets, ids }, { kind: 'option', purpose: 'triggerTarget', prompt: `${def.name}: choose a target.`, options: ids.map((id) => describeObject(state, player, id)), aims: { ids, from: card, ...(targets.length ? { picked: [...targets] } : {}) } });
   }
   const need = costChoices(state, player, def.cast?.additional, card);
   const pay = { op: 'castPay' as const, card, ...(modes ? { modes } : {}), targets };

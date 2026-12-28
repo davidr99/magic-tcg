@@ -4,7 +4,7 @@ import type { Action, CardRef, PermanentView, PlayerId, PlayerSideView, PlayerVi
 import type { ServerMessage } from '@magic-tcg/protocol';
 import { STEP_LABELS, cardName, cardImageUrl, getDef } from '../cards';
 import { actionsFor, matching, nextTargets, wayKey, waysOf, wayLabel, type CardAction } from '../choices';
-import { arrowsFor } from '../arrows';
+import { arrowsFor, startOf } from '../arrows';
 import type { InUse } from '../layout';
 import { act, update, type AppState } from '../store';
 import { compassFor, tipFor, type Compass, type Picks } from '../turn';
@@ -59,7 +59,8 @@ export function Game({ s }: { s: AppState }) {
   const [selBlocker, setSelBlocker] = useState<string | null>(null);
   const [blocks, setBlocks] = useState<Record<string, string>>({});
   const [confirmConcede, setConfirmConcede] = useState(false);
-  const [choiceHidden, setChoiceHidden] = useState(false);
+  /** Whether the window of a choice was closed or opened by hand; null as long as it was not. */
+  const [choiceHidden, setChoiceHidden] = useState<boolean | null>(null);
   const [sideOpen, setSideOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
   const [layoutOpen, setLayoutOpen] = useState(false);
@@ -90,7 +91,7 @@ export function Game({ s }: { s: AppState }) {
     setSelBlocker(null);
     setBlocks({});
   }, [game.seq]);
-  useEffect(() => { setChoiceHidden(false); }, [pending?.id]);
+  useEffect(() => { setChoiceHidden(null); }, [pending?.id]);
   useEffect(() => {
     if (!s.opponentAway) return;
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -114,13 +115,18 @@ export function Game({ s }: { s: AppState }) {
   // A permanent always shows its menu first; a card with only one way to use it goes straight to that.
   const selOnField = sel ? mine.battlefield.find((b) => b.id === sel.id) : undefined;
   const way = ways.length === 1 && !selOnField ? ways[0] : ways.find((w) => w.key === sel?.way);
-  const targetChoices = sel && way ? nextTargets(way.actions, sel.picked) : [];
+  /** The game asks for a target, such as that of an ability that triggered. */
+  const aims = wide && myChoice ? pending.aims : undefined;
+  const targetChoices = aims ? aims.ids : sel && way ? nextTargets(way.actions, sel.picked) : [];
   const onBoard = (id: string) => v.players.p1.battlefield.some((b) => b.id === id) || v.players.p2.battlefield.some((b) => b.id === id);
   const targetPlayerIds = new Set(targetChoices.filter((id) => id === 'p1' || id === 'p2'));
   const targetIds = new Set(targetChoices.filter(onBoard));
   // The wide board lists only the targets that cannot be clicked on it, and needs no menu if there are none.
   const listedTargets = wide ? targetChoices.filter((id) => !targetIds.has(id) && !targetPlayerIds.has(id as PlayerId)) : targetChoices;
-  const aiming = wide && targetChoices.length > 0 && listedTargets.length === 0;
+  const aiming = wide && !pending && targetChoices.length > 0 && listedTargets.length === 0;
+  // The same for a target that the game asks for; its window opens only if something in it cannot be clicked.
+  const aimChoice = !!aims && listedTargets.every((id) => id === '');
+  const choiceOpen = !!myChoice && !(choiceHidden ?? aimChoice);
   useDismiss(wide && !!sel, () => setSel(null));
 
   // Planeswalkers that can be attacked instead of the player.
@@ -222,8 +228,14 @@ export function Game({ s }: { s: AppState }) {
     return true;
   };
 
+  /** Answers the game with a target. */
+  const answerAim = (id: string) => {
+    const option = aims?.ids.indexOf(id) ?? -1;
+    if (pending && option >= 0 && !s.busy) act({ type: 'resolveChoice', choiceId: pending.id, option });
+  };
+
   const clickPermanent = (perm: PermanentView, owner: PlayerId) => {
-    if (pending) return;
+    if (pending) { answerAim(perm.id); return; }
     // Targeting with the selected spell/ability from hand.
     if (selCard && targetIds.has(perm.id)) {
       pickTarget(perm.id);
@@ -282,6 +294,7 @@ export function Game({ s }: { s: AppState }) {
   };
 
   const clickPlayerTarget = (p: PlayerId) => {
+    if (pending) { answerAim(p); return; }
     if (canSend && p === opp) { sendAttackers(opp); return; }
     if (!selCard || !targetPlayerIds.has(p)) return;
     pickTarget(p);
@@ -291,6 +304,7 @@ export function Game({ s }: { s: AppState }) {
   const cardIdOf = (id: string): string | undefined => [...(mine.hand ?? []), ...mine.graveyard, ...mine.exile, ...theirs.exile, ...(mine.top ? [mine.top] : [])].find((c) => c.instanceId === id)?.cardId ?? mine.battlefield.find((b) => b.id === id)?.cardId;
   /** What to click while the wide board asks for a target. */
   const aimText = (() => {
+    if (aimChoice && pending) return `${aims?.picked?.some((id) => id) ? 'Next target. ' : ''}${pending.prompt}`;
     if (!aiming || !sel) return undefined;
     const what = [...(targetIds.size ? ['a highlighted card'] : []), ...(targetPlayerIds.size ? [targetIds.size ? 'life total' : "a player's life total"] : [])].join(' or ');
     const chosen = sel.picked.length ? ` Chosen: ${sel.picked.map((t) => targetName(v, me, opp, names, t)).join(', ')}.` : '';
@@ -365,7 +379,7 @@ export function Game({ s }: { s: AppState }) {
   const inUse: InUse = {
     out: new Set([
       ...attackingIds, ...blockingIds, ...selectedBlockPairs.map(([key]) => key.split('+')[0]!), ...(selBlocker ? [selBlocker] : []),
-      ...(sel?.picked ?? []), ...(aiming && sel ? [sel.id] : []), ...v.stack.flatMap((x) => [x.instanceId, ...(x.targets ?? [])]),
+      ...(sel?.picked ?? []), ...(aiming && sel ? [sel.id] : []), ...(aims ? [aims.from, ...(aims.picked ?? [])] : []), ...v.stack.flatMap((x) => [x.instanceId, ...(x.targets ?? [])]),
     ]),
     ...(canDeclareAttackers ? { attackers: new Set(selectedAttackers) } : {}),
     offers: (id) => [...(uses.get(id) ?? []), ...(combat?.canBlock?.[id] ?? [])].sort().join(' '),
@@ -590,7 +604,7 @@ export function Game({ s }: { s: AppState }) {
 
   // The band of the wide board.
   const picks: Picks = {
-    aiming: aimText, choiceHidden, manaReady: legal.some((a) => a.type === 'untapMana'), canPlayLand: legal.some((a) => a.type === 'playLand'),
+    aiming: aimText, choiceHidden: !choiceOpen, manaReady: legal.some((a) => a.type === 'untapMana'), canPlayLand: legal.some((a) => a.type === 'playLand'),
     ...(canDeclareAttackers ? { attackers: selectedAttackers.length, otherTargets: theirWalkers.length > 0 } : {}),
     ...(canDeclareBlockers ? { blocks: { pairs: selectedBlockPairs.length, blocker: !!selBlocker, allowed: menaceOk, required: !!mustBlock } } : {}),
   };
@@ -610,9 +624,9 @@ export function Game({ s }: { s: AppState }) {
   const arrows = wide ? arrowsFor(v, {
     ...(canDeclareAttackers ? { attackers: selectedAttackers, attackTargets } : {}),
     ...(canDeclareBlockers ? { blocks } : {}),
-    ...(sel ? { using: sel } : {}),
+    ...(aims ? { using: { id: startOf(v, aims.from), picked: aims.picked ?? [] } } : sel ? { using: sel } : {}),
   }) : [];
-  const loose = aiming && sel ? { from: sel.id, kind: 'target' as const } : selBlocker ? { from: selBlocker, kind: 'block' as const } : undefined;
+  const loose = aims ? (choiceOpen || !(targetIds.size + targetPlayerIds.size) ? undefined : { from: startOf(v, aims.from), kind: 'target' as const }) : aiming && sel ? { from: sel.id, kind: 'target' as const } : selBlocker ? { from: selBlocker, kind: 'block' as const } : undefined;
 
   const wideBoard = wide && (
     <WideBoard
@@ -638,6 +652,11 @@ export function Game({ s }: { s: AppState }) {
           <>
             {(sel.picked.length > 0 || ways.length > 1 || selOnField) && <button type="button" class="ghost" onClick={goBack}>Back</button>}
             <button type="button" onClick={() => setSel(null)}>Cancel</button>
+          </>
+        ) : aims ? (
+          <>
+            {aims.ids.includes('') && <button type="button" disabled={s.busy} onClick={() => answerAim('')}>No target</button>}
+            {aims.now && <button type="button" disabled={s.busy} onClick={() => answerAim(aims.now!)}>Keep target</button>}
           </>
         ) : (
           <>
@@ -699,7 +718,7 @@ export function Game({ s }: { s: AppState }) {
 
       {inSetup && !pending && <div class="overlay-center"><SetupPanel view={v} me={me} legal={legal} busy={s.busy} opponentName={meta.opponentName} /></div>}
       {inSetup && pending && !myChoice && <div class="overlay-center"><div class="setup-wait panel"><h2>Waiting for {meta.opponentName}…</h2><p class="muted">{pending.player === opp ? 'They are putting cards on the bottom of their library.' : ''}</p><div class="spinner" aria-hidden="true" /></div></div>}
-      {myChoice && pending && !choiceHidden && <ChoicePrompt choice={pending} view={v} me={me} busy={s.busy} onHide={() => setChoiceHidden(true)} />}
+      {choiceOpen && pending && <ChoicePrompt choice={pending} view={v} me={me} busy={s.busy} onHide={() => setChoiceHidden(true)} />}
 
       {selPermObj && (
         <PermanentPanel perm={selPermObj} defs={v.defs} legal={legal} v={v} busy={s.busy}
