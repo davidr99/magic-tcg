@@ -1,6 +1,7 @@
 // Legality checks shared by action validation, auto-pass logic, the views and the bot.
 import { abilityPrice, priced, pricedTargets, prices, reducePips } from './r2-costs.js';
 import { spellSpending, spendingHow, spendingOn } from './r2-mana.js';
+import { onlyPool } from './by-hand.js';
 import { helpingPower, type HelpKind } from './r2-mechanics.js';
 import { abilityCostPayable, aimedTargets, castSources, castsSpecially, specialActions, wayParts, wayVariants } from './castways.js';
 import type {
@@ -673,7 +674,7 @@ export function validateDeclareAttackers(state: GameState, player: PlayerId, att
   if (together) return together;
   if (attackTax(state, player, attackers.length, attackers, true) > state.players[player].life) return 'You do not have enough life to attack with that many creatures';
   const tax = attackTax(state, player, attackers.length, attackers);
-  if (tax > 0 && !canPayMana(state, player, `{${tax}}`)) return `Attacking with these creatures costs {${tax}}`;
+  if (tax > 0 && !canPayMana(state, player, `{${tax}}`)) return `Attacking with these creatures costs {${tax}}${onlyPool(player) ? ': tap for the mana first' : ''}`;
   if (requiredUnmet(state, player, seen)) return 'A creature that attacks each combat if able must attack';
   if (attackers.length === 1 && hasKeyword(state, findPermanent(state, attackers[0]!)!.perm, 'cantAttackAlone')) return "That creature can't attack alone";
   return attackTargetsError(state, player, attackers, targets);

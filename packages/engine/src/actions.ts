@@ -18,6 +18,8 @@ import {
 } from './effects.js';
 import { acting, changeCounters, putCounters } from './amounts.js';
 import { noteHelp } from './r2-mechanics.js';
+import { manaActions, tapForMana, untapMana } from './mana-tap.js';
+import { decidedBy, fromPool, paysChoice, startPaying, donePaying } from './by-hand.js';
 import { collectTriggers, triggerWard } from './triggers.js';
 import { mustDeclareBlocks } from './blocking.js';
 import { graveyardOf } from './replace.js';
@@ -540,6 +542,12 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
     endGame(state, opponentOf(player), 'concede', events);
     return;
   }
+  if (action.type === 'autoPay') {
+    if (typeof action.on !== 'boolean') throw new ActionError('Say whether to pay automatically');
+    if (action.on) delete state.players[player].paysByHand;
+    else state.players[player].paysByHand = true;
+    return;
+  }
 
   if (state.phase === 'setup') {
     if (state.pending) {
@@ -571,9 +579,11 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
     throw new ActionError('Choose to keep or mulligan your opening hand');
   }
 
-  if (state.pending) {
+  const tapping = action.type === 'tapForMana' || action.type === 'untapMana';
+  if (state.pending && !(tapping && paysChoice(state, player))) {
     if (action.type !== 'resolveChoice') throw new ActionError('Resolve the pending choice first');
     if (state.pending.player !== player) throw new ActionError('That choice belongs to your opponent');
+    if (paysChoice(state, player)) delete state.floated;
     const paying = state.pending.resume.effect;
     if (paying.kind === 'payCost') {
       if (action.choiceId !== state.pending.id) throw new ActionError('That choice is no longer pending');
@@ -596,6 +606,8 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
     return;
   }
 
+  const stackBefore = state.stack.length;
+  if (!tapping) delete state.floated;
   switch (action.type) {
     case 'keepHand':
     case 'mulligan':
@@ -646,6 +658,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
     }
     case 'castSpell': {
       if (typeof action.card !== 'string') throw new ActionError('Missing spell card');
+      startPaying();
       const why = castBlockReason(state, player, action.card, true);
       if (why) throw new ActionError(why);
       // Cards that may be spliced onto it are only known to its definition in hand.
@@ -709,6 +722,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
     }
     case 'activateAbility': {
       if (typeof action.permanent !== 'string' || !Number.isInteger(action.ability)) throw new ActionError('Invalid ability activation');
+      startPaying();
       const why = activationBlockReason(state, player, action.permanent, action.ability, true);
       if (why) throw new ActionError(why);
       const def = defOf(state, action.permanent);
@@ -733,6 +747,7 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       const pay = takes ? [] : chosenPayment(state, player, action, cost, action.permanent, events);
       if (!pay) return;
       if (paid.mana && !spendingOn(spending, () => payManaCost(state, player, paid.mana, events, [...(cost.tap ? [action.permanent] : []), ...(cost.tapOther ? pay : []), ...(takes?.exclude ?? [])], cost.waterbend ? 'waterbend' : undefined))) throw new ActionError('Not enough mana');
+      donePaying();
       noteActivation(state, player, action.permanent);
       if (cost.life) loseLife(state, player, cost.life, events);
       if (perm) payLoyalty(state, perm, ability, paid.x);
@@ -814,22 +829,41 @@ function applyActionInPlace(state: GameState, player: PlayerId, action: Action, 
       settle(state, events);
       return;
     }
+    case 'tapForMana':
+    case 'untapMana': {
+      if (!state.pending && state.priority !== player) throw new ActionError('You do not have priority');
+      if (action.type === 'untapMana') {
+        if (!untapMana(state, player, action.permanent)) throw new ActionError('That can no longer be taken back');
+        return;
+      }
+      if (!tapForMana(state, player, action.permanent, action.mana, events)) throw new ActionError('It cannot be tapped for that mana now');
+      settle(state, events);
+      // Once something else came of it, such as a trigger, it stays tapped.
+      if (events.some((e) => e.type !== 'tapped') || state.stack.length > stackBefore) state.floated!.at(-1)!.fixed = true;
+      return;
+    }
     case 'special': {
       if (state.priority !== player) throw new ActionError('You do not have priority');
+      startPaying();
       if (!doSpecial(state, player, action, events)) return;
+      donePaying();
       settle(state, events);
       return;
     }
     case 'declareAttackers': {
+      startPaying();
       const why = validateDeclareAttackers(state, player, action.attackers, action.targets);
       if (why) throw new ActionError(why);
+      donePaying();
       performDeclareAttackers(state, player, action.attackers, events, action.targets);
       settle(state, events);
       return;
     }
     case 'declareBlockers': {
+      startPaying();
       const why = validateDeclareBlockers(state, player, action.blocks);
       if (why) throw new ActionError(why);
+      donePaying();
       performDeclareBlockers(state, player, action.blocks, events);
       settle(state, events);
       return;
@@ -897,7 +931,10 @@ export function applyAction(state: GameState, player: PlayerId, action: Action):
   const next = cloneState(state);
   const events: GameEvent[] = [];
   try {
-    applyActionInPlace(next, player, action, events);
+    const act = (): void => applyActionInPlace(next, player, action, events);
+    // Passing pays for nothing.
+    if (action?.type === 'pass') act();
+    else decidedBy(next, player, act);
     // An effect waiting for a choice may already have triggered something.
     collectTriggers(next, events);
   } catch (e) {
@@ -918,14 +955,28 @@ export function cardDefOf(state: GameState, instanceId: string): CardDef {
 
 /** Enumerate concrete legal actions for `player` (always includes concede while the game runs). */
 export function getLegalActions(state: GameState, player: PlayerId): Action[] {
-  return reading(state, () => getLegalActionsNow(state, player));
+  return reading(state, () => (state.players[player].paysByHand && !state.pending && state.priority === player ? actionsByHand(state, player) : listActions(state, player)));
 }
-function getLegalActionsNow(state: GameState, player: PlayerId): Action[] {
+/** For a player who pays by hand: what they could do after tapping for mana, and what each action still costs them. */
+function actionsByHand(state: GameState, player: PlayerId): Action[] {
+  const costs = new Map<string, string>();
+  const all = new Map(listActions(state, player, costs).map((a) => [JSON.stringify(a), a]));
+  const now = fromPool(player, true, () => listActions(state, player, costs));
+  const possible = new Set(now.out.map((a) => JSON.stringify(a)));
+  const covered = now.helped ? new Set(fromPool(player, false, () => listActions(state, player)).out.map((a) => JSON.stringify(a))) : possible;
+  for (const a of now.out) all.set(JSON.stringify(a), a);
+  return [...all].map(([key, a]) => {
+    const cost = costs.get(key);
+    return cost && !covered.has(key) ? { ...a, toPay: { cost, ...(possible.has(key) ? {} : { short: true as const }) } } as Action : a;
+  });
+}
+/** `costs` is filled with the mana that actions cost, by their JSON text. */
+function listActions(state: GameState, player: PlayerId, costs?: Map<string, string>): Action[] {
   if (state.phase === 'ended') return [];
   const concede: Action = { type: 'concede' };
   if (state.pending) {
     if (state.pending.player !== player) return [concede];
-    return [{ type: 'resolveChoice', choiceId: state.pending.id }, concede];
+    return [{ type: 'resolveChoice', choiceId: state.pending.id }, ...(paysChoice(state, player) ? manaActions(state, player) : []), concede];
   }
   if (state.phase === 'setup') {
     const list: Action[] = [];
@@ -938,18 +989,19 @@ function getLegalActionsNow(state: GameState, player: PlayerId): Action[] {
   }
   if (state.priority !== player) return [concede];
   const out: Action[] = [];
+  const add = (a: Action, cost: string): void => { costs?.set(JSON.stringify(a), cost); out.push(a); };
   const ps = state.players[player];
   for (const id of new Set([...ps.hand, ...playableElsewhere(state, player)])) for (const face of landFaces(defOf(state, id))) if (playLandBlockReason(state, player, id, face) === null) out.push({ type: 'playLand', card: id, ...(face ? { face } : {}) });
   for (const id of castableCards(state, player)) {
     if (castBlockReason(state, player, id, true) !== null) continue;
     const def = defOf(state, id);
-    for (const { cost: _cost, aimed, price, ...how } of castVariants(state, player, id)) {
+    for (const { cost, aimed, price, ...how } of castVariants(state, player, id)) {
       for (const targets of variantTargets(state, player, def, { ...how, ...(aimed ? { aimed } : {}), ...(price !== undefined ? { price } : {}) })) {
-        out.push({ type: 'castSpell', card: id, ...how, ...(targets.length ? { targets } : {}) });
+        add({ type: 'castSpell', card: id, ...how, ...(targets.length ? { targets } : {}) }, cost);
       }
     }
   }
-  out.push(...specialActions(state, player));
+  out.push(...specialActions(state, player, costs), ...manaActions(state, player));
   for (const id of abilitySources(state, player)) {
     const def = defOf(state, id);
     if (!def.activated?.length) continue;
@@ -959,8 +1011,8 @@ function getLegalActionsNow(state: GameState, player: PlayerId): Action[] {
       const kinds = abilityTargetKinds(ability);
       const byX = kinds.some((k) => usesX(k) || k.includes('"xv"'));
       const combos = byX ? [] : targetCombos(state, player, kinds, id, undefined, def.colors);
-      for (const { x, price } of abilityCosts(state, player, id, ability)) for (const targets of byX ? targetCombos(state, player, kinds, id, undefined, def.colors, undefined, x) : abilityTargets(state, player, id, ability, price, combos)) {
-        out.push({ type: 'activateAbility', permanent: id, ability: i, ...(x !== undefined ? { x } : {}), ...(targets.length ? { targets } : {}) });
+      for (const { x, price, mana } of abilityCosts(state, player, id, ability)) for (const targets of byX ? targetCombos(state, player, kinds, id, undefined, def.colors, undefined, x) : abilityTargets(state, player, id, ability, price, combos)) {
+        add({ type: 'activateAbility', permanent: id, ability: i, ...(x !== undefined ? { x } : {}), ...(targets.length ? { targets } : {}) }, mana);
       }
     }
   }

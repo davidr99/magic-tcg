@@ -82,6 +82,17 @@ function custom(s: GameState, p: PlayerId, def: Partial<CardDef> & { name: strin
 }
 
 describe('trigger events', () => {
+  it('an Aura becomes attached: to this creature, or to any creature you control', () => {
+    for (const [host, made] of [['Bramble Elemental', 2], ['Siona, Captain of the Pyleas', 1], ['Brood Keeper', 1]] as const) {
+      const start = game({ p1Hand: ['Rancor'], p1Board: [host, 'Forest', 'Forest'] });
+      const s = cast(start, 'Rancor', (a) => a.targets?.[0] === id(start, 'p1', host));
+      expect(s.players.p1.battlefield.filter((x) => x.isToken).length, host).toBe(made);
+    }
+    // Not when the Aura goes on another creature.
+    const start = game({ p1Hand: ['Rancor'], p1Board: ['Bramble Elemental', 'Grizzly Bears', 'Forest', 'Forest'] });
+    const s = cast(start, 'Rancor', (a) => a.targets?.[0] === id(start, 'p1', 'Grizzly Bears'));
+    expect(s.players.p1.battlefield.some((x) => x.isToken)).toBe(false);
+  });
   it('becomes tapped: by attacking, but not again when already tapped', () => {
     let s = game({ p1Board: ['Vampire Envoy'] });
     s = attack(s, ['Vampire Envoy']);

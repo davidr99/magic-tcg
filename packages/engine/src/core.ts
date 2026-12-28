@@ -1,4 +1,5 @@
 // Core rules helpers shared by the action handlers, effect interpreter and views.
+import { mayHelp, onlyPool } from './by-hand.js';
 import { blocksDone, wayAmount, wayCond } from './castways.js';
 import type {
   StaticEffect,
@@ -7,7 +8,7 @@ import type {
 import { wentSecond } from './r2-facts.js';
 import { mechanicMatches } from './r2-mechanics.js';
 import { atLeast, costApplies, mergeGeneric, reducePips } from './r2-costs.js';
-import { maySpend, settleColor, sourceWays, tapBonuses, wildMana, type ManaUnit } from './r2-mana.js';
+import { maySpend, spendOrder, settleColor, sourceWays, tapBonuses, wildMana, type ManaUnit } from './r2-mana.js';
 import { abilityHolders, namedCounters } from './walkers.js';
 import { multipartCond } from './multipart.js';
 import { factOf } from './turn-facts.js';
@@ -752,7 +753,7 @@ export function manaSources(state: GameState, player: PlayerId, exclude: readonl
   return out;
 }
 
-function unitCanPay(colors: readonly ManaColor[], pip: Pip, unit?: ManaUnit, wild?: ReadonlySet<Color2> | 'all' | null): boolean {
+export function unitCanPay(colors: readonly ManaColor[], pip: Pip, unit?: ManaUnit, wild?: ReadonlySet<Color2> | 'all' | null): boolean {
   if (pip === 'S') return !!unit?.kinds?.includes('snow');
   if (wild && pip !== 'C' && (wild === 'all' || colors.some((c) => wild.has(c as Color2)))) return true;
   if (wild === 'all') return true;
@@ -786,8 +787,8 @@ export function planMana(state: GameState, player: PlayerId, cost: string | null
   const tied = state.players[player].tiedMana;
   const total = parsed.pips.length + parsed.generic;
   if (total === 0) return { sources: [], pool: [...pool], ...(tied ? { tied: [...tied] } : {}) };
-  const sources = manaSources(state, player, exclude);
-  if (help) {
+  const sources = onlyPool(player) ? [] : manaSources(state, player, exclude);
+  if (help && mayHelp(player)) {
     // Creatures or artifacts tapped to help pay come after real mana.
     for (const perm of state.players[player].battlefield) {
       const def = defOf(state, perm.id);
@@ -820,7 +821,7 @@ function planWith(state: GameState, player: PlayerId, parsed: ParsedCost, pool: 
   // Every available mana: the pool first (source -1; with strings attached, before plain mana), then each source's output.
   const units: (ManaUnit & { src: number; at?: number })[] = [];
   tied.forEach((t, at) => { if (maySpend(t.only)) units.push({ colors: [t.c], src: -1, at, ...(t.kinds ? { kinds: t.kinds } : {}), ...(t.rider ? { rider: [{ colors: [t.c], r: t.rider }] } : {}) }); });
-  for (const c of pool) units.push({ colors: [c], src: -1 });
+  for (const c of spendOrder(state, player, pool)) units.push({ colors: [c], src: -1 });
   sources.forEach((src, i) => { for (const u of wayOf(src)) units.push({ ...u, src: i }); });
   if (units.length < parsed.pips.length + parsed.generic) return null;
 

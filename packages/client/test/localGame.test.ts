@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Action } from '@magic-tcg/engine';
 import type { ServerMessage } from '@magic-tcg/protocol';
 import { LocalGameSession } from '../src/localGame.js';
+import { heldAction, holdFor, toPayOf, type Held } from '../src/paying.js';
 import { STARTER_DECKS } from '@magic-tcg/cards';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -121,6 +122,41 @@ describe('offline local game session', () => {
     session.send({ type: 'leaveRoom' });
     expect(messages.some((m) => m.type === 'leftRoom')).toBe(true);
     expect(messages.filter((m) => m.type === 'gameEnded').length).toBeGreaterThan(endsBefore);
+    session.dispose();
+  });
+
+  it('never taps a land for a player who pays by hand', async () => {
+    const { messages, session } = makeSession('easy');
+    await startGame(session, messages);
+    const send = (action: Action) => session.send({ type: 'gameAction', action });
+    let acted = -1, cast = 0, taps = 0, held: Held | null = null;
+    const tapped = new Set<string>();
+    for (let guard = 0; guard < 1500 && cast < 5 && !messages.some((m) => m.type === 'gameEnded'); guard++, await sleep(4)) {
+      const gv = messages.filter((m) => m.type === 'gameView').pop();
+      if (gv?.type !== 'gameView' || gv.seq === acted) continue;
+      const { view: v, legalActions: legal, pendingChoice } = gv;
+      const mine = v.players.p1;
+      if (!mine.paysByHand) { acted = gv.seq; send({ type: 'autoPay', on: false }); continue; }
+      for (const p of mine.battlefield) if (p.tapped && !p.attacking && v.activePlayer === 'p1' && v.step === 'main1') expect(tapped).toContain(p.id);
+      if (pendingChoice) { if (pendingChoice.player === 'p1') { acted = gv.seq; send(choiceAction(gv)); } continue; }
+      if (v.phase === 'setup') { if (legal.some((a) => a.type === 'keepHand')) { acted = gv.seq; send({ type: 'keepHand' }); } continue; }
+      if (v.priority !== 'p1') continue;
+      acted = gv.seq;
+      if (v.step === 'untap' || v.step === 'upkeep') tapped.clear();
+      const waiting: Action | undefined = held ? heldAction(legal, held) : undefined;
+      if (waiting && !toPayOf(waiting)) { held = null; cast++; send(waiting); continue; }
+      const spell = v.step === 'main1' && !v.stack.length ? legal.find((a) => a.type === 'castSpell') : undefined;
+      if (!waiting && spell?.type === 'castSpell') held = holdFor(spell, toPayOf(spell)?.cost ?? '', '');
+      const land = legal.find((a) => a.type === 'playLand');
+      const tap = held ? legal.find((a) => a.type === 'tapForMana') : undefined;
+      if (land) send(land);
+      else if (tap?.type === 'tapForMana') { taps++; tapped.add(tap.permanent); send(tap); }
+      else if (held && spell && !toPayOf(spell)) { held = null; cast++; send(spell); }
+      else { held = null; send({ type: 'pass' }); }
+    }
+    expect(cast).toBe(5);
+    expect(taps).toBeGreaterThanOrEqual(5);
+    expect(messages.filter((m) => m.type === 'error')).toEqual([]);
     session.dispose();
   });
 

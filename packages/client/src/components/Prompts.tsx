@@ -89,11 +89,15 @@ export function ChoicePrompt({ choice, view, me, busy, onHide }: { choice: Choic
   const title = PURPOSE_TITLE[choice.purpose] ?? 'Make a choice';
   const answer = (extra: { selected?: string[]; yes?: boolean; option?: number }) => act({ type: 'resolveChoice', choiceId: choice.id, ...extra });
 
+  /** Automatic payment is off, so the mana has to be there first. */
+  const payHint = choice.pays?.cost && (choice.pays.short || choice.kind === 'option') ? <p class="muted">You pay by hand: look at the board and tap for the mana first.</p> : null;
+
   if (choice.kind === 'yesNo') {
     return (
       <Modal title={title} onClose={onHide}
         footer={<><button type="button" class="ghost" onClick={onHide}>Look at the board</button><button type="button" disabled={busy} onClick={() => answer({ yes: false })}>No</button><button type="button" class="primary" disabled={busy} onClick={() => answer({ yes: true })}>{choice.purpose === 'counterUnlessPay' ? 'Yes, pay' : 'Yes'}</button></>}>
         <p class="prompt">{choice.prompt}</p>
+        {payHint}
       </Modal>
     );
   }
@@ -101,6 +105,7 @@ export function ChoicePrompt({ choice, view, me, busy, onHide }: { choice: Choic
     return (
       <Modal title={title} onClose={onHide} footer={<button type="button" class="ghost" onClick={onHide}>Look at the board</button>}>
         <p class="prompt">{choice.prompt}</p>
+        {payHint}
         <div class="option-list">
           {(choice.options?.length ?? 0) > 20 && <input type="search" value={filter} placeholder="Type to filter" aria-label="Filter the options" onInput={(e) => setFilter(e.currentTarget.value)} />}
           {(choice.options ?? []).map((o, i) => o.toLowerCase().includes(filter.trim().toLowerCase()) && <button type="button" key={i} disabled={busy} onClick={() => answer({ option: i })}>{o}</button>)}

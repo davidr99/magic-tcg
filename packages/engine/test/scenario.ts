@@ -1,6 +1,6 @@
 // Test helpers: build controlled board states from real card definitions.
 import {
-  applyAction, createGame, getLegalActions, type Action, type GameEvent, type GameState, type Permanent, type PlayerId,
+  applyAction, createGame, getLegalActions, type Action, type CardDef, type GameEvent, type GameState, type Permanent, type PlayerId,
 } from '../src/index.js';
 import { ALL_CARDS, CARDS_BY_ID, CURATED_IDS } from '@magic-tcg/cards';
 
@@ -55,6 +55,18 @@ export function addPermanent(state: GameState, player: PlayerId, nameOrId: strin
     damage: 0, plus1Counters: 0, attachments: [], isToken: !!def.isToken,
   };
   state.players[player].battlefield.push(perm);
+  return id;
+}
+
+/** Put a card made up for the test onto the battlefield, for rules that no playable card uses. */
+export function addCustom(state: GameState, player: PlayerId, def: Partial<CardDef> & { name: string }): string {
+  const card = `test:${def.name}`;
+  state.cardDefs[card] = {
+    id: card, manaCost: null, manaValue: 0, colors: [], typeLine: 'Enchantment', cardTypes: ['enchantment'], supertypes: [], subtypes: [], keywords: [], oracleText: '', ...def,
+  } as CardDef;
+  const id = `c${state.nextInstance++}`;
+  state.cardOf[id] = card;
+  state.players[player].battlefield.push({ id, owner: player, controller: player, tapped: false, summoningSick: false, enteredTurn: state.turn, damage: 0, plus1Counters: 0, attachments: [] });
   return id;
 }
 

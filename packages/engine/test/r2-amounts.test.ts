@@ -5,7 +5,7 @@ import {
 } from '../src/index.js';
 import { refreshDerived } from '../src/layers.js';
 import { redactEvents } from '../src/index.js';
-import { addPermanent, boardCard, freshGame, handCard, play } from './scenario.js';
+import { addCustom, addPermanent, boardCard, freshGame, handCard, play } from './scenario.js';
 
 const lands = (n: number, name: string): string[] => Array<string>(n).fill(name);
 const lib = lands(20, 'Mountain');
@@ -466,7 +466,8 @@ describe('time', () => {
     expect(on(s, 'Breezekeeper').summoningSick).toBe(false);
   });
   it('damage that is not removed', () => {
-    let s = start({ p1Hand: ['Shock', 'Shock'], p1Board: ['Patient Zero', 'Mountain'], p2Board: ['Centaur Courser'] });
+    let s = start({ p1Hand: ['Shock', 'Shock'], p1Board: ['Mountain', 'Mountain'], p2Board: ['Centaur Courser'] });
+    addCustom(s, 'p1', { name: 'Lasting Wounds', static: [{ kind: 'rule', rule: 'damageStays', who: 'any', q: 'q:{"ctl":"opp","t":["creature"]}' }] });
     const id = on(s, 'Centaur Courser', 'p2').id;
     s = cast(s, 'Shock', undefined, id);
     s = mainOf(mainOf(s, 'p2'), 'p1');

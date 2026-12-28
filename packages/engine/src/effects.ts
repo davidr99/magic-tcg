@@ -31,6 +31,8 @@ import { applyMechanic, attachWherePossible, makeBearer, ringTempts, startEngine
 import { addTied, compleated, emptyPools, extraFromTap, manaChoice, manaTags, notePaid, setTied, watchesMana } from './r2-mana.js';
 import { acting, addDone, noteDone, putCounters, spendCounter } from './amounts.js';
 import { rebaseTargets } from './legal.js';
+import { choosePayment } from './payment.js';
+import { donePaying, fromPool, onlyPool, paysNow } from './by-hand.js';
 import { applyAmountEffect, cumulativeUpkeep, finishAmountChoice, turnIncubator } from './amount-effects.js';
 import { MORE_TOKENS } from './r2-tokens.js';
 import { copyCounters, copySources, printedToken, ownerOf, r2TokenEffect, settleExcept } from './r2-tokens.js';
@@ -45,9 +47,14 @@ function emit(events: GameEvent[], e: GameEvent): void {
 // ---------------------------------------------------------------------------
 
 export function payManaCost(state: GameState, player: PlayerId, cost: string, events: GameEvent[], exclude: readonly string[] = [], help?: 'convoke' | 'improvise' | 'waterbend'): boolean {
-  const real = new Set(manaSources(state, player, exclude).map((x) => x.perm.id));
-  const plan = planMana(state, player, cost, exclude, help);
-  if (!plan) return false;
+  const byHand = paysNow(player);
+  const real = new Set(byHand ? [] : manaSources(state, player, exclude).map((x) => x.perm.id));
+  const plan = byHand ? fromPool(player, true, () => planMana(state, player, cost, exclude, help)).out : choosePayment(state, player, cost, exclude, help);
+  if (!plan) {
+    if (byHand && !onlyPool(player) && canPayMana(state, player, cost, exclude, help)) throw new Error(`Tap for mana first: this costs ${cost}`);
+    return false;
+  }
+  donePaying();
   const { sources } = plan;
   for (const id of sources) {
     const found = findPermanent(state, id);
@@ -1228,7 +1235,7 @@ export function requestChoice(
   state: GameState, events: GameEvent[],
   opts: {
     player: PlayerId; kind: PendingChoice['kind']; purpose: string; prompt: string; zone?: PendingChoice['zone'];
-    candidates?: CardRef[]; min?: number; max?: number; options?: string[]; resume: PendingChoice['resume'];
+    candidates?: CardRef[]; min?: number; max?: number; options?: string[]; aims?: PendingChoice['aims']; resume: PendingChoice['resume'];
   },
 ): void {
   const id = `c${state.nextChoiceId++}`;
@@ -1236,7 +1243,7 @@ export function requestChoice(
     id, player: opts.player, kind: opts.kind, purpose: opts.purpose, prompt: opts.prompt,
     ...(opts.zone ? { zone: opts.zone } : {}), ...(opts.candidates ? { candidates: opts.candidates } : {}),
     ...(opts.min !== undefined ? { min: opts.min } : {}), ...(opts.max !== undefined ? { max: opts.max } : {}),
-    ...(opts.options ? { options: opts.options } : {}), resume: opts.resume,
+    ...(opts.options ? { options: opts.options } : {}), ...(opts.aims ? { aims: opts.aims } : {}), resume: opts.resume,
   };
   state.pending = pending;
   emit(events, { type: 'choiceRequested', player: opts.player, choiceId: id, purpose: opts.purpose });

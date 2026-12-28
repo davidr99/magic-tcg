@@ -59,7 +59,8 @@ function choiceFields(a: Obj): { choiceId: string; selected?: string[]; yes?: bo
   need(isStr(a.choiceId), 'choiceId');
   need(optStrList(a.selected), 'selected');
   need(a.yes === undefined || typeof a.yes === 'boolean', 'yes');
-  need(a.option === undefined || isInt(a.option, 0, 50), 'option');
+  // A list of every creature type has hundreds of options.
+  need(a.option === undefined || isInt(a.option), 'option');
   const out: { choiceId: string; selected?: string[]; yes?: boolean; option?: number } = { choiceId: a.choiceId };
   if (a.selected !== undefined) out.selected = a.selected as string[];
   if (a.yes !== undefined) out.yes = a.yes as boolean;
@@ -92,6 +93,16 @@ export function validateAction(a: unknown): Action {
       need(isInt(a.ability, 0, 50), 'activateAbility.ability');
       need(optTargets(a.targets), 'activateAbility.targets');
       return { type: 'activateAbility', permanent: a.permanent, ability: a.ability as number, ...abilityHow(a), ...(a.targets ? { targets: a.targets as string[] } : {}) };
+    case 'tapForMana':
+      need(isStr(a.permanent), 'tapForMana.permanent');
+      need(typeof a.mana === 'string' && /^[WUBRGC]{1,500}$/.test(a.mana), 'tapForMana.mana');
+      return { type: 'tapForMana', permanent: a.permanent, mana: a.mana as string };
+    case 'untapMana':
+      need(isStr(a.permanent), 'untapMana.permanent');
+      return { type: 'untapMana', permanent: a.permanent };
+    case 'autoPay':
+      need(typeof a.on === 'boolean', 'autoPay.on');
+      return { type: 'autoPay', on: a.on };
     case 'special':
       need(isStr(a.card), 'special.card');
       need(a.how === 'suspend' || a.how === 'foretell' || a.how === 'plot' || a.how === 'faceUp', 'special.how');

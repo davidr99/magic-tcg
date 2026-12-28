@@ -21,9 +21,15 @@ describe('playable card set and catalogue', () => {
     expect(validatePlayableCards()).toEqual([]);
   });
 
+  it('leaves out Un-set, Arena-only and playtest cards, but keeps paper cards whose chosen printing is digital', () => {
+    const names = new Set(CATALOGUE.map((e) => e[1]));
+    for (const n of ['Patient Zero', 'Dwarven Confluencer', 'Phyrexian Broodstar']) expect(names.has(n), n).toBe(false);
+    for (const n of ['Palinchron', 'Mind Stone', 'Black Lotus']) expect(names.has(n), n).toBe(true);
+  });
+
   it('contains a large real Magic catalogue and consistent playable flags', () => {
     expect(TOTAL_CATALOGUE_CARDS).toBeGreaterThan(30000);
-    expect(CATALOGUE_SETS.length).toBeGreaterThan(300);
+    expect(CATALOGUE_SETS.length).toBeGreaterThan(250);
     expect(TOTAL_PLAYABLE_CARDS).toBeGreaterThan(1000);
     expect(CATALOGUE.length).toBe(TOTAL_CATALOGUE_CARDS);
     expect(new Set(CATALOGUE.map((e) => e[0])).size).toBe(CATALOGUE.length);

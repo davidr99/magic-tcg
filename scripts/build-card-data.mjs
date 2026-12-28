@@ -498,7 +498,21 @@ function convertLand(card, parsed, meta) {
 
 const oracle = await loadOracle();
 console.log(`Loaded ${oracle.length} oracle cards`);
-const filtered = oracle.filter((c) => !SKIP_LAYOUTS.has(c.layout) && c.lang === 'en');
+/**
+ * Only cards of the regular game: known to Vintage or Commander (legal, restricted or banned there). Leaves out
+ * Un-set and acorn cards, Arena-only (Alchemy) cards and playtest cards. Do not go by `digital` or `games` alone:
+ * they describe the printing Scryfall picked, which for some paper cards is an online one.
+ * Cards that were not out yet when the bulk file was downloaded are legal nowhere, so they are let through.
+ */
+const DATA_DATE = fs.statSync(ORACLE_PATH).mtime.toISOString().slice(0, 10);
+function isRegularCard(c) {
+  if (['vintage', 'commander'].some((f) => (c.legalities?.[f] ?? 'not_legal') !== 'not_legal')) return true;
+  const odd = ['funny', 'alchemy'].includes(c.set_type) || c.border_color === 'silver' || c.security_stamp === 'acorn' || !c.games?.includes('paper');
+  return !odd && (c.released_at || '') > DATA_DATE;
+}
+const deckCards = oracle.filter((c) => !SKIP_LAYOUTS.has(c.layout) && c.lang === 'en');
+const filtered = deckCards.filter(isRegularCard);
+console.log(`Left out ${deckCards.length - filtered.length} cards that are not part of the regular game`);
 
 // Sets present in the filtered catalogue, sorted by release date ascending.
 const setMap = new Map();

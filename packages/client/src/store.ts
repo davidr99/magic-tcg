@@ -6,6 +6,8 @@ import { Connection, socketUrl, type ConnStatus } from './net';
 import { LocalGameSession } from './localGame';
 import { describeEvent, refreshLogNames, type LogCtx, type LogLine } from './log';
 import { cardName } from './cards';
+import { loadSettings, saveSettings, type LayoutSettings } from './layout-settings';
+import { loadAutoPay, saveAutoPay } from './paying';
 import {
   buySingle, deleteDeck, loadProfile, openPack, persistProfile, recordMatch, resetProfile, saveDeck,
   type PackOpenResult, type SavedDeck, type SingleBuyResult, type TrainerProfile,
@@ -54,11 +56,16 @@ export interface AppState {
   busy: boolean;
   showRules: boolean;
   inviteCode: string | null;
-  inspect: { cardId: string; pinned?: boolean } | null;
+  /** The card being read; `at` is the card on the wide board that it opens next to. */
+  inspect: { cardId: string; pinned?: boolean; at?: HTMLElement } | null;
   profile: TrainerProfile;
   progressTab: ProgressTab | null;
   localGame: boolean;
   native: boolean;
+  /** How the player arranged the wide board. */
+  layout: LayoutSettings;
+  /** Lands are tapped for the player when they pay for something. */
+  autoPay: boolean;
 }
 
 function detectNative(): boolean {
@@ -115,6 +122,8 @@ let state: AppState = {
   progressTab: null,
   localGame: false,
   native: detectNative(),
+  layout: loadSettings(),
+  autoPay: loadAutoPay(),
 };
 
 const listeners = new Set<() => void>();
@@ -374,6 +383,19 @@ export function send(m: ClientMessage): boolean {
   const ok = conn?.send(m) ?? false;
   if (!ok) toast(state.native ? 'Offline game is not ready yet.' : 'Not connected to the server. Reconnecting…', 'error');
   return ok;
+}
+
+/** False when it could not be saved for the next visit. */
+export function changeLayout(change: (now: LayoutSettings) => LayoutSettings): boolean {
+  const layout = change(state.layout);
+  update({ layout });
+  return saveSettings(layout);
+}
+
+/** The game is told by the game screen, which also does that for each new game. */
+export function setAutoPay(on: boolean): void {
+  update({ autoPay: on });
+  saveAutoPay(on);
 }
 
 export function setName(name: string): void {

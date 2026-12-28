@@ -1290,7 +1290,7 @@ export interface CastExtra {
 export type AsideKind = 'foretold' | 'plotted' | 'warped' | 'suspended' | 'rebound';
 export interface AsideCard { how: AsideKind; turn: number; time?: number }
 /** What has been settled so far about a card being cast by an effect. */
-export interface CastNowStep { how?: number; targets?: string[]; pay?: string[]; split?: number[] }
+export interface CastNowStep { /** The way that was picked, as JSON text; -1: not at all. */ how?: string | -1; targets?: string[]; pay?: string[]; split?: number[] }
 
 /** An extra or alternative way to cast a card. */
 export interface CastOptions {
@@ -1640,6 +1640,8 @@ export interface PlayerState {
   mana?: Color2[];
   /** Unspent mana with a restriction, a rider or a longer life. */
   tiedMana?: TiedMana[];
+  /** Nothing is tapped for them: they pay with the mana they tapped for themself. */
+  paysByHand?: true;
   poison?: number;
   energy?: number;
   speed?: number;
@@ -1875,7 +1877,21 @@ export interface PendingChoice {
   min?: number;
   max?: number;
   options?: string[];
+  /** The options are targets. */
+  aims?: Aims;
   resume: PendingResume;
+}
+
+/** What a choice between targets is about, for a screen that lets players click them. */
+export interface Aims {
+  /** For each option the permanent, card, player or stack item; '' for no target. */
+  ids: string[];
+  /** What needs the target: a permanent or card, or an item on the stack. */
+  from: string;
+  /** The targets chosen before this one. */
+  picked?: string[];
+  /** The target it already has, which may stay: the first option. */
+  now?: string;
 }
 
 export interface CardRef {
@@ -1884,6 +1900,8 @@ export interface CardRef {
 }
 
 export interface GameState {
+  /** Permanents tapped for mana by hand since the last other action. `fixed`: something came of it, so it cannot be taken back. */
+  floated?: { perm: string; mana: Color2[]; tied: TiedMana[]; fixed?: boolean }[];
   version: string;
   seed: number;
   rng: number;
@@ -1971,14 +1989,27 @@ export interface GameConfig {
 
 export type DeckInput = [string[], string[]] | { p1: string[]; p2: string[] };
 
+/** What an action costs a player who pays by hand, as long as the mana in their pool does not cover it. */
+export interface ToPay {
+  cost: string;
+  /** They have to tap for more mana first. Without this, creatures, artifacts or cards can pay for the rest. */
+  short?: true;
+}
+
 export type Action =
   | { type: 'keepHand' }
   | { type: 'mulligan' }
   | { type: 'playLand'; card: string; face?: number }
-  | { type: 'castSpell'; card: string; targets?: string[]; x?: number; modes?: number[]; kicked?: boolean; flashback?: boolean; face?: number; pay?: string[]; /** Way of casting and optional costs, by name; `split`: how `pay` divides over several costs. */ way?: string; extra?: string[]; split?: number[] }
-  | { type: 'activateAbility'; permanent: string; ability: number; targets?: string[]; x?: number; pay?: string[]; split?: number[] }
+  | { type: 'castSpell'; toPay?: ToPay; card: string; targets?: string[]; x?: number; modes?: number[]; kicked?: boolean; flashback?: boolean; face?: number; pay?: string[]; /** Way of casting and optional costs, by name; `split`: how `pay` divides over several costs. */ way?: string; extra?: string[]; split?: number[] }
+  | { type: 'activateAbility'; toPay?: ToPay; permanent: string; ability: number; targets?: string[]; x?: number; pay?: string[]; split?: number[] }
   /** Actions that do not use the stack. `alt` turns a manifested card face up for its mana cost. */
-  | { type: 'special'; card: string; how: 'suspend' | 'foretell' | 'plot' | 'faceUp'; x?: number; alt?: boolean; pay?: string[]; split?: number[] }
+  /** Tap a permanent for mana that stays in the pool. `mana`: one letter for each mana it gives, as listed by the legal actions. */
+  | { type: 'tapForMana'; permanent: string; mana: string }
+  /** Take back tapping it, while nothing else has happened since. */
+  | { type: 'untapMana'; permanent: string }
+  /** Turn automatic payment on or off, at any time. Without it only the mana in the pool is spent. */
+  | { type: 'autoPay'; on: boolean }
+  | { type: 'special'; toPay?: ToPay; card: string; how: 'suspend' | 'foretell' | 'plot' | 'faceUp'; x?: number; alt?: boolean; pay?: string[]; split?: number[] }
   /** `targets` sends attackers at a planeswalker; the others attack the player. */
   | { type: 'declareAttackers'; attackers: string[]; targets?: Record<string, string> }
   | { type: 'declareBlockers'; blocks: Record<string, string> }

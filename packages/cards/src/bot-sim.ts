@@ -120,9 +120,14 @@ function guess(state: GameState): GameState {
     spots.forEach((at, i) => { out[at] = cards[i]!; });
     return out;
   };
+  const side = (p: PlayerId): GameState['players'][PlayerId] => {
+    // A player who taps their lands by hand is played as if they were tapped for them.
+    const { paysByHand: _, ...rest } = state.players[p];
+    return { ...rest, library: mix(rest.library) };
+  };
   return {
     ...state,
-    players: { p1: { ...state.players.p1, library: mix(state.players.p1.library) }, p2: { ...state.players.p2, library: mix(state.players.p2.library) } },
+    players: { p1: side('p1'), p2: side('p2') },
     rng: holder.rng,
   };
 }

@@ -3,6 +3,7 @@ import { createMagicServer, type MagicServer } from '../src/server.js';
 import { silentLogger } from '../src/util.js';
 import { STARTER_DECKS } from '@magic-tcg/cards';
 import { TestClient } from './client.js';
+import { freshGame, handCard } from '../../engine/test/scenario.js';
 
 let server: MagicServer;
 let port = 0;
@@ -38,6 +39,30 @@ describe('HTTP server', () => {
 });
 
 describe('WebSocket rooms and gameplay', () => {
+  it('any option of a long list can be chosen, such as the last creature type', async () => {
+    const c1 = await TestClient.hello(port);
+    const c2 = await TestClient.hello(port);
+    c1.send({ type: 'createRoom', name: 'Ada' });
+    const { room } = await c1.waitFor('roomState', () => true);
+    c2.send({ type: 'joinRoom', code: room.code, name: 'Bob' });
+    await c2.waitFor('roomState', () => true);
+    await readyUp(c1, c2, STARTER_DECKS[0]!.id, STARTER_DECKS[1]!.id);
+    await c1.waitFor('gameView', () => true);
+    const game = freshGame({ p1Hand: ['Adaptive Automaton'], p1Board: ['Forest', 'Forest', 'Forest'] });
+    server.hub.rooms.get(room.code)!.game = game;
+    c1.clear();
+    c1.send({ type: 'gameAction', action: { type: 'castSpell', card: handCard(game, 'p1', 'Adaptive Automaton') } });
+    const { pendingChoice } = await c1.waitFor('gameView', (m) => !!m.pendingChoice?.options);
+    const options = pendingChoice!.options!;
+    expect(options.length).toBeGreaterThan(300);
+    c1.clear();
+    c1.send({ type: 'resolveChoice', choiceId: pendingChoice!.id, option: options.length - 1 });
+    const { view } = await c1.waitFor('gameView', (m) => !m.pendingChoice);
+    expect(view.players.p1.battlefield.find((x) => x.chosen)?.chosen).toEqual([options.at(-1)]);
+    await c1.close();
+    await c2.close();
+  });
+
   it('rejects unknown paths and bad handshakes cleanly', async () => {
     const c = await TestClient.connect(port);
     c.sendRaw('this is not json');

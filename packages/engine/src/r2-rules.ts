@@ -1,5 +1,6 @@
 // Combat, untapping, control, phasing and turn structure beyond the basics: control and other changes that last as long as
 // something holds, goad, extra blocks, bands, extra and skipped phases, phasing, and Auras on players.
+import { onlyPool } from './by-hand.js';
 import type {
   ChangeStatic, Color, Cond, Effect, EffectCtx, EffectTarget, GameEvent, GameState, Keyword, Modifier, PendingChoice, PermanentEffectTarget, Permanent, PlayerId, Query, QueryKind, Side, Step,
 } from './types.js';
@@ -612,7 +613,7 @@ export function blockersError(state: GameState, player: PlayerId, blocks: Record
   if (ids.length > most) return `No more than ${most} creature${most === 1 ? '' : 's'} can block`;
   if (ids.some((id) => lacksCompany(state, id, ids, 'blockWith'))) return 'That creature can only block together with others';
   const mana = blockTaxOf(state, player, blocks, false);
-  if (mana > 0 && !canPayMana(state, player, `{${mana}}`)) return `You have to pay {${mana}} to block like that`;
+  if (mana > 0 && !canPayMana(state, player, `{${mana}}`)) return `You have to pay {${mana}} to block like that${onlyPool(player) ? ': tap for the mana first' : ''}`;
   if (blockTaxOf(state, player, blocks, true) > state.players[player].life) return 'You do not have enough life to block like that';
   return null;
 }

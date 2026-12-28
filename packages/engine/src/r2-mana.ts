@@ -82,8 +82,16 @@ function serves(p: ManaPurpose, on: Spending): boolean {
 }
 const matchesSource = (def: CardDef, q: string): boolean => cardInZoneMatches(def, parseQuery(q));
 
+let filling = false;
+/** Runs `fn` while mana is made for the pool: what it may be spent on is checked once it is spent. */
+export function fillingPool<T>(fn: () => T): T {
+  const outer = filling;
+  filling = true;
+  try { return fn(); } finally { filling = outer; }
+}
+
 export function maySpend(limit: ManaLimit | undefined): boolean {
-  if (!limit) return true;
+  if (!limit || filling) return true;
   if (!current) return !limit.for;
   const on = current;
   if (limit.not?.some((p) => serves(p, on))) return false;
@@ -241,14 +249,28 @@ export function extraFromTap(state: GameState, player: PlayerId, perm: Permanent
   return all.slice(units.length).map((u) => settleColor(state, player, u.colors));
 }
 
+/** How often the player's other cards ask for each colour. */
+export function wanted(state: GameState, player: PlayerId): Record<string, number> {
+  const want: Record<string, number> = {};
+  const count = (cost: string | null | undefined): void => { for (const p of parseManaCost(cost?.replaceAll('{X}', '')).pips) for (const c of p.split('/')) want[c] = (want[c] ?? 0) + 1; };
+  for (const id of state.players[player].hand) if (id !== current?.id) count(defOf(state, id).manaCost);
+  for (const x of state.players[player].battlefield) for (const a of defOf(state, x.id).activated ?? []) count(a.cost.mana);
+  return want;
+}
+
+/** Unspent mana in the order in which it should pay for generic costs: colourless, then the colours needed least. */
+export function spendOrder(state: GameState, player: PlayerId, pool: readonly Color2[]): readonly Color2[] {
+  if (pool.every((c) => c === pool[0])) return pool;
+  const want = wanted(state, player);
+  const rank = (c: Color2): number => (c === 'C' ? -1 : want[c] ?? 0);
+  return [...pool].sort((a, b) => rank(a) - rank(b));
+}
+
 /** Which colour to give mana that is not needed right away: what the player's hand asks for most. */
 export function settleColor(state: GameState, player: PlayerId, colors: readonly ManaColor[]): Color2 {
   const list: Color2[] = colors.includes('any') ? ALL : colors as Color2[];
   if (list.length === 1) return list[0]!;
-  const want: Record<string, number> = {};
-  const count = (cost: string | null | undefined): void => { for (const p of parseManaCost(cost?.replaceAll('{X}', '')).pips) for (const c of p.split('/')) want[c] = (want[c] ?? 0) + 1; };
-  for (const id of state.players[player].hand) count(defOf(state, id).manaCost);
-  for (const x of state.players[player].battlefield) for (const a of defOf(state, x.id).activated ?? []) count(a.cost.mana);
+  const want = wanted(state, player);
   return [...list].sort((a, b) => (want[b] ?? 0) - (want[a] ?? 0))[0]!;
 }
 
@@ -333,6 +355,8 @@ export function emptyPools(state: GameState, turnEnds = false): void {
 /** What the last payment was made with, until the spell or ability it paid for is on the stack. */
 let lastPaid: { riders: { r: ManaRider; source: string }[]; kinds: string[]; spent: string } | null = null;
 export function notePaid(what: typeof lastPaid): void { lastPaid = what; }
+/** The mana of the last payment, one letter each. */
+export const spentLast = (): string => lastPaid?.spent ?? '';
 
 /** Tell a spell or ability what its mana was, and let that mana's "when you spend this mana" abilities trigger. */
 export function settlePaid(state: GameState, item: StackItem, _events: GameEvent[]): void {

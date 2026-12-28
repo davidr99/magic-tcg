@@ -39,6 +39,8 @@ export function shouldAutoPass(state: GameState, p: PlayerId): boolean {
 function shouldAutoPassNow(state: GameState, p: PlayerId): boolean {
   if (state.phase !== 'play' || state.priority !== p) return false;
   const isActive = p === state.activePlayer;
+  // Mana tapped for by hand would be lost with the step.
+  if (state.floated?.length) return false;
   const instants = hasInstantActions(state, p);
 
   // The active player always chooses when to leave a main phase with an empty stack.
@@ -71,6 +73,9 @@ export function doPass(state: GameState, p: PlayerId, events: GameEvent[]): void
   advanceStep(state, events);
 }
 
+/** Something has just entered, such as a card that came back from exile, and still needs a decision. */
+const waitsToEnter = (state: GameState): boolean => !!state.entering?.length || !!state.arriving?.length;
+
 /** Run state-based actions and auto-pass until input is needed or the game ends. */
 export function settle(state: GameState, events: GameEvent[]): void {
   let guard = 0;
@@ -80,6 +85,8 @@ export function settle(state: GameState, events: GameEvent[]): void {
     checkStateBasedActions(state, events);
     collectTriggers(state, events);
     if (state.phase !== 'play' || state.pending) return;
+    // Asked before anything else happens.
+    if (waitsToEnter(state)) continue;
     if (applyLegendRule(state, events)) return;
     if (state.turnEnding) {
       delete state.turnEnding;
@@ -510,7 +517,7 @@ export function resolveCombatDamage(state: GameState, events: GameEvent[]): void
     // What triggered on first-strike damage resolves before the other creatures deal theirs.
     collectTriggers(state, events);
     if (state.phase !== 'play') combat.damageDone = true;
-    if (state.phase !== 'play' || state.pending || state.triggerQueue?.length) return;
+    if (state.phase !== 'play' || state.pending || state.triggerQueue?.length || waitsToEnter(state)) return;
     dealCombatRound(state, events, combat, false);
     checkStateBasedActions(state, events);
   } else {

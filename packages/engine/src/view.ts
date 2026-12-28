@@ -1,11 +1,12 @@
 // Player views and event redaction. Everything sent to a client goes through here.
 import { HIDDEN_CARD } from './castways.js';
 import type {
-  AsideKind, CardDef, CardRef, Color, GameEvent, GameState, Keyword, PendingChoice, PlayerId, Step,
+  AsideKind, CardDef, CardRef, Color, GameEvent, GameState, Keyword, PendingChoice, Permanent, PlayerId, Step, TiedMana, ToPay,
 } from './types.js';
 import {
-  canAttackNow, canBlockNow, defOf, effectivePower, effectiveToughness, keywordsOf, opponentOf,
+  canAttackNow, canBlockNow, canPayMana, defOf, effectivePower, effectiveToughness, hasX, keywordsOf, opponentOf,
 } from './core.js';
+import { fromPool, manaAsked, paysChoice } from './by-hand.js';
 import { requiredBlockers } from './blocking.js';
 import { describeChosen } from './entry.js';
 import { blockerBlockReason } from './legal.js';
@@ -45,6 +46,10 @@ export interface PermanentView {
   faceDown?: boolean;
   /** What your own face-down permanent really is; never sent to the opponent. */
   trueCard?: string;
+  /** Stands for everything else that sets it apart, such as a regeneration shield. Otherwise equal permanents with the same traits are interchangeable. */
+  traits?: string;
+  /** Cards in exile that go with it: exiled until it leaves, or "exiled with" it. Not those that wait there to be cast later (see `aside`). */
+  holds?: CardRef[];
 }
 
 export interface PlayerSideView {
@@ -65,6 +70,8 @@ export interface PlayerSideView {
   poison?: number;
   energy?: number;
   experience?: number;
+  /** Automatic payment is off. Only for the player themself. */
+  paysByHand?: boolean;
   /** Unspent mana that can only be spent in some ways, lasts or does something when spent. */
   tiedMana?: string[];
   /** Speed (1 to 4, for some more); how often the Ring has tempted them. */
@@ -111,7 +118,7 @@ export interface CombatView {
   mustBlock?: Record<string, string>;
 }
 
-export type ChoiceView = Omit<PendingChoice, 'resume'>;
+export type ChoiceView = Omit<PendingChoice, 'resume'> & { /** For a player who pays by hand: the mana this is about, which they can tap for now. */ pays?: ToPay };
 
 export interface PlayerView {
   viewer: PlayerId | null;
@@ -134,6 +141,35 @@ export interface PlayerView {
   lifeTotals: Record<PlayerId, number>;
 }
 
+const shortHash = (text: string): string => {
+  let h = 0;
+  for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+};
+
+/** Left out of a permanent's traits: what the view shows anyway, the engine's own bookkeeping, and history that changes nothing about how it plays from now on. */
+const NO_TRAIT = new Set<keyof Permanent>([
+  'id', 'owner', 'controller', 'tapped', 'summoningSick', 'enteredTurn', 'damage', 'plus1Counters', 'counters', 'attachments', 'attachedTo', 'isToken', 'marks', 'chosen', 'faceDown', 'trueCard', 'bearer', 'saddled',
+  'stamp', 'animatedAt', 'deathtouchDamage', 'markedDestroyed', 'turned', 'seenBy', 'helpedBy',
+  'attackedTurn', 'lastAttack', 'fought', 'dealt', 'wasCast', 'spent', 'spentKinds', 'from',
+]);
+/** What sets a permanent apart besides what the view shows; undefined for an ordinary one. */
+function traitsOf(state: GameState, perm: Permanent): string | undefined {
+  // Any two face-down cards may be different ones, and nothing about them may leak.
+  if (perm.faceDown) return undefined;
+  const inExile = (id: string) => state.players.p1.exile.includes(id) || state.players.p2.exile.includes(id);
+  // What it holds, or is bound to, is its own.
+  if (perm.exiledUntilLeaves?.length || perm.handUntilLeaves?.length || perm.paired || perm.heldBy || state.linked?.[perm.id]?.some(inExile)) return `only ${perm.id}`;
+  const own = (Object.entries(perm) as [keyof Permanent, unknown][]).filter(([k, x]) => !NO_TRAIT.has(k) && x && !(Array.isArray(x) && x.length === 0)).sort(([a], [b]) => (a < b ? -1 : 1));
+  const about = [
+    ...(state.watched ?? []).filter((w) => w.ids.includes(perm.id)).map((w) => [w.ev, w.text]),
+    ...(state.delayed ?? []).filter((d) => d.subject === perm.id || d.targets.includes(perm.id) || d.mem?.includes(perm.id)).map((d) => [d.at, d.effects]),
+  ];
+  if (!own.length && !about.length) return undefined;
+  // Which spell caused a change, and when, makes no difference.
+  return shortHash(JSON.stringify([own, about], (k, x: unknown) => (k === 'stamp' || k === 'sourceId' ? undefined : x)));
+}
+
 const shown = new WeakMap<CardDef, CardDef>();
 /** A changed definition under an id of its own, so clients can tell it from the printed card. */
 function shownDef(state: GameState, id: string): CardDef {
@@ -145,9 +181,7 @@ function shownDef(state: GameState, id: string): CardDef {
     const text = JSON.stringify(def);
     if (text === JSON.stringify(base)) out = base;
     else {
-      let h = 0;
-      for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) >>> 0;
-      out = { ...def, id: `${def.id}^${h.toString(36)}`, art: def.art ?? def.id };
+      out = { ...def, id: `${def.id}^${shortHash(text)}`, art: def.art ?? def.id };
     }
     shown.set(def, out);
   }
@@ -156,6 +190,19 @@ function shownDef(state: GameState, id: string): CardDef {
 
 function cardRef(state: GameState, id: string): CardRef {
   return { instanceId: id, cardId: state.cardOf[id] ?? '' };
+}
+
+/** A card in exile; one that lies face down is unknown to most. */
+function exiledRef(state: GameState, id: string, viewer: PlayerId | null): CardRef {
+  const owner: PlayerId = state.players.p1.exile.includes(id) ? 'p1' : 'p2';
+  const secret = (state.players[owner].aside?.[id]?.how === 'foretold' && viewer !== owner) || (state.veiled?.[id] && state.veiled[id] !== viewer) || (state.downExile?.[id] !== undefined && state.downExile[id] !== viewer);
+  return secret ? { instanceId: id, cardId: HIDDEN_CARD.id } : cardRef(state, id);
+}
+
+/** The cards in exile that go with a permanent. */
+function heldCards(state: GameState, perm: Permanent, viewer: PlayerId | null): CardRef[] {
+  const ids = new Set([...(perm.exiledUntilLeaves ?? []), ...(perm.handUntilLeaves ?? []), ...(state.linked?.[perm.id] ?? [])]);
+  return [...ids].filter((id) => (['p1', 'p2'] as const).some((p) => state.players[p].exile.includes(id) && !state.players[p].aside?.[id])).map((id) => exiledRef(state, id, viewer));
 }
 
 /** May `viewer` see the top card of this player's library? */
@@ -188,6 +235,9 @@ function blockLimits(state: GameState): { blockLimits?: Record<string, number> }
   return many.length ? { blockLimits: Object.fromEntries(many) } : {};
 }
 
+/** Mana that only remembers where it came from (a Treasure, a snow land) is spent like any other. */
+const isPlain = (m: TiedMana): boolean => !m.only && !m.rider && !m.keep;
+
 export function getPlayerView(state: GameState, viewer: PlayerId | null): PlayerView {
   const changed: Record<string, CardDef> = {};
   const sideFor = (p: PlayerId): PlayerSideView => {
@@ -199,11 +249,13 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
       handCount: ps.hand.length,
       libraryCount: ps.library.length,
       graveyard: ps.graveyard.map((id) => cardRef(state, id)),
-      exile: ps.exile.map((id) => ((ps.aside?.[id]?.how === 'foretold' && viewer !== p) || (state.veiled?.[id] && state.veiled[id] !== viewer) || (state.downExile?.[id] !== undefined && state.downExile[id] !== viewer) ? { instanceId: id, cardId: HIDDEN_CARD.id } : cardRef(state, id))),
+      exile: ps.exile.map((id) => exiledRef(state, id, viewer)),
       battlefield: ps.battlefield.map((perm) => {
         const def = shownDef(state, perm.id);
         visibleDefs.add(def.id);
         if (!state.cardDefs[def.id]) changed[def.id] = def;
+        const traits = traitsOf(state, perm);
+        const holds = heldCards(state, perm, viewer);
         return {
           id: perm.id, cardId: def.id, owner: perm.owner, controller: perm.controller,
           tapped: perm.tapped, summoningSick: perm.summoningSick, enteredTurn: perm.enteredTurn,
@@ -217,14 +269,15 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
           ...(perm.saddled === state.turn ? { saddled: true } : {}), ...(perm.bearer ? { bearer: true } : {}),
           ...(perm.chosen ? { chosen: Object.entries(perm.chosen).map(([c, v]) => describeChosen(c, v!)) } : {}),
           ...(perm.faceDown ? { faceDown: true } : {}), ...(perm.faceDown && perm.trueCard && viewer && seesFace(state, viewer, perm) ? { trueCard: perm.trueCard } : {}),
+          ...(traits ? { traits } : {}), ...(holds.length ? { holds } : {}),
         };
       }),
       ...(ps.emblems?.length ? { emblems: ps.emblems.map((x) => ({ id: x.id, cardId: state.cardOf[x.id] ?? '', text: defOf(state, x.id).oracleText })) } : {}),
       ...(ps.phased?.length ? { phased: ps.phased.map((x) => cardRef(state, x.id)) } : {}),
       landsPlayedThisTurn: ps.landsPlayedThisTurn,
-      ...(ps.mana?.length ? { mana: [...ps.mana] } : {}), ...(ps.poison ? { poison: ps.poison } : {}), ...(ps.energy ? { energy: ps.energy } : {}),
-      ...(ps.experience ? { experience: ps.experience } : {}),
-      ...(ps.tiedMana?.length ? { tiedMana: ps.tiedMana.map((m) => m.c) } : {}), ...(ps.speed ? { speed: ps.speed } : {}), ...(ps.ring ? { ring: ps.ring } : {}),
+      ...(ps.mana?.length || ps.tiedMana?.some(isPlain) ? { mana: [...(ps.mana ?? []), ...(ps.tiedMana ?? []).filter(isPlain).map((m) => m.c)] } : {}), ...(ps.poison ? { poison: ps.poison } : {}), ...(ps.energy ? { energy: ps.energy } : {}),
+      ...(ps.experience ? { experience: ps.experience } : {}), ...(ps.paysByHand && viewer === p ? { paysByHand: true } : {}),
+      ...(ps.tiedMana?.some((m) => !isPlain(m)) ? { tiedMana: ps.tiedMana.filter((m) => !isPlain(m)).map((m) => m.c) } : {}), ...(ps.speed ? { speed: ps.speed } : {}), ...(ps.ring ? { ring: ps.ring } : {}),
       ...(state.monarch === p ? { monarch: true } : {}), ...(ps.playable?.length ? { playable: ps.playable.map((x) => x.id).filter((id) => state.players.p1.exile.includes(id) || state.players.p2.exile.includes(id)) } : {}),
       ...(topVisible(state, p, viewer) ? { top: cardRef(state, ps.library[0]!) } : {}),
       ...(ps.dungeon ? { dungeon: { name: ps.dungeon.id, room: DUNGEONS[ps.dungeon.id]?.[ps.dungeon.room]?.name ?? '' } } : {}), ...(state.initiative === p ? { initiative: true } : {}),
@@ -245,7 +298,11 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
   });
 
   const pending: ChoiceView | null = state.pending ? (() => {
-    const { resume: _resume, ...rest } = state.pending;
+    const { resume: _resume, aims, ...shown } = state.pending;
+    // Only whoever chooses clicks the targets.
+    const cost = viewer && paysChoice(state, viewer) ? manaAsked(state.pending) : undefined;
+    const short = !!cost && !hasX(cost) && !fromPool(viewer!, true, () => canPayMana(state, viewer!, cost)).out;
+    const rest = { ...shown, ...(aims && state.pending.player === viewer ? { aims } : {}), ...(cost !== undefined ? { pays: { cost, ...(short ? { short: true as const } : {}) } } : {}) };
     const hideCandidates = isHiddenZone(state.pending.zone) && state.pending.player !== viewer;
     if (hideCandidates) {
       // The prompt can name the hidden cards too.

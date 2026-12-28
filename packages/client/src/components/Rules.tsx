@@ -35,7 +35,7 @@ export function Rules() {
       <section>
         <h3>Mana</h3>
         <p>
-          Lands and mana creatures tap for mana. The game <b>pays mana costs automatically</b> when you cast a spell or activate an ability — it prefers lands over creatures and uses matching colours for coloured pips.
+          Lands and mana creatures tap for mana. <b>Click one to tap it</b>; if it can give different mana you choose which. The mana waits beside your life total, is spent first, and is lost when the step ends. Click the permanent again to take it back while you have done nothing else. The game <b>pays the rest automatically</b> when you cast a spell or activate an ability, and keeps what your other cards need where it can. To do all of it yourself, turn off <b>Auto-pay</b> beside your life total: pick a card, then tap for its mana, and it is cast once the mana is there.
           {' '}
           <span class="aspect-legend inline">
             {['W', 'U', 'B', 'R', 'G', 'C'].map((s) => <span key={s}><ManaSymbol sym={s} size={17} /> {({ W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colourless' } as Record<string, string>)[s]}</span>)}
@@ -51,7 +51,7 @@ export function Rules() {
       <section>
         <h3>Combat</h3>
         <ul>
-          <li><b>Attackers</b>: on your turn, click your creatures to select them, then press <b>Attack</b>. Tapped creatures, creatures with summoning sickness and creatures with defender cannot attack.</li>
+          <li><b>Attackers</b>: on your turn, click your creatures to select them, then press <b>Attack</b>. A creature with abilities opens a menu where you choose between attacking and using them; the same goes for blocking. Tapped creatures, creatures with summoning sickness and creatures with defender cannot attack.</li>
           <li><b>Planeswalkers</b>: use one loyalty ability of each of your planeswalkers per turn, in your main phase. When your opponent has a planeswalker, choose for each attacker whether it attacks them or the planeswalker. Damage removes loyalty, and at 0 loyalty the planeswalker is gone.</li>
           <li><b>Blockers</b>: the defending player clicks one of their creatures and then the attacking creature it blocks. A creature can block only one attacker; several creatures may gang-block one attacker.</li>
           <li><b>Flying</b> attackers can only be blocked by creatures with flying or reach. <b>Menace</b> attackers need two or more blockers. <b>Unblockable</b> attackers cannot be blocked at all.</li>
