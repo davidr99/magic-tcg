@@ -7,6 +7,7 @@ import { LocalGameSession } from './localGame';
 import { describeEvent, refreshLogNames, type LogCtx, type LogLine } from './log';
 import { cardName } from './cards';
 import { loadSettings, saveSettings, type LayoutSettings } from './layout-settings';
+import { loadAutoPay, saveAutoPay } from './paying';
 import {
   buySingle, deleteDeck, loadProfile, openPack, persistProfile, recordMatch, resetProfile, saveDeck,
   type PackOpenResult, type SavedDeck, type SingleBuyResult, type TrainerProfile,
@@ -63,6 +64,8 @@ export interface AppState {
   native: boolean;
   /** How the player arranged the wide board. */
   layout: LayoutSettings;
+  /** Lands are tapped for the player when they pay for something. */
+  autoPay: boolean;
 }
 
 function detectNative(): boolean {
@@ -120,6 +123,7 @@ let state: AppState = {
   localGame: false,
   native: detectNative(),
   layout: loadSettings(),
+  autoPay: loadAutoPay(),
 };
 
 const listeners = new Set<() => void>();
@@ -386,6 +390,12 @@ export function changeLayout(change: (now: LayoutSettings) => LayoutSettings): b
   const layout = change(state.layout);
   update({ layout });
   return saveSettings(layout);
+}
+
+/** The game is told by the game screen, which also does that for each new game. */
+export function setAutoPay(on: boolean): void {
+  update({ autoPay: on });
+  saveAutoPay(on);
 }
 
 export function setName(name: string): void {

@@ -302,6 +302,12 @@ select { padding: 8px 10px; }
 .life-total b { font-family: var(--display); font-size: 1.35rem; color: #ffe6a8; line-height: 1.15; }
 .life-total b.low { color: #ff7f75; }
 .mana-pool { display: inline-flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+.autopay { display: inline-flex; align-items: center; gap: 7px; padding: 4px 8px; min-height: 30px; border-radius: 10px; background: #150d30; border: 1px solid #ffffff1f; color: var(--muted); font-size: 12.5px; line-height: 1.15; text-align: left; white-space: nowrap; }
+.autopay i { position: relative; flex: none; width: 26px; height: 15px; border-radius: 999px; background: #ffffff24; transition: background 0.15s; }
+.autopay i::after { content: ''; position: absolute; left: 2px; top: 2px; width: 11px; height: 11px; border-radius: 50%; background: #d9d2ee; transition: transform 0.15s; }
+.autopay[aria-checked='true'] i { background: var(--gold); }
+.autopay[aria-checked='true'] i::after { transform: translateX(11px); background: #2b2410; }
+.autopay b { margin-left: 5px; color: #ece6ff; }
 .mana-orb { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; padding: 0 5px; border-radius: 999px; font-weight: 800; font-size: 0.9rem; line-height: 1; border: 1px solid #ffffff66; box-shadow: inset 0 -4px 7px #0005, inset 0 3px 5px #fff5, 0 1px 4px #000a; animation: orb-pop 0.22s ease-out; }
 .mana-orb.orb-w { background: #f4ecc9; color: #2b2410; }
 .mana-orb.orb-u { background: #2f7fd6; color: #fff; }
@@ -439,6 +445,8 @@ select { padding: 8px 10px; }
 .orb-spot { position: absolute; transform: translate(-50%, -50%); }
 .wide-board .orb-spot .mana-orb { box-sizing: border-box; min-width: calc(var(--e) * 0.245); height: calc(var(--e) * 0.245); padding: 0 3px; }
 
+.edge .autopay { flex: none; align-self: flex-end; margin: 0 0 10px calc(var(--e) * 0.16); z-index: 3; }
+.edge .autopay b { display: block; margin: 0; }
 .heaps { flex: none; display: flex; gap: 12px; padding: 7px 12px; }
 .heap { display: grid; grid-template-rows: minmax(0, 1fr) auto; justify-items: center; gap: 1px; height: 100%; padding: 0; background: none; border: 0; box-shadow: none; color: var(--muted); font-size: 13px; font-weight: 400; line-height: 1.25; }
 .heap-card { position: relative; height: 100%; min-height: 0; aspect-ratio: 63 / 88; box-sizing: border-box; display: grid; place-items: center; border-radius: 6px; }
@@ -456,6 +464,8 @@ button.heap:hover .heap-card { border-color: var(--gold2); }
 .away-note { position: absolute; bottom: 4px; color: var(--danger); font-weight: 700; background: #0b0820e6; border: 1px solid var(--danger); border-radius: 999px; padding: 1px 10px; font-size: 0.85rem; }
 
 .fan { flex: 1; min-width: 0; display: flex; justify-content: center; align-items: flex-start; box-sizing: border-box; height: 100%; padding: 10px 12px 0; }
+/* The first card of a full hand is slanted and reaches out. */
+.autopay + .fan { padding-left: 26px; }
 .fan > .muted { align-self: center; }
 .fan-card { position: relative; flex: none; width: var(--cw); transform: translateY(var(--drop)) rotate(var(--turn)); transform-origin: 50% 140%; transition: transform 0.15s; }
 .fan-card:hover, .fan-card:focus-within, .fan-card:has(.selected) { transform: translateY(-34%); z-index: 9; }

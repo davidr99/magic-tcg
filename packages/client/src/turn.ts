@@ -51,12 +51,14 @@ export interface Picks {
   blocks?: { pairs: number; blocker: boolean; allowed: boolean; required: boolean };
   /** The player put away a choice that is still open. */
   choiceHidden?: boolean;
+  /** Paying by hand for something they picked: its name, what it costs, whether other cards can pay the rest, and whether it can only be paid after untapping something, or not at all. */
+  paying?: { name: string; cost: string; helped: boolean; stuck?: 'untap' | 'lost' };
   /** Mana was tapped for by hand and can still be spent. */
   manaReady?: boolean;
   canPlayLand?: boolean;
 }
 
-export interface Tip { text: string; go: boolean }
+export interface Tip { /** Shown as mana symbols in front of the text. */ cost?: string; text: string; go: boolean }
 
 /** An ability is named after what it does, so its card is named instead. */
 const sourceName = (x: StackItemView, v: PlayerView) => (x.kind === 'ability' ? getDef(x.cardId, v.defs)?.name ?? x.name : x.name);
@@ -64,11 +66,18 @@ const sourceName = (x: StackItemView, v: PlayerView) => (x.kind === 'ability' ? 
 const mayAct = (v: PlayerView, me: PlayerId) => v.phase === 'play' && !v.pending && v.priority === me;
 
 /** The line under the meter: what to do now, or what this step is for. */
+/** A choice that also takes mana the player has not tapped for yet. */
+const payFirst = (text: string, short: boolean): string => (short ? `${text}${/[.?!]$/.test(text) ? '' : '.'} Tap for the mana first.` : text);
+
 export function tipFor(v: PlayerView, me: PlayerId, opponent: string, picks: Picks): Tip {
   if (v.phase === 'ended') return { text: '', go: false };
-  if (v.pending) return v.pending.player === me ? { text: picks.aiming ?? v.pending.prompt, go: true } : { text: `${opponent} is choosing.`, go: false };
+  if (v.pending) return v.pending.player === me ? { text: payFirst(picks.aiming ?? v.pending.prompt, !!v.pending.pays?.short), go: true } : { text: `${opponent} is choosing.`, go: false };
   if (v.phase === 'setup') return { text: 'Both players choose their opening hand.', go: false };
   if (picks.aiming) return { text: picks.aiming, go: true };
+  if (picks.paying) {
+    const { name, cost, helped, stuck } = picks.paying;
+    return { cost, go: true, text: stuck ? `What is left cannot pay for ${name}.${stuck === 'untap' ? ' Click a tapped land to take it back.' : ''}` : helped ? `Tap for ${name}, or press the compass: other cards pay the rest.` : `Tap your lands to pay for ${name}.` };
+  }
   const go = mayAct(v, me);
   if (picks.attackers) return { text: picks.otherTargets ? 'Click what they attack: a planeswalker or the life total.' : 'Click another creature to add it, or press the compass to attack.', go };
   if (picks.blocks && (picks.blocks.pairs || picks.blocks.blocker)) {
@@ -95,7 +104,7 @@ export interface Compass {
   label: string;
   detail: string;
   /** What pressing it does; without it the compass cannot be pressed. */
-  does?: 'pass' | 'attack' | 'block' | 'fillBlocks' | 'openChoice';
+  does?: 'pass' | 'attack' | 'block' | 'fillBlocks' | 'openChoice' | 'pay';
   /** Who the needle points at. */
   toward: 'me' | 'opponent' | 'nobody';
 }
@@ -106,11 +115,12 @@ export function compassFor(v: PlayerView, me: PlayerId, opponent: string, picks:
   if (v.pending) {
     if (v.pending.player !== me) return { label: 'Waiting', detail: `${opponent} is choosing`, toward: 'opponent' };
     if (picks.choiceHidden && picks.aiming) return { label: 'Pick a target', detail: 'Or open the list', does: 'openChoice', toward: 'me' };
-    return picks.choiceHidden ? { label: 'Your choice', detail: 'Open it again', does: 'openChoice', toward: 'me' } : { label: 'Your choice', detail: '', toward: 'me' };
+    return picks.choiceHidden ? { label: 'Your choice', detail: v.pending.pays && v.pending.kind === 'yesNo' ? 'Pay or not' : 'Open it again', does: 'openChoice', toward: 'me' } : { label: 'Your choice', detail: '', toward: 'me' };
   }
   if (v.phase === 'setup') return { label: 'Setup', detail: '', toward: 'nobody' };
   if (!mayAct(v, me)) return v.priority ? { label: 'Waiting', detail: `${opponent} has priority`, toward: 'opponent' } : { label: 'Waiting', detail: '', toward: 'nobody' };
   if (picks.aiming) return { label: 'Pick a target', detail: 'On the board', toward: 'me' };
+  if (picks.paying) return picks.paying.helped ? { label: 'Pay now', detail: 'Cards pay the rest', does: 'pay', toward: 'me' } : { label: 'Pay', detail: 'Tap your lands', toward: 'me' };
   if (picks.attackers) return { label: `Attack with ${picks.attackers}`, detail: 'Confirm your attackers', does: 'attack', toward: 'me' };
   if (picks.blocks?.pairs) return { label: `Block with ${picks.blocks.pairs}`, detail: picks.blocks.allowed ? 'Confirm your blocks' : 'Not allowed yet', ...(picks.blocks.allowed ? { does: 'block' as const } : {}), toward: 'me' };
   const top = v.stack.at(-1);

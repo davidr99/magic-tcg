@@ -4,7 +4,7 @@ import { useRef } from 'preact/hooks';
 import type { CardDef, PlayerId, PlayerView } from '@magic-tcg/engine';
 import { update } from '../../store';
 import { PHASE_WIDTHS, TURN_STEPS, stepIndex, turnText, type Compass, type Tip } from '../../turn';
-import { MiniCard } from '../CardView';
+import { ManaCost, MiniCard } from '../CardView';
 import { targetName } from './names';
 
 /** The stack with its top card first, and what that one does. */
@@ -47,7 +47,7 @@ function TurnTracker({ v, me, opponent, tip }: { v: PlayerView; me: PlayerId; op
           </div>
         ))}
       </div>
-      <div class={`tip ${tip.go ? 'go' : ''}`} role="status" title={tip.text}>{tip.text}</div>
+      <div class={`tip ${tip.go ? 'go' : ''}`} role="status" title={tip.text}>{tip.cost && <><ManaCost cost={tip.cost} size={16} /> </>}{tip.text}</div>
     </div>
   );
 }

@@ -1,11 +1,12 @@
 // Player views and event redaction. Everything sent to a client goes through here.
 import { HIDDEN_CARD } from './castways.js';
 import type {
-  AsideKind, CardDef, CardRef, Color, GameEvent, GameState, Keyword, PendingChoice, Permanent, PlayerId, Step, TiedMana,
+  AsideKind, CardDef, CardRef, Color, GameEvent, GameState, Keyword, PendingChoice, Permanent, PlayerId, Step, TiedMana, ToPay,
 } from './types.js';
 import {
-  canAttackNow, canBlockNow, defOf, effectivePower, effectiveToughness, keywordsOf, opponentOf,
+  canAttackNow, canBlockNow, canPayMana, defOf, effectivePower, effectiveToughness, hasX, keywordsOf, opponentOf,
 } from './core.js';
+import { fromPool, manaAsked, paysChoice } from './by-hand.js';
 import { requiredBlockers } from './blocking.js';
 import { describeChosen } from './entry.js';
 import { blockerBlockReason } from './legal.js';
@@ -69,6 +70,8 @@ export interface PlayerSideView {
   poison?: number;
   energy?: number;
   experience?: number;
+  /** Automatic payment is off. Only for the player themself. */
+  paysByHand?: boolean;
   /** Unspent mana that can only be spent in some ways, lasts or does something when spent. */
   tiedMana?: string[];
   /** Speed (1 to 4, for some more); how often the Ring has tempted them. */
@@ -115,7 +118,7 @@ export interface CombatView {
   mustBlock?: Record<string, string>;
 }
 
-export type ChoiceView = Omit<PendingChoice, 'resume'>;
+export type ChoiceView = Omit<PendingChoice, 'resume'> & { /** For a player who pays by hand: the mana this is about, which they can tap for now. */ pays?: ToPay };
 
 export interface PlayerView {
   viewer: PlayerId | null;
@@ -273,7 +276,7 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
       ...(ps.phased?.length ? { phased: ps.phased.map((x) => cardRef(state, x.id)) } : {}),
       landsPlayedThisTurn: ps.landsPlayedThisTurn,
       ...(ps.mana?.length || ps.tiedMana?.some(isPlain) ? { mana: [...(ps.mana ?? []), ...(ps.tiedMana ?? []).filter(isPlain).map((m) => m.c)] } : {}), ...(ps.poison ? { poison: ps.poison } : {}), ...(ps.energy ? { energy: ps.energy } : {}),
-      ...(ps.experience ? { experience: ps.experience } : {}),
+      ...(ps.experience ? { experience: ps.experience } : {}), ...(ps.paysByHand && viewer === p ? { paysByHand: true } : {}),
       ...(ps.tiedMana?.some((m) => !isPlain(m)) ? { tiedMana: ps.tiedMana.filter((m) => !isPlain(m)).map((m) => m.c) } : {}), ...(ps.speed ? { speed: ps.speed } : {}), ...(ps.ring ? { ring: ps.ring } : {}),
       ...(state.monarch === p ? { monarch: true } : {}), ...(ps.playable?.length ? { playable: ps.playable.map((x) => x.id).filter((id) => state.players.p1.exile.includes(id) || state.players.p2.exile.includes(id)) } : {}),
       ...(topVisible(state, p, viewer) ? { top: cardRef(state, ps.library[0]!) } : {}),
@@ -297,7 +300,9 @@ export function getPlayerView(state: GameState, viewer: PlayerId | null): Player
   const pending: ChoiceView | null = state.pending ? (() => {
     const { resume: _resume, aims, ...shown } = state.pending;
     // Only whoever chooses clicks the targets.
-    const rest = { ...shown, ...(aims && state.pending.player === viewer ? { aims } : {}) };
+    const cost = viewer && paysChoice(state, viewer) ? manaAsked(state.pending) : undefined;
+    const short = !!cost && !hasX(cost) && !fromPool(viewer!, true, () => canPayMana(state, viewer!, cost)).out;
+    const rest = { ...shown, ...(aims && state.pending.player === viewer ? { aims } : {}), ...(cost !== undefined ? { pays: { cost, ...(short ? { short: true as const } : {}) } } : {}) };
     const hideCandidates = isHiddenZone(state.pending.zone) && state.pending.player !== viewer;
     if (hideCandidates) {
       // The prompt can name the hidden cards too.

@@ -18,3 +18,9 @@ it('tapping for mana, and taking it back, get through', () => {
   expect(validateAction({ type: 'untapMana', permanent: 'c1' })).toEqual({ type: 'untapMana', permanent: 'c1' });
   expect(() => validateAction({ type: 'tapForMana', permanent: 'c1', mana: 'X' })).toThrow();
 });
+
+it('the switch for automatic payment gets through', () => {
+  expect(validateAction({ type: 'autoPay', on: false })).toEqual({ type: 'autoPay', on: false });
+  expect(() => validateAction({ type: 'autoPay' })).toThrow();
+  expect(() => validateAction({ type: 'autoPay', on: 'no' })).toThrow();
+});

@@ -100,6 +100,9 @@ export function validateAction(a: unknown): Action {
     case 'untapMana':
       need(isStr(a.permanent), 'untapMana.permanent');
       return { type: 'untapMana', permanent: a.permanent };
+    case 'autoPay':
+      need(typeof a.on === 'boolean', 'autoPay.on');
+      return { type: 'autoPay', on: a.on };
     case 'special':
       need(isStr(a.card), 'special.card');
       need(a.how === 'suspend' || a.how === 'foretell' || a.how === 'plot' || a.how === 'faceUp', 'special.how');

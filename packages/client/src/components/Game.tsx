@@ -7,6 +7,7 @@ import { actionsFor, matching, nextTargets, wayKey, waysOf, wayLabel, type CardA
 import { arrowsFor, startOf } from '../arrows';
 import type { InUse } from '../layout';
 import { act, update, type AppState } from '../store';
+import { heldAction, holdFor, toPayOf, withoutCost, type Held } from '../paying';
 import { compassFor, tipFor, type Compass, type Picks } from '../turn';
 import { CardBack, ManaCost, MiniCard, OtherParts } from './CardView';
 import { Modal } from './Modal';
@@ -50,6 +51,8 @@ export function Game({ s }: { s: AppState }) {
   const selCard = sel?.id ?? null;
   const setSelCard = (id: string | null) => setSel(id === null ? null : { id, way: null, picked: [] });
   const [selPerm, setSelPerm] = useState<string | null>(null);
+  /** Picked by a player who pays by hand, and waiting for the mana. */
+  const [held, setHeld] = useState<Held | null>(null);
   const [pile, setPile] = useState<{ player: PlayerId; zone: 'graveyard' | 'exile' } | null>(null);
   const [selectedAttackers, setSelectedAttackers] = useState<string[]>([]);
   /** Attackers sent at a planeswalker instead of the player. */
@@ -103,6 +106,29 @@ export function Game({ s }: { s: AppState }) {
   const inSetup = v.phase === 'setup';
   const canDeclareAttackers = myPriority && isActive && v.step === 'declareAttackers' && v.combat === null;
   const canDeclareBlockers = myPriority && !isActive && v.step === 'declareBlockers' && !!v.combat && !v.combat.blocksDeclared;
+  // It lasts as long as the player can go on tapping for it.
+  const here = `${v.turn} ${v.step}`;
+  const paying = held && myPriority && held.at === here ? held : null;
+  const waiting = paying ? heldAction(legal, paying) : undefined;
+  useEffect(() => {
+    if (!held) return;
+    if (!paying) setHeld(null);
+    else if (waiting && !toPayOf(waiting) && !s.busy) { setHeld(null); act(waiting); }
+  }, [game.seq, held, s.busy]);
+  /** Asked to pay for something: they can tap for it before they answer. */
+  const askedToPay = !!myChoice && !!pending.pays;
+  const canTap = new Set(legal.flatMap((a) => (a.type === 'tapForMana' ? [a.permanent] : [])));
+  const tapNow = !!paying || (askedToPay && !!pending.pays!.short);
+
+  // Each new game starts with automatic payment on.
+  const told = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (v.phase === 'ended' || !!mine.paysByHand !== s.autoPay) { told.current = null; return; }
+    if (s.busy || told.current === s.autoPay) return;
+    told.current = s.autoPay;
+    act({ type: 'autoPay', on: s.autoPay });
+  }, [game.seq, s.autoPay, s.busy]);
+
   const passAction = legal.find((a): a is Extract<Action, { type: 'pass' }> => a.type === 'pass');
   const combat = v.combat;
 
@@ -110,7 +136,11 @@ export function Game({ s }: { s: AppState }) {
   const playerName = (p: PlayerId) => (p === me ? 'You' : meta.opponentName);
 
   // Hand card actions.
-  const cardActions = (id: string) => actionsFor(legal, id);
+  const cardActions = (id: string) => {
+    const acts = actionsFor(legal, id);
+    // While paying, a permanent only gives mana.
+    return paying && canTap.has(id) ? acts.filter((a) => a.type === 'tapForMana') : acts;
+  };
   const ways = sel ? waysOf(cardActions(sel.id)) : [];
   // A permanent always shows its menu first; a card with only one way to use it goes straight to that.
   const selOnField = sel ? mine.battlefield.find((b) => b.id === sel.id) : undefined;
@@ -126,7 +156,9 @@ export function Game({ s }: { s: AppState }) {
   const aiming = wide && !pending && targetChoices.length > 0 && listedTargets.length === 0;
   // The same for a target that the game asks for; its window opens only if something in it cannot be clicked.
   const aimChoice = !!aims && listedTargets.every((id) => id === '');
-  const choiceOpen = !!myChoice && !(choiceHidden ?? aimChoice);
+  /** A payment to agree to; it takes the lands, so no window covers them. */
+  const payChoice = wide && askedToPay && pending.kind === 'yesNo';
+  const choiceOpen = !!myChoice && !(choiceHidden ?? (aimChoice || payChoice));
   useDismiss(wide && !!sel, () => setSel(null));
 
   // Planeswalkers that can be attacked instead of the player.
@@ -161,6 +193,7 @@ export function Game({ s }: { s: AppState }) {
 
   const clickHand = (id: string, cardId = mine.hand?.find((c) => c.instanceId === id)?.cardId ?? '') => {
     if (pending) return;
+    if (paying) { setHeld(null); if (paying.card === id) return; }
     const acts = cardActions(id);
     if (acts.length === 0) {
       update({ inspect: { cardId, pinned: true } });
@@ -170,7 +203,12 @@ export function Game({ s }: { s: AppState }) {
     setSelCard(selCard === id ? null : id);
   };
 
-  const perform = (a: CardAction) => { act(a); setSel(null); };
+  const perform = (a: CardAction) => {
+    const toPay = toPayOf(a);
+    if (toPay) setHeld(holdFor(a, toPay.cost, here));
+    else act(a);
+    setSel(null);
+  };
   const pickWay = (id: string, key: string) => {
     const w = waysOf(cardActions(id)).find((x) => x.key === key);
     if (!w) return;
@@ -217,7 +255,7 @@ export function Game({ s }: { s: AppState }) {
   const hasAbilities = (perm: PermanentView) => cardActions(perm.id).length > 0 || !!getDef(perm.cardId, v.defs)?.activated?.some((a) => !a.zone);
   /** Taps a permanent for mana, asks which mana, or takes the tap back. False when it has no mana to give. */
   const clickForMana = (perm: PermanentView): boolean => {
-    if (!myPriority) return false;
+    if (!myPriority && !askedToPay) return false;
     const undo = legal.find((a) => a.type === 'untapMana' && a.permanent === perm.id);
     if (undo) { act(undo); return true; }
     const acts = cardActions(perm.id);
@@ -235,12 +273,16 @@ export function Game({ s }: { s: AppState }) {
   };
 
   const clickPermanent = (perm: PermanentView, owner: PlayerId) => {
-    if (pending) { answerAim(perm.id); return; }
+    if (pending) {
+      if (owner !== me || aims?.ids.includes(perm.id) || !clickForMana(perm)) answerAim(perm.id);
+      return;
+    }
     // Targeting with the selected spell/ability from hand.
     if (selCard && targetIds.has(perm.id)) {
       pickTarget(perm.id);
       return;
     }
+    if (paying && owner === me && clickForMana(perm)) return;
     if (canSend && owner === opp && perm.loyalty !== undefined) {
       sendAttackers(perm.id);
       return;
@@ -311,6 +353,13 @@ export function Game({ s }: { s: AppState }) {
     return `${getDef(cardIdOf(sel.id), v.defs)?.name ?? 'Choose a target'}: click ${what}.${chosen}`;
   })();
 
+  const payingFor = paying && {
+    name: getDef(cardIdOf(paying.card), v.defs)?.name ?? 'this', cost: paying.cost, helped: !!waiting && !toPayOf(waiting)?.short,
+    ...(waiting ? {} : { stuck: legal.some((a) => a.type === 'untapMana') ? 'untap' as const : 'lost' as const }),
+  };
+  /** Goes ahead with less mana than it costs: creatures, artifacts or cards pay the rest. */
+  const payNow = () => { if (waiting) { act(withoutCost(waiting)); setHeld(null); } };
+
   const status = (() => {
     if (v.phase === 'setup') {
       if (pending) return pending.player === me ? `Your choice: ${pending.prompt}` : `Waiting for ${meta.opponentName} to choose…`;
@@ -319,6 +368,7 @@ export function Game({ s }: { s: AppState }) {
     if (v.phase === 'ended') return 'Game over';
     if (pending) return pending.player === me ? `Your choice: ${pending.prompt}` : `${meta.opponentName} is choosing…`;
     if (s.busy) return 'Working…';
+    if (payingFor) return `${payingFor.cost} — ${tipFor(v, me, meta.opponentName, { paying: payingFor }).text}`.replace('press the compass: other cards pay the rest', 'press Pay now to use other cards for the rest');
     if (canDeclareAttackers) return selectedAttackers.length ? `${selectedAttackers.length} attacker${selectedAttackers.length === 1 ? '' : 's'} selected — click creatures to toggle, then attack` : 'Your turn — choose which creatures attack (click them), or skip combat';
     if (canDeclareBlockers) return selBlocker ? 'Now click an attacking creature to block with the selected creature' : 'Declare blockers: click one of your creatures, then an attacking creature (or take no blocks)';
     if (myPriority) {
@@ -395,7 +445,7 @@ export function Game({ s }: { s: AppState }) {
   /** `pile`: the cards this one stands for. */
   const renderPermanent = (p: PermanentView, small = false, pile: PermanentView[] = [p]) => {
     const owner = p.controller;
-    const targetable = targetIds.has(p.id) || (canSend && owner === opp && p.loyalty !== undefined);
+    const targetable = targetIds.has(p.id) || (tapNow && owner === me && canTap.has(p.id)) || (canSend && owner === opp && p.loyalty !== undefined);
     const attackPickable = canDeclareAttackers && owner === me && p.canAttack && !p.tapped;
     const blockerPickable = canDeclareAttackers && owner === me && p.canAttack && !p.tapped;
     const blockPick = canDeclareBlockers && owner === me && !!combat?.canBlock?.[p.id];
@@ -490,6 +540,8 @@ export function Game({ s }: { s: AppState }) {
           Log &amp; chat{s.unreadChat > 0 ? ` (${s.unreadChat})` : ''}
         </button>
         {myChoice && choiceHidden && <button type="button" class="primary" onClick={() => setChoiceHidden(false)}>Make your choice</button>}
+        {payingFor?.helped && <button type="button" class="primary" disabled={s.busy} onClick={payNow}>Pay now</button>}
+        {paying && <button type="button" class="ghost" onClick={() => setHeld(null)}>Cancel</button>}
         {canDeclareAttackers && (
           <>
             <button type="button" class="ghost" onClick={() => selectedAttackers.length ? setSelectedAttackers([]) : undefined} disabled={selectedAttackers.length === 0}>Clear</button>
@@ -507,7 +559,7 @@ export function Game({ s }: { s: AppState }) {
           </>
         )}
         {!canDeclareAttackers && !canDeclareBlockers && v.phase === 'play' && v.priority === me && passAction && (
-          <button type="button" class="primary" disabled={s.busy} onClick={() => act({ type: 'pass' })} title={v.step === 'main1' || v.step === 'main2' ? 'Pass priority; if nothing else happens the phase ends' : 'Pass priority'}>
+          <button type="button" class={paying ? undefined : 'primary'} disabled={s.busy || !!paying} onClick={() => act({ type: 'pass' })} title={v.step === 'main1' || v.step === 'main2' ? 'Pass priority; if nothing else happens the phase ends' : 'Pass priority'}>
             {passLabel}
           </button>
         )}
@@ -557,17 +609,17 @@ export function Game({ s }: { s: AppState }) {
       <MiniCard
         key={c.instanceId} cardId={c.cardId} extraDefs={v.defs}
         onClick={() => clickHand(c.instanceId)}
-        selected={selCard === c.instanceId}
+        selected={selCard === c.instanceId || paying?.card === c.instanceId}
         playable={playable}
         dim={!pending && myPriority && acts.length === 0}
       />
     );
   };
   const pileCard = (c: CardRef & { from: string }) => (
-    <MiniCard cardId={c.cardId} extraDefs={v.defs} label={c.from} selected={selCard === c.instanceId} playable={myPriority && cardActions(c.instanceId).length > 0}
+    <MiniCard cardId={c.cardId} extraDefs={v.defs} label={c.from} selected={selCard === c.instanceId || paying?.card === c.instanceId} playable={myPriority && cardActions(c.instanceId).length > 0}
       dim={cardActions(c.instanceId).length === 0} onClick={() => clickHand(c.instanceId, c.cardId)} />
   );
-  const menu = !aiming && sel && (ways.length > 0 || combatChoice) && selectedCardId && !pending ? (
+  const menu = !aiming && sel && (ways.length > 0 || combatChoice) && selectedCardId && (!pending || askedToPay) ? (
     <>
       <div class="pop-title">{selectedCardDef?.name ?? cardName(selectedCardId, v.defs)} <ManaCost cost={selectedCardDef?.manaCost} size={14} /></div>
       {selectedCardDef?.cardTypes.includes('creature') && <div class="muted small">{selectedCardDef.power}/{selectedCardDef.toughness} · {selectedCardDef.typeLine}</div>}
@@ -604,7 +656,7 @@ export function Game({ s }: { s: AppState }) {
 
   // The band of the wide board.
   const picks: Picks = {
-    aiming: aimText, choiceHidden: !choiceOpen, manaReady: legal.some((a) => a.type === 'untapMana'), canPlayLand: legal.some((a) => a.type === 'playLand'),
+    aiming: aimText, choiceHidden: !choiceOpen, ...(payingFor ? { paying: payingFor } : {}), manaReady: legal.some((a) => a.type === 'untapMana'), canPlayLand: legal.some((a) => a.type === 'playLand'),
     ...(canDeclareAttackers ? { attackers: selectedAttackers.length, otherTargets: theirWalkers.length > 0 } : {}),
     ...(canDeclareBlockers ? { blocks: { pairs: selectedBlockPairs.length, blocker: !!selBlocker, allowed: menaceOk, required: !!mustBlock } } : {}),
   };
@@ -613,6 +665,7 @@ export function Game({ s }: { s: AppState }) {
     else if (does === 'attack') declareAttackersNow();
     else if (does === 'block') confirmBlocksNow();
     else if (does === 'openChoice') setChoiceHidden(false);
+    else if (does === 'pay') payNow();
     else if (mustBlock) { setBlocks(mustBlock); setSelBlocker(null); }
   };
   /** One end of an arrow, for people who cannot see it. */
@@ -638,6 +691,7 @@ export function Game({ s }: { s: AppState }) {
         <WaitingCard card={c} side={side} defs={v.defs} selected={selCard === c.instanceId} playable={!pending && myPriority && cardActions(c.instanceId).length > 0}
           onClick={() => (side === mine ? clickHand(c.instanceId, c.cardId) : update({ inspect: { cardId: c.cardId, pinned: true } }))} />
       )}
+      autoPay={s.autoPay}
       hand={[
         ...(mine.hand ?? []).map((c) => ({ id: c.instanceId, node: handCard(c) })),
         // Suspended and foretold cards have a place on the board; a known top card lies on the library.
@@ -652,6 +706,11 @@ export function Game({ s }: { s: AppState }) {
           <>
             {(sel.picked.length > 0 || ways.length > 1 || selOnField) && <button type="button" class="ghost" onClick={goBack}>Back</button>}
             <button type="button" onClick={() => setSel(null)}>Cancel</button>
+          </>
+        ) : paying ? <button type="button" onClick={() => setHeld(null)}>Cancel</button> : payChoice && !choiceOpen ? (
+          <>
+            <button type="button" class={pending.pays!.short ? undefined : 'primary'} disabled={s.busy} onClick={() => act({ type: 'resolveChoice', choiceId: pending.id, yes: true })}>Pay</button>
+            <button type="button" disabled={s.busy} onClick={() => act({ type: 'resolveChoice', choiceId: pending.id, yes: false })}>Don't pay</button>
           </>
         ) : aims ? (
           <>
@@ -689,7 +748,7 @@ export function Game({ s }: { s: AppState }) {
       {renderRow(mine, me, true)}
       {renderRow(mine, me, false)}
       <PlayerBar
-        side={mine} playerId={me} name={s.room?.players.find((p) => p.seat === me)?.name ?? 'You'} mine active={isActive && v.phase === 'play'}
+        side={mine} playerId={me} name={s.room?.players.find((p) => p.seat === me)?.name ?? 'You'} mine autoPay={s.autoPay} active={isActive && v.phase === 'play'}
         targetable={targetPlayerIds.has(me)} onClick={() => clickPlayerTarget(me)} onPile={(zone) => setPile({ player: me, zone })}
       />
 

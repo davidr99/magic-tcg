@@ -1,4 +1,5 @@
 // Core rules helpers shared by the action handlers, effect interpreter and views.
+import { mayHelp, onlyPool } from './by-hand.js';
 import { blocksDone, wayAmount, wayCond } from './castways.js';
 import type {
   StaticEffect,
@@ -786,8 +787,8 @@ export function planMana(state: GameState, player: PlayerId, cost: string | null
   const tied = state.players[player].tiedMana;
   const total = parsed.pips.length + parsed.generic;
   if (total === 0) return { sources: [], pool: [...pool], ...(tied ? { tied: [...tied] } : {}) };
-  const sources = manaSources(state, player, exclude);
-  if (help) {
+  const sources = onlyPool(player) ? [] : manaSources(state, player, exclude);
+  if (help && mayHelp(player)) {
     // Creatures or artifacts tapped to help pay come after real mana.
     for (const perm of state.players[player].battlefield) {
       const def = defOf(state, perm.id);

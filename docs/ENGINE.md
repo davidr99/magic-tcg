@@ -118,6 +118,7 @@ This means a spell with no possible responses resolves immediately after being c
 | `{ type: 'declareBlockers', blocks }` | Defending player, priority, `declareBlockers` step, blocks not yet declared. `blocks` maps blocker permanent id → attacker permanent id. Each blocker blocks at most one attacker; several blockers may block the same attacker. Flying/reach, unblockable and menace (two or more or none) are enforced. Priority passes to the active player. |
 | `{ type: 'pass' }` | Requires priority. See passing rules above. |
 | `{ type: 'resolveChoice', choiceId, selected?, yes?, option? }` | Answer the pending choice (only by the player who owns it). |
+| `{ type: 'autoPay', on }` | Turns automatic payment on or off for that player, at any time during the game. Each game starts with it on. See "Paying by hand". |
 | `{ type: 'concede' }` | Allowed at any time, including during setup and while a choice is pending. |
 
 `getLegalActions(state, player)` returns concrete legal actions (always including `concede` while the game is running):
@@ -139,6 +140,14 @@ This means a spell with no possible responses resolves immediately after being c
 ### Automatic payment
 
 `planMana` (`core.ts`) decides whether a cost can be paid; `choosePayment` (`payment.ts`) picks between the ways to pay it. It looks at the other cards in the player's hand that could still be cast before their lands untap, and at their activated abilities. It then taps the sources that leave as many of these payable as possible. Where that leaves a choice, mana that can only be spent on some things goes first, then lands and artifacts before creatures, and among those the ones whose colours the player needs least. Sources that are used up, such as Treasures, are only for when nothing else will do. Legality checks use `canPayMana` only.
+
+### Paying by hand
+
+After `{ type: 'autoPay', on: false }` (`paysByHand` on the player, shown only to them) nothing is tapped for that player: costs are paid from the mana pool alone (`by-hand.ts`).
+
+- `getLegalActions` still lists everything they could pay for by tapping, so cards light up and priority stops as usual. An action the pool does not cover carries `toPay: { cost, short? }`. With `short` it needs more mana and is refused with "Tap for mana first"; without it, convoke, delve and the like pay the rest. A client sends the action once `short` is gone.
+- While a choice asks for mana ("unless you pay", "you may pay"), the player may use `tapForMana` and `untapMana`, and their view of the choice has `pays: { cost, short? }`. Agreeing with too little mana is refused and leaves the choice open.
+- Attack and block taxes are paid from the pool as well.
 
 ## 4. Combat
 

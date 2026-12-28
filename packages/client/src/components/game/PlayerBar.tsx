@@ -2,15 +2,16 @@
 import type { PlayerId, PlayerSideView } from '@magic-tcg/engine';
 import { cardName } from '../../cards';
 import { extrasOf } from './extras';
+import { AutoPay } from './AutoPay';
 import { orbsOf } from './mana';
 
 function ManaPool({ side }: { side: PlayerSideView }) {
   return <span class="mana-pool" aria-live="polite">{orbsOf(side).map((o) => <span key={o.key} class={o.cls} role="img" title={o.text} aria-label={o.text}>{o.amount}</span>)}</span>;
 }
 
-export function PlayerBar({ side, playerId, name, mine, active, away, targetable, onClick, onPile }: {
+export function PlayerBar({ side, playerId, name, mine, active, away, targetable, autoPay, onClick, onPile }: {
   side: PlayerSideView; playerId: PlayerId; name: string; mine: boolean; active: boolean; away?: number | null;
-  targetable?: boolean; onClick?: () => void; onPile: (zone: 'graveyard' | 'exile') => void;
+  targetable?: boolean; /** Whether it is on; only for the player's own bar. */ autoPay?: boolean; onClick?: () => void; onPile: (zone: 'graveyard' | 'exile') => void;
 }) {
   return (
     <div class={`player-bar ${mine ? 'mine' : 'theirs'} ${active ? 'active' : ''} ${targetable ? 'targetable' : ''}`} onClick={targetable ? onClick : undefined} role={targetable ? 'button' : undefined} title={targetable ? `Target ${name}` : undefined}>
@@ -20,6 +21,7 @@ export function PlayerBar({ side, playerId, name, mine, active, away, targetable
         <b class={side.life <= 5 ? 'low' : ''}>{side.life}</b>
       </span>
       <ManaPool side={side} />
+      {autoPay !== undefined && <AutoPay on={autoPay} />}
       <span class="counts">
         {extrasOf(side).map((x) => <span key={x.key} class={`count ${x.emblem ? 'emblem' : ''}`} title={x.title}>{x.text}{x.value !== undefined && <> <b class={x.low ? 'low' : undefined}>{x.value}</b></>}</span>)}
         <span class="count" title="Cards in library">Library <b>{side.libraryCount}</b></span>

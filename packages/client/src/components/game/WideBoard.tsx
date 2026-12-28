@@ -8,6 +8,7 @@ import type { LayoutSettings } from '../../layout-settings';
 import { update } from '../../store';
 import { CardBack, MiniCard } from '../CardView';
 import { extrasOf } from './extras';
+import { AutoPay } from './AutoPay';
 import { orbsOf } from './mana';
 import { asideLabel } from './names';
 
@@ -241,10 +242,10 @@ function OpponentHand({ side, defs, away }: { side: PlayerSideView; defs: Defs; 
   );
 }
 
-export function WideBoard({ mine, theirs, me, opp, layout, names, turn, active, away, targets, targetHint, defs, hand, use, onAll, onPlayer, onPile, renderPermanent, renderWaiting, children, arrows }: {
+export function WideBoard({ mine, theirs, me, opp, layout, names, turn, active, away, targets, targetHint, defs, hand, autoPay, use, onAll, onPlayer, onPile, renderPermanent, renderWaiting, children, arrows }: {
   mine: PlayerSideView; theirs: PlayerSideView; me: PlayerId; opp: PlayerId; layout: LayoutSettings; names: Record<PlayerId, string>; turn: number; active: PlayerId | null; away: string | null;
   /** Players that can be clicked, and what that does: "Target", "Attack". */
-  targets: ReadonlySet<string>; targetHint: string; defs: Defs; hand: FanCard[]; use: InUse; onAll: (cards: PermanentView[]) => void; onPlayer: (p: PlayerId) => void; onPile: (player: PlayerId, zone: 'graveyard' | 'exile') => void;
+  targets: ReadonlySet<string>; targetHint: string; defs: Defs; hand: FanCard[]; autoPay: boolean; use: InUse; onAll: (cards: PermanentView[]) => void; onPlayer: (p: PlayerId) => void; onPile: (player: PlayerId, zone: 'graveyard' | 'exile') => void;
   renderPermanent: RenderPermanent; renderWaiting: (card: CardRef, side: PlayerSideView) => ComponentChildren;
   /** The band between the players, and whatever floats over the board. */
   children: ComponentChildren;
@@ -264,6 +265,7 @@ export function WideBoard({ mine, theirs, me, opp, layout, names, turn, active, 
       <Field side={mine} mine layout={layout.mine} {...field} />
       <section class="edge mine">
         <LifeCorner side={mine} player={me} hint={targetHint} name={names[me]} mine active={active === me} targetable={targets.has(me)} onClick={() => onPlayer(me)} />
+        <AutoPay on={autoPay} />
         <Fan cards={hand} />
         <Heaps side={mine} player={me} mine defs={defs} onPile={(z) => onPile(me, z)} />
       </section>

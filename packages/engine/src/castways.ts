@@ -10,6 +10,7 @@ import {
   manaSources, opponentOf, parseManaCost, parseQuery, permsMatching, reduceGeneric, targetCandidates,
 } from './core.js';
 import { canSacrifice } from './r2-rules.js';
+import { donePaying, mayHelp, onlyPool, startPaying } from './by-hand.js';
 import { attachPermanent, loseLife, movePermToZone, payManaCost, putCardOntoBattlefield, requestChoice, sacrificePermanent, tapPerm } from './effects.js';
 import { putCounters } from './amounts.js';
 import { refreshDerived } from './layers.js';
@@ -162,7 +163,7 @@ function plan(state: GameState, player: PlayerId, cost: string, needs: readonly 
     const need = { ...needs[i]!, ids: needs[i]!.ids.filter((id) => !used.has(id)) };
     let greedy: string[];
     if (need.take.do === 'delve') {
-      const most = Math.min(parseManaCost(cost).generic, need.ids.length);
+      const most = mayHelp(player) ? Math.min(parseManaCost(cost).generic, need.ids.length) : 0;
       let k = 0;
       while (k < most && !canPayMana(state, player, reduceGeneric(cost, k), exclude, help)) k++;
       need.count = k;
@@ -170,7 +171,7 @@ function plan(state: GameState, player: PlayerId, cost: string, needs: readonly 
       greedy = need.ids.slice(0, k);
     } else if (need.take.off !== undefined) {
       // As many as wanted, but at least enough to make the rest payable.
-      const order = [...need.ids].sort((a, b) => Number(clash(need, a)) - Number(clash(need, b)));
+      const order = mayHelp(player) ? [...need.ids].sort((a, b) => Number(clash(need, a)) - Number(clash(need, b))) : [];
       const cost0 = cost;
       const off = (n: number): boolean => canPayMana(state, player, reduceGeneric(cost0, n * need.take.off!), [...exclude, ...order.slice(0, n).filter((id) => clash(need, id))], help);
       let k = 0;
@@ -305,11 +306,14 @@ function preferPips(cost: string, want: string): string | null {
 /** Pay mana the way the card likes best; returns the mana spent. */
 function paySpell(state: GameState, player: PlayerId, cost: string, spend: 'colors' | string[] | undefined, events: GameEvent[], exclude: readonly string[], help: ManaHelp): string | null {
   const wants: string[] = [];
+  const asked = !onlyPool(player);
   if (spend === 'colors') {
     const sets = Array.from({ length: 32 }, (_, i) => ALL_COLORS.filter((_c, b) => i & (1 << b))).sort((a, b) => b.length - a.length);
     wants.push(...sets.map((s) => s.map((c) => `{${c}}`).join('')));
   } else if (spend) wants.push(...spend);
   wants.push('');
+  // The next way is tried before the player hears that there is too little mana.
+  startPaying();
   for (const w of wants) {
     const c = w ? preferPips(cost, w) : cost;
     if (c === null) continue;
@@ -318,7 +322,8 @@ function paySpell(state: GameState, player: PlayerId, cost: string, spend: 'colo
     if (last?.type === 'manaPaid') last.cost = cost;
     return spentLast();
   }
-  return null;
+  donePaying();
+  return asked && payManaCost(state, player, cost, events, exclude, help) ? spentLast() : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -662,14 +667,17 @@ function specialCosts(state: GameState, player: PlayerId, card: string, how: Spe
   return Array.from({ length: 20 }, (_, i) => ({ x: i + 1, cost: costWithX(c.suspend!.cost, i + 1) }));
 }
 
-export function specialActions(state: GameState, player: PlayerId): Special[] {
+/** `costs` is filled with the mana each of them costs. */
+export function specialActions(state: GameState, player: PlayerId, costs?: Map<string, string>): Special[] {
   if (state.phase !== 'play' || state.priority !== player || state.pending) return [];
   const ps = state.players[player];
   const out: Special[] = [];
   const add = (card: string, how: Special['how']): void => {
     for (const s of specialCosts(state, player, card, how)) {
       if (!abilityCostPayable(state, player, s.pay ?? {}, card, s.cost)) continue;
-      out.push({ type: 'special', card, how, ...(s.x !== undefined ? { x: s.x } : {}), ...(s.alt ? { alt: true } : {}) });
+      const action: Special = { type: 'special', card, how, ...(s.x !== undefined ? { x: s.x } : {}), ...(s.alt ? { alt: true } : {}) };
+      costs?.set(JSON.stringify(action), s.cost);
+      out.push(action);
     }
   };
   for (const id of ps.hand) {
@@ -1027,9 +1035,12 @@ function castNow(state: GameState, ctx: EffectCtx, e: Extract<Effect, { kind: 'c
   if (!e.step) return ask('cast', [], undefined, `Cast ${def.name} ${e.cost !== undefined ? `for ${e.cost || 'no mana'}` : 'without paying its mana cost'}?`);
   if (step.how === undefined && ways.length > 1) {
     const some = ways.slice(0, 50);
-    return ask('how', some.map((_, i) => String(i)), some.map((w) => variantLabel(def, w.v)), `${def.name}: how do you cast it?`);
+    return ask('how', some.map((w) => JSON.stringify(w.v)), some.map((w) => variantLabel(def, w.v)), `${def.name}: how do you cast it?`);
   }
-  const { v, combos } = ways[step.how ?? 0] ?? ways[0]!;
+  // Mana tapped for in the meantime can rule out what was picked.
+  const way = step.how === undefined ? ways[0] : ways.find((w) => JSON.stringify(w.v) === step.how);
+  if (!way) return give();
+  const { v, combos } = way;
   const chosen = step.targets ?? [];
   for (;;) {
     const left = combos.filter((c) => chosen.every((t, i) => (c[i] ?? '') === t));
@@ -1071,7 +1082,7 @@ export function answerWayChoice(state: GameState, ctx: EffectCtx, effect: Choice
   } else if (effect.kind === 'castNow') {
     const step: CastNowStep = { ...effect.effect.step };
     if (effect.ask === 'cast') { if (!answer.yes) step.how = -1; }
-    else if (effect.ask === 'how') step.how = Number(effect.ids[answer.option!]);
+    else if (effect.ask === 'how') step.how = effect.ids[answer.option!]!;
     else if (effect.ask === 'target') step.targets = [...(step.targets ?? []), effect.ids[answer.option!]!];
     else if (!answer.selected!.length && (effect.count ?? 0) > 0) step.how = -1;
     else { step.pay = [...(step.pay ?? []), ...answer.selected!]; step.split = [...(step.split ?? []), answer.selected!.length]; }

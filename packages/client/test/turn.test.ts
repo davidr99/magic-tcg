@@ -90,6 +90,22 @@ describe('the tip', () => {
     expect(tip({ step: 'declareAttackers' }, { attackers: 1 }).text).toContain('Click another creature');
     expect(tip({ step: 'declareAttackers' }, { attackers: 1, otherTargets: true }).text).toContain('planeswalker');
   });
+  it('guides a player who pays by hand', () => {
+    const paying = { name: 'Murder', cost: '{1}{B}{B}', helped: false };
+    expect(tip({}, { paying })).toEqual({ cost: '{1}{B}{B}', text: 'Tap your lands to pay for Murder.', go: true });
+    expect(compass({}, { paying })).toEqual({ label: 'Pay', detail: 'Tap your lands', toward: 'me' });
+    expect(tip({}, { paying: { ...paying, helped: true } }).text).toContain('other cards pay the rest');
+    expect(compass({}, { paying: { ...paying, helped: true } })).toMatchObject({ label: 'Pay now', does: 'pay' });
+    expect(tip({}, { paying: { ...paying, stuck: 'untap' } }).text).toBe('What is left cannot pay for Murder. Click a tapped land to take it back.');
+    expect(tip({}, { paying: { ...paying, stuck: 'lost' } }).text).toBe('What is left cannot pay for Murder.');
+  });
+  it('asks for the mana before a payment is agreed to', () => {
+    const pending = { player: 'p1', kind: 'yesNo', purpose: 'may', prompt: 'Pay {2}?', pays: { cost: '{2}', short: true } };
+    expect(tip({ pending }).text).toBe('Pay {2}? Tap for the mana first.');
+    expect(tip({ pending: { ...pending, pays: { cost: '{2}' } } }).text).toBe('Pay {2}?');
+    expect(tip({ pending }, { aiming: 'Fiery Temper: choose a target' }).text).toBe('Fiery Temper: choose a target. Tap for the mana first.');
+    expect(compass({ pending }, { choiceHidden: true })).toMatchObject({ label: 'Your choice', detail: 'Pay or not', does: 'openChoice' });
+  });
   it('explains why a block cannot be confirmed yet', () => {
     expect(tip({ step: 'declareBlockers', activePlayer: 'p2' }, { blocks: { pairs: 1, blocker: false, allowed: false, required: false } }).text).toContain('menace');
   });

@@ -9,7 +9,7 @@ import type {
 import {
   MAX_HAND_SIZE, canPayMana, cardInZoneMatches, cardNameOf, checkCond, defOf, effectivePower, effectiveToughness, evalAmt,
   findPermanent, findStackItem, hasKeyword, hasSubtype, infoAbout, isBasicLand, isQuery, isTokenId, keywordsOf, knownInfo, knownSpell, opponentOf,
-  manaSources, parseQuery, permsMatching, sumStatic, reading,
+  manaSources, parseQuery, permsMatching, planMana, sumStatic, reading,
 } from './core.js';
 import {
   chooseEnteringFace, copiedFace, copyFaces, finishEntering, fromExileTransformed, leaveStack, mayTransformSelf, resetFace, returnTransformed,
@@ -32,6 +32,7 @@ import { addTied, compleated, emptyPools, extraFromTap, manaChoice, manaTags, no
 import { acting, addDone, noteDone, putCounters, spendCounter } from './amounts.js';
 import { rebaseTargets } from './legal.js';
 import { choosePayment } from './payment.js';
+import { donePaying, fromPool, onlyPool, paysNow } from './by-hand.js';
 import { applyAmountEffect, cumulativeUpkeep, finishAmountChoice, turnIncubator } from './amount-effects.js';
 import { MORE_TOKENS } from './r2-tokens.js';
 import { copyCounters, copySources, printedToken, ownerOf, r2TokenEffect, settleExcept } from './r2-tokens.js';
@@ -46,9 +47,14 @@ function emit(events: GameEvent[], e: GameEvent): void {
 // ---------------------------------------------------------------------------
 
 export function payManaCost(state: GameState, player: PlayerId, cost: string, events: GameEvent[], exclude: readonly string[] = [], help?: 'convoke' | 'improvise' | 'waterbend'): boolean {
-  const real = new Set(manaSources(state, player, exclude).map((x) => x.perm.id));
-  const plan = choosePayment(state, player, cost, exclude, help);
-  if (!plan) return false;
+  const byHand = paysNow(player);
+  const real = new Set(byHand ? [] : manaSources(state, player, exclude).map((x) => x.perm.id));
+  const plan = byHand ? fromPool(player, true, () => planMana(state, player, cost, exclude, help)).out : choosePayment(state, player, cost, exclude, help);
+  if (!plan) {
+    if (byHand && !onlyPool(player) && canPayMana(state, player, cost, exclude, help)) throw new Error(`Tap for mana first: this costs ${cost}`);
+    return false;
+  }
+  donePaying();
   const { sources } = plan;
   for (const id of sources) {
     const found = findPermanent(state, id);
