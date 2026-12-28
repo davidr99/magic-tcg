@@ -752,7 +752,7 @@ export function manaSources(state: GameState, player: PlayerId, exclude: readonl
   return out;
 }
 
-function unitCanPay(colors: readonly ManaColor[], pip: Pip, unit?: ManaUnit, wild?: ReadonlySet<Color2> | 'all' | null): boolean {
+export function unitCanPay(colors: readonly ManaColor[], pip: Pip, unit?: ManaUnit, wild?: ReadonlySet<Color2> | 'all' | null): boolean {
   if (pip === 'S') return !!unit?.kinds?.includes('snow');
   if (wild && pip !== 'C' && (wild === 'all' || colors.some((c) => wild.has(c as Color2)))) return true;
   if (wild === 'all') return true;

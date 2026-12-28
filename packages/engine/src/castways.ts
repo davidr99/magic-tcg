@@ -7,7 +7,7 @@ import type {
 import { triggerSpellCast } from './actions.js';
 import {
   ALL_COLORS, addCosts, adjustCost, canPayMana, cardInZoneMatches, checkCond, costWithX, defOf, effectivePower, evalAmt, findPermanent, hasX, isInstantSpeed,
-  manaSources, opponentOf, parseManaCost, parseQuery, permsMatching, planMana, reduceGeneric, targetCandidates,
+  manaSources, opponentOf, parseManaCost, parseQuery, permsMatching, reduceGeneric, targetCandidates,
 } from './core.js';
 import { canSacrifice } from './r2-rules.js';
 import { attachPermanent, loseLife, movePermToZone, payManaCost, putCardOntoBattlefield, requestChoice, sacrificePermanent, tapPerm } from './effects.js';
@@ -18,7 +18,7 @@ import { castForbidden, castWithFlash } from './rules.js';
 import { castVariants, hasPossibleBlockers, inHandOrPlayable, modeSets, playSource, rebaseTargets, spellParts, targetCombos, type CastVariant, type PlaySource } from './legal.js';
 import { FACE_DOWN_SPELL, forSpell } from './r2-tokens.js';
 import { anyTurnSpecial, priced, pricedTargets, prices, specialPrice, useNext } from './r2-costs.js';
-import { settlePaid, spellSpending, spendingHow, spendingOn, untilWhen } from './r2-mana.js';
+import { settlePaid, spellSpending, spendingHow, spendingOn, spentLast, untilWhen } from './r2-mana.js';
 import { shuffle } from './rng.js';
 import { collectTriggers, describeTarget, triggerWard } from './triggers.js';
 import { offeringLeft, splicedDef, splicedOn } from './r2-amounts.js';
@@ -313,12 +313,10 @@ function paySpell(state: GameState, player: PlayerId, cost: string, spend: 'colo
   for (const w of wants) {
     const c = w ? preferPips(cost, w) : cost;
     if (c === null) continue;
-    const p = planMana(state, player, c, exclude, help);
-    if (!p) continue;
-    if (!payManaCost(state, player, c, events, exclude, help)) return null;
+    if (!payManaCost(state, player, c, events, exclude, help)) continue;
     const last = events.at(-1);
     if (last?.type === 'manaPaid') last.cost = cost;
-    return p.spent ?? '';
+    return spentLast();
   }
   return null;
 }

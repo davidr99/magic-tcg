@@ -158,7 +158,7 @@ The engine implements a focused, fully-tested subset of Magic designed around re
 
 - The playable pool is a verified subset of the 32,752-card catalogue; battles, cards for three or more players and many one-off effects are collector-only for now.
 - The definitions are generated from the printed text. The 3,055 playable cards with the longest, most intertwined texts were also read against it one by one (about 45 misreadings, 1.5%, were found and fixed); the rest are covered by automatic checks and samples, so a few may still behave differently from their text.
-- Automatic payment taps lands in the order they were played, without looking at the rest of your hand. Tap lands yourself first to choose. Unspent mana stays in a pool, shown beside the life total, until the step ends.
+- Automatic payment taps what the rest of your hand can do without: it keeps the mana for as many of your other cards as possible, then for your abilities, and prefers lands with one colour over those with several. It cannot know what you plan, so tap lands yourself first to choose. Unspent mana stays in a pool, shown beside the life total, until the step ends.
 - Combat damage assignment for multiple blockers is deterministic (weakest-toughness-first), not manually ordered.
 - No sideboards, best-of-three sideboarding, or multiplayer formats beyond two-player duel.
 - Rooms are held in server memory; restarting the server ends in-progress online games.

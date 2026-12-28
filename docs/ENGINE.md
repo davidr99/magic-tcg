@@ -136,6 +136,10 @@ This means a spell with no possible responses resolves immediately after being c
 - Cleanup: discard down to 7 cards via a pending `cleanupDiscard` choice; then all marked damage, deathtouch marks and end-of-turn modifiers are cleared and the next turn begins.
 - Turn limit (default 200): at the next turn start, the player with higher life wins; ties go to the larger library; a remaining tie goes to the player who just finished their turn. `endReason: 'turnLimit'`.
 
+### Automatic payment
+
+`planMana` (`core.ts`) decides whether a cost can be paid; `choosePayment` (`payment.ts`) picks between the ways to pay it. It looks at the other cards in the player's hand that could still be cast before their lands untap, and at their activated abilities. It then taps the sources that leave as many of these payable as possible. Where that leaves a choice, mana that can only be spent on some things goes first, then lands and artifacts before creatures, and among those the ones whose colours the player needs least. Sources that are used up, such as Treasures, are only for when nothing else will do. Legality checks use `canPayMana` only.
+
 ## 4. Combat
 
 1. **Declare attackers**: attackers are tapped (unless vigilance) and attack triggers run. If nobody has instant-speed actions, priority passes through to `declareBlockers` automatically.

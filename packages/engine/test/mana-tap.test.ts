@@ -45,8 +45,9 @@ describe('tapping for mana by hand', () => {
     expect(applyAction(s, 'p1', { type: 'tapForMana', permanent: id(s, 'Island', 'p2'), mana: 'U' }).ok).toBe(false);
   });
 
-  it('tapping the right lands first keeps the others for later', () => {
-    const start = game({ p1Board: ['Mountain', 'Island', 'Dimir Guildgate'], p1Hand: ['Diamond Mare', 'Shock'] });
+  it('tapping lands first keeps the others for later', () => {
+    // Left alone, the payment keeps two lands for Counterspell.
+    const start = game({ p1Board: ['Mountain', 'Island', 'Dimir Guildgate', 'Dimir Guildgate'], p1Hand: ['Diamond Mare', 'Shock', 'Counterspell'] });
     expect(boardCard(cast(start, 'Diamond Mare'), 'p1', 'Mountain').tapped).toBe(true);
     let s = cast(tap(tap(start, 'Island', 'U'), 'Dimir Guildgate', 'B'), 'Diamond Mare');
     expect(pool(s)).toBe('');
